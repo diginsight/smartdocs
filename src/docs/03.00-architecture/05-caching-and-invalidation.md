@@ -6,9 +6,11 @@ description: "How a site with no build step avoids doing the same work twice, an
 source_sets:
   - composition-root
   - settings-sources
+  - options-model
   - entry-points
   - domain-model
   - authn-authz-surface
+  - pipeline-definition
 ---
 
 <!--
@@ -16,6 +18,8 @@ verification_stamp:
   generated: "2026-11-02"
   verified: "2026-11-02"
   gate_outcome: "pass-with-gaps"
+  body_amended: "2026-11-30"
+  amendment_scope: "Change-driven caching and durable Blob publication recovery; dossiers await regeneration."
   evidence:
     - dossier: "_evidence/smartdocs-web/code.md"
       observed: "2026-11-02"
@@ -29,7 +33,7 @@ verification_stamp:
       observed: "2026-08-18"
     - dossier: "_evidence/smartdocs-web/security.md"
       observed: "2026-11-02"
-  open_gaps: 3
+  open_gaps: 4
 -->
 
 # Caching and invalidation
@@ -78,7 +82,7 @@ flowchart TB
 
 `ContentPathCacheKey` is a value type over the space and the path. ^[data-12] Because the key carries the space, two spaces holding a file at the same path cannot collide — the failure a plain path string would have permitted.
 
-The access-file cache stores missing, valid, or invalid outcomes for a default freshness of 30 seconds; unreadable outcomes aren't cached. Requirements and visible totals are recomputed from those facts for the reader, not stored as principal-specific shared entries. ^[code-48,code-50,configuration-38] Reader-dependent JSON revalidates privately, injected HTML and restricted asset bytes aren't stored, and public assets retain their public freshness policy. ^[code-53]
+The access-file cache stores missing, valid, or invalid outcomes; unreadable outcomes aren't cached. Requirements and visible totals are recomputed from those facts for the reader, not stored as principal-specific shared entries. ^[code-48,code-50,configuration-38] Reader-dependent JSON revalidates privately, injected HTML and restricted asset bytes aren't stored, and public assets retain their public freshness policy. ^[code-53]
 
 ### The two optional companions
 
@@ -90,15 +94,11 @@ Neither is required, and both are wired only when their configuration is present
 
 ### Learning that content changed
 
-Two mechanisms exist, for two different situations.
-
-The application **watches nothing and rescans on no schedule**. `WatchForChanges: true` is declared on the filesystem spaces ^[environment-11] and is bound by `SpaceOptions`, but no code reads it — a file edited under a running host keeps serving its previous contents, and so does a file that has been deleted.
-
 **When deployed**, content arrives in a blob container. The publish workflow tells the site explicitly: after uploading content and removing the blobs that no longer have a local counterpart ^[devops-25], it issues `POST /_nav/invalidate`, carrying `X-Invalidate-Key` when a key is configured ^[devops-26]. It retries that call, and reads the navigation version back out of the response to confirm the site acted on it rather than something on the way answering `200`; when every attempt fails the step fails, because a green run that published nothing anyone can see is the outcome worth preventing.
 
-**`ContentFreshness` bounds what a lost notification can cost.** The call above is a single HTTP request and can still be lost — to a cold start, or to reaching only one instance of a site that runs several. Each cached answer therefore carries a freshness tolerance, applied when it is read: five minutes for an article and for one level of the menu, and thirty seconds for a path that was *not* found, since a stale miss hides an article that has just been published while a stale hit merely shows slightly old text. The flattened search index is deliberately left out of this: rebuilding it walks every article, and expiring it on a timer would hand that wait to whichever reader arrived first.
+> **Not established**: the change-detection model introduced on 2026-11-30. The source now applies every change through one notifier, watches filesystem spaces that set `WatchForChanges`, accepts a JSON list of changed paths on the invalidation endpoint, has the publish workflow send the paths whose content hash changed, and defaults every `ContentFreshness` tolerance to 31 days so reuse ends on a change notification rather than on a timer. The code, configuration and devops dossiers this page was built from predate that change; regenerate them before restating this section. The change and its browser validation are recorded in the November 30 standard-navigation performance analysis under `90.00-issues`. ^[gap]
 
-**Invalidating warms what it drops.** Because the index is expensive, dropping it moves the cost onto a reader rather than removing it. The endpoint therefore starts a background rebuild of the index and of every level before returning, so the pipeline is not kept waiting and the next reader finds the cache already warm.
+> **Not established by these dossiers:** the subsequent durable Blob publication protocol. The implementation now writes a reserved revision marker before/after managed publication and verifies it before reusing Blob-backed cache entries. Missed notifications recover through that marker, and an incomplete or unavailable publication fails closed. The local two-host edit/revocation validation and rollout contract are in the [performance follow-up](../90.00-issues/202611/20261126.02-performance-analysis/03-standard-navigation-performance.analysis.md#durable-blob-publication-and-missed-notification-recovery); Azure deployment and broker tests remain open. This extends the change-detection gap above rather than certifying the older source dossiers. ^[gap]
 
 The guard is opt-in by configuration: when `Site:InvalidateApiKey` is set, the endpoint compares the supplied key against it with `CryptographicOperations.FixedTimeEquals` and returns `401` on mismatch; when no key is configured, the endpoint is open. ^[code-15,security-05,security-06]
 

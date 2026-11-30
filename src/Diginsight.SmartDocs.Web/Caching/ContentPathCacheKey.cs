@@ -2,7 +2,6 @@ using Diginsight.SmartCache;
 using Diginsight.SmartCache.Externalization;
 using Diginsight.Stringify;
 using Diginsight.SmartDocs.Web.Metadata;
-using Diginsight.SmartDocs.Web.Shared.Services;
 using Newtonsoft.Json;
 
 namespace Diginsight.SmartDocs.Web.Caching;
@@ -24,6 +23,8 @@ namespace Diginsight.SmartDocs.Web.Caching;
 [CacheInterchangeName("LPCK")]
 public sealed record ContentPathCacheKey(string Kind, string Path) : IInvalidatable, IStringifiable
 {
+    public string? PublicationRevision { get; init; }
+
     bool IStringifiable.IsDeep => false;
     object IStringifiable.Subject => this;
 
@@ -41,9 +42,7 @@ public sealed record ContentPathCacheKey(string Kind, string Path) : IInvalidata
         invalidationCallback = null;
         if (invalidationRule is not ContentPathInvalidationRule rule ||
             (rule.Kind is not null && !string.Equals(rule.Kind, Kind, StringComparison.Ordinal)) ||
-            !rule.Paths.Any(path =>
-                OnSameBranch(Path, path) ||
-                (Kind == "page-route-v1" && PageLoader.Candidates(Path).Any(candidate => OnSameBranch(candidate, path)))))
+            !rule.Paths.Any(path => OnSameBranch(Path, path)))
         {
             return false;
         }

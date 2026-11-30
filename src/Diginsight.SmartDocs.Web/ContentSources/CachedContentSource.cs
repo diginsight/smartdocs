@@ -31,7 +31,7 @@ public sealed class CachedContentSource(
     IMarkdownRenderer renderer,
     ILogger<CachedContentSource> logger) : IContentSource, IContentLister
 {
-    private const string ArticleCacheKind = "article-v1";
+    private const string ArticleCacheKind = "article-v2";
     private readonly string origin = Guid.NewGuid().ToString("N");
 
     public async Task<ContentResult?> GetAsync(string contentKey, CancellationToken ct = default)
@@ -87,7 +87,7 @@ public sealed class CachedContentSource(
                 if (previous is { Content: { } priorContent, Page: not null, ResponseBytes: not null } &&
                     string.Equals(priorContent.ETag, content.ETag, StringComparison.Ordinal))
                 {
-                    return previous with { Content = content };
+                    return previous with { Content = content, FullNeedsValidation = false };
                 }
 
                 string leadingText = await FrontMatter.ReadHeadAsync(
@@ -109,14 +109,14 @@ public sealed class CachedContentSource(
             }
 
             CachedArticleRecord record = await ReadRecordAsync(key, freshness.Content, BuildAsync, ct);
-            if (record.Exists && record.Content is null)
-            {
-                record = await ReadRecordAsync(key, TimeSpan.Zero, BuildAsync, ct);
-            }
-
             if (!record.Exists && freshness.Missing < freshness.Content)
             {
                 record = await ReadRecordAsync(key, freshness.Missing, BuildAsync, ct);
+            }
+            while (record.Exists && (record.Content is null || record.FullNeedsValidation))
+            {
+                previous = record;
+                record = await ReadRecordAsync(key, TimeSpan.Zero, BuildAsync, ct);
             }
 
             return record;
@@ -129,14 +129,18 @@ public sealed class CachedContentSource(
 
         async Task<CachedArticleRecord> BuildAsync(CancellationToken innerCt)
         {
+            CachedArticleRecord? resident = smartCache.TryGetDirectFromMemory(key, out _, out object? cached)
+                ? cached as CachedArticleRecord : null;
             string? leadingText = await innerLister.ReadHeadAsync(contentKey, innerCt);
-            return leadingText is null
-                ? CachedArticleRecord.Missing
-                : new CachedArticleRecord(true, null, FrontMatter.ParseHead(leadingText), null, null, null);
+            if (leadingText is null) return CachedArticleRecord.Missing;
+            ArticleHead head = FrontMatter.ParseHead(leadingText);
+            return resident?.Content is null
+                ? new CachedArticleRecord(true, null, head, null, null, null)
+                : resident with { Head = head, FullNeedsValidation = true };
         }
 
         CachedArticleRecord record = await ReadRecordAsync(key, freshness.Content, BuildAsync, ct);
-        if (!record.Exists && freshness.Missing < freshness.Structure)
+        if (!record.Exists && freshness.Missing < freshness.Content)
         {
             record = await ReadRecordAsync(key, freshness.Missing, BuildAsync, ct);
         }
@@ -164,8 +168,9 @@ public sealed class CachedContentSource(
                 async cacheCt =>
                 {
                     long started = invalidations.Generation(key);
+                    long observed = freshness.Clock.GetUtcNow().UtcTicks;
                     CachedArticleRecord created = await valueFactory(cacheCt);
-                    return created with { Origin = origin, Generation = started };
+                    return created with { Origin = origin, Generation = started, ObservedUtcTicks = observed };
                 },
                 options,
                 callerType: typeof(CachedContentSource),
@@ -192,7 +197,7 @@ public sealed class CachedContentSource(
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
-        var key = new ContentPathCacheKey("children", ContentPathCacheKey.Normalize(prefix));
+        var key = new ContentPathCacheKey("children-v2", ContentPathCacheKey.Normalize(prefix));
 
         var options = new SmartCacheOperationOptions
         {
@@ -202,11 +207,16 @@ public sealed class CachedContentSource(
 
         CachedChildren envelope = await smartCache.GetAsync(
             key,
-            async innerCt => new CachedChildren((await innerLister.ListChildrenAsync(prefix, innerCt))?.ToArray() ?? []),
+            async innerCt =>
+            {
+                long observed = freshness.Clock.GetUtcNow().UtcTicks;
+                return new CachedChildren((await innerLister.ListChildrenAsync(prefix, innerCt)).ToArray(), observed);
+            },
             options,
             callerType: typeof(CachedContentSource),
             cancellationToken: ct);
 
+        LevelInputDeadline.Observe(envelope.ObservedUtcTicks, freshness.Structure);
         activity?.SetOutput(new { count = envelope.Items.Length });
         return envelope.Items;
     }
@@ -225,7 +235,23 @@ public sealed class CachedContentSource(
     public async Task<ArticleHead> ReadArticleHeadAsync(string key, CancellationToken ct = default)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { key });
-        CachedArticleRecord record = await ReadHeadRecordAsync(key, ct);
+        CachedArticleRecord record;
+        try
+        {
+            record = await ReadHeadRecordAsync(key, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // A failed origin read is not a deleted article: nothing is cached for this path, the
+            // entry is left out of this one build rather than shown without its front matter (which
+            // may hide it), and the level is marked stale so its next request rebuilds it.
+            logger.LogWarning(ex, "Could not read the head of {Key}; its menu level will be rebuilt", key);
+            LevelInputDeadline.Observe(0, TimeSpan.Zero);
+            return ArticleHead.Empty with { Hidden = true };
+        }
+
+        LevelInputDeadline.Observe(record.ObservedUtcTicks, !record.Exists && freshness.Missing < freshness.Content
+            ? freshness.Missing : freshness.Content);
         activity?.SetOutput(new { hasTitle = record.Head.Title is not null, record.Head.Date });
         return record.Head;
     }
@@ -253,7 +279,9 @@ public sealed class CachedContentSource(
         byte[]? ResponseBytes,
         string? ResponseETag,
         string? Origin = null,
-        long Generation = 0) : ISizeableHeuristically
+        long Generation = 0,
+        bool FullNeedsValidation = false,
+        long ObservedUtcTicks = 0) : ISizeableHeuristically
     {
         public static CachedArticleRecord Missing { get; } =
             new(false, null, ArticleHead.Empty, null, null, null);
@@ -279,7 +307,7 @@ public sealed class CachedContentSource(
     }
 
     /// <summary>Serializable envelope for a folder listing (an array, so it round-trips through Redis).</summary>
-    public sealed record CachedChildren(ChildEntry[] Items) : ISizeableHeuristically
+    public sealed record CachedChildren(ChildEntry[] Items, long ObservedUtcTicks) : ISizeableHeuristically
     {
         public HeuristicSizeResult GetSizeHeuristically(HeuristicSizeGetter innerGet) =>
             new(128L + Items.Sum(static item =>

@@ -24,7 +24,6 @@ using Diginsight.SmartDocs.Web.Sites;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Components.Web;
-using Microsoft.AspNetCore.Components.Endpoints;
 
 namespace Diginsight.SmartDocs.Web;
 
@@ -169,6 +168,7 @@ public class Program
             //   • Diginsight:SmartCache:Redis:Configuration → Redis passive backing store
             services.ConfigureClassAware<SmartCacheCoreOptions>(configuration.GetSection("Diginsight:SmartCache"));
 
+            services.AddSingleton(TimeProvider.System);
             SmartCacheBuilder smartCacheBuilder = services
                 .AddSmartCache(configuration, environment, observabilityManager.LoggerFactory)
                 .AddHttp();
@@ -329,6 +329,7 @@ public class Program
             // aggregates on content change and once the startup warm-up has computed the counts.
             services.AddSignalR();
             services.AddSingleton<NavChangePublisher>();
+            services.AddHostedService(sp => sp.GetRequiredService<NavChangePublisher>());
             services.AddSingleton<ForegroundRequestGate>();
             services.AddSingleton<NavigationWarmupService>();
             services.AddSingleton<INavigationWarmupQueue>(
@@ -336,6 +337,10 @@ public class Program
             services.AddHostedService(
                 sp => sp.GetRequiredService<NavigationWarmupService>());
             services.AddHostedService<RemoteNavigationInvalidationService>();
+            // One path for every content change: the publish endpoint (Blob spaces) and the local
+            // file watcher (FileSystem spaces with WatchForChanges) both report through it.
+            services.AddSingleton<ContentChangeNotifier>();
+            services.AddHostedService<FileSystemContentWatcher>();
 
             builder.UseDiginsightServiceProvider(true);
 
@@ -351,6 +356,22 @@ public class Program
 
             app.UseResponseCompression();
 
+            app.Use(async (context, next) =>
+            {
+                try
+                {
+                    await next(context);
+                }
+                catch (BlobPublicationUnavailableException) when (!context.Response.HasStarted)
+                {
+                    context.Response.Clear();
+                    context.Response.Headers.CacheControl = HttpValidators.NoStorePrivate;
+                    context.Response.Headers.RetryAfter = "5";
+                    await Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                        title: "Content publication is temporarily unavailable.").ExecuteAsync(context);
+                }
+            });
+
             // Capture the principal before any content is served. Full component pages also need the
             // global space list for their shell; point APIs resolve only the scopes they touch.
             if (signIn.Enabled)
@@ -362,14 +383,8 @@ public class Program
             {
                 ReaderAccess reader = context.RequestServices.GetRequiredService<ReaderAccess>();
                 await reader.InitializeAsync(context);
-                if (context.GetEndpoint()?.Metadata.GetMetadata<ComponentTypeMetadata>() is not null)
-                {
-                    await reader.GetVisibleSpacesAsync(context.RequestAborted);
-                }
                 await next(context);
             });
-
-            app.UseMiddleware<NavigationBootstrapMiddleware>();
 
             app.Use(async (context, next) =>
             {
@@ -381,6 +396,7 @@ public class Program
             // or a crawler's misresolved relative link — is answered with a 404 here, before the page
             // router would prerender a "Not found" page for it with status 200.
             app.UsePageRouteGuard();
+            app.UseMiddleware<NavigationBootstrapMiddleware>();
 
             app.UseAntiforgery();
 

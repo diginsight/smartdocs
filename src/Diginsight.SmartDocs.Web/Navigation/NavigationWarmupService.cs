@@ -7,9 +7,8 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 
 public interface INavigationWarmupQueue
 {
-    void EnqueueLevels(string prefix, int depth);
-
-    void EnqueueAll();
+    void SuggestChildren(IReadOnlyList<NavChild> children);
+    void SuggestChangedParent(string path);
 }
 
 public sealed class NavigationWarmupService(
@@ -19,29 +18,34 @@ public sealed class NavigationWarmupService(
     ForegroundRequestGate foreground,
     IConfiguration configuration,
     IHostApplicationLifetime lifetime,
+    TimeProvider clock,
     ILogger<NavigationWarmupService> logger)
     : BackgroundService, INavigationWarmupQueue
 {
     private static readonly TimeSpan FirstResponseGrace = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan MaximumForegroundPause = TimeSpan.FromSeconds(2);
 
-    private readonly Channel<WarmupRequest> _requests = Channel.CreateUnbounded<WarmupRequest>(
-        new UnboundedChannelOptions { SingleReader = true });
+    private readonly Channel<WarmupRequest> _requests = Channel.CreateBounded<WarmupRequest>(
+        new BoundedChannelOptions(32) { SingleReader = true });
     private readonly ConcurrentDictionary<string, byte> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly bool _prefetch = configuration.GetValue<bool>("Site:NavigationPrefetch");
 
-    public void EnqueueLevels(string prefix, int depth)
+    public void SuggestChildren(IReadOnlyList<NavChild> children)
     {
-        if (depth <= 0)
+        if (!_prefetch) return;
+        foreach (NavChild child in children)
         {
-            return;
+            if (child.IsSection && child.Prefix is not null) Enqueue(child.Prefix);
         }
-
-        string normalized = (prefix ?? string.Empty).Replace('\\', '/').Trim('/');
-        Enqueue(new WarmupRequest($"levels:{normalized}:{depth}", normalized, depth, false));
     }
 
-    public void EnqueueAll() =>
-        Enqueue(new WarmupRequest("all", string.Empty, int.MaxValue, true));
+    public void SuggestChangedParent(string path)
+    {
+        string normalized = path.Replace('\\', '/').Trim('/');
+        if (normalized.Length == 0) return; // A global change already schedules complete rediscovery.
+        int slash = normalized.LastIndexOf('/');
+        Enqueue(slash < 0 ? string.Empty : normalized[..slash]);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -65,27 +69,14 @@ public sealed class NavigationWarmupService(
 
         await foreach (WarmupRequest request in _requests.Reader.ReadAllAsync(stoppingToken))
         {
-            _pending.TryRemove(request.Key, out _);
-
             try
             {
                 using var activity = Observability.ActivitySource.StartMethodActivity(
-                    logger, () => new { request.Prefix, request.Depth, request.All });
+                    logger, () => new { request.Prefix });
 
+                if (!IsCurrent(request)) continue;
                 await foreground.WaitForBackgroundTurnAsync(MaximumForegroundPause, stoppingToken);
-                if (request.All)
-                {
-                    await nav.GetIndexAsync(stoppingToken);
-                    await nav.WarmAllLevelsAsync(stoppingToken, WaitForForegroundAsync);
-                }
-                else
-                {
-                    await nav.WarmLevelsAsync(
-                        request.Prefix,
-                        request.Depth,
-                        stoppingToken,
-                        WaitForForegroundAsync);
-                }
+                if (IsCurrent(request)) await nav.GetChildrenAsync(request.Prefix, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -94,6 +85,10 @@ public sealed class NavigationWarmupService(
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Queued navigation warm-up failed for {Prefix}", request.Prefix);
+            }
+            finally
+            {
+                _pending.TryRemove(request.Prefix, out _);
             }
         }
     }
@@ -121,7 +116,6 @@ public sealed class NavigationWarmupService(
                 root.Prefix,
                 cancellationToken,
                 WaitForForegroundAsync));
-            await metrics.DrainAsync(cancellationToken);
             await publisher.PublishCountsReadyAsync();
         }
 
@@ -129,8 +123,6 @@ public sealed class NavigationWarmupService(
         metrics.Invalidate(string.Empty);
         await metrics.DrainAsync(cancellationToken);
 
-        await foreground.WaitForBackgroundTurnAsync(MaximumForegroundPause, cancellationToken);
-        await nav.WarmAllLevelsAsync(cancellationToken, WaitForForegroundAsync);
         await publisher.PublishCountsReadyAsync();
         await metrics.SaveSnapshotAsync(snapshotPath, cancellationToken);
     }
@@ -148,11 +140,16 @@ public sealed class NavigationWarmupService(
         await started.Task.WaitAsync(cancellationToken);
     }
 
-    private void Enqueue(WarmupRequest request)
+    private bool IsCurrent(WarmupRequest request) =>
+        request.Version == CachedDynamicNavBuilder.Version &&
+        clock.GetElapsedTime(request.EnqueuedAt) < TimeSpan.FromSeconds(30) && !nav.IsLevelResident(request.Prefix);
+
+    private void Enqueue(string prefix)
     {
-        if (_pending.TryAdd(request.Key, 0))
+        if (_pending.TryAdd(prefix, 0) && !_requests.Writer.TryWrite(
+            new WarmupRequest(prefix, clock.GetTimestamp(), CachedDynamicNavBuilder.Version)))
         {
-            _requests.Writer.TryWrite(request);
+            _pending.TryRemove(prefix, out _);
         }
     }
 
@@ -164,5 +161,5 @@ public sealed class NavigationWarmupService(
             ? configured
             : Path.Combine(AppContext.BaseDirectory, "nav-metrics-snapshot.json");
 
-    private sealed record WarmupRequest(string Key, string Prefix, int Depth, bool All);
+    private sealed record WarmupRequest(string Prefix, long EnqueuedAt, long Version);
 }

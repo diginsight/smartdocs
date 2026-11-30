@@ -128,20 +128,6 @@ public sealed class FolderMetricsIndex(
         ScheduleDrain();
     }
 
-    /// <summary>
-    /// Like <see cref="Invalidate"/>, but only for a folder the index already tracks. A folder record
-    /// asked for a prefix that no content has (a mistyped or crafted route) must not make the index
-    /// track it: the next drain would fold the new cell and push a record for it, timed by whatever
-    /// change cleared the folder cache, hidden spaces included.
-    /// </summary>
-    public void InvalidateIfTracked(string prefix)
-    {
-        if (_cells.ContainsKey(Normalize(prefix)))
-        {
-            Invalidate(prefix);
-        }
-    }
-
     /// <summary>Marks every tracked folder dirty (startup after loading a seed, or a manual rebuild).</summary>
     public void InvalidateAll()
     {
@@ -180,7 +166,9 @@ public sealed class FolderMetricsIndex(
     /// Non-reentrant: a concurrent call waits, and anything that arrives mid-drain is picked up by
     /// the trailing re-schedule.
     /// </summary>
-    public async Task<IReadOnlyList<string>> DrainAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<string>> DrainAsync(CancellationToken ct = default) => DrainAsync(null, ct);
+
+    private async Task<IReadOnlyList<string>> DrainAsync(Dictionary<string, DiscoveredLevel>? levels, CancellationToken ct)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
 
@@ -209,7 +197,10 @@ public sealed class FolderMetricsIndex(
 
                 long observed = Interlocked.Read(ref cell.Invalidated);   // capture BEFORE
 
-                (int count, DateTimeOffset? latest, Coverage coverage, RootOwnValue? own) = await FoldAsync(prefix, ct);
+                IReadOnlyList<NavChild> level = levels is not null && levels.TryGetValue(prefix, out var discovered) &&
+                    discovered.Version == CachedDynamicNavBuilder.Version
+                    ? discovered.Children : await Nav.GetChildrenAsync(prefix, ct);
+                (int count, DateTimeOffset? latest, Coverage coverage, RootOwnValue? own) = Fold(prefix, level);
 
                 bool ownMoved = own is not null && Supersedes(own.Coverage, _rootOwn.Coverage) && _rootOwn != own;
 
@@ -280,7 +271,9 @@ public sealed class FolderMetricsIndex(
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { root });
 
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await WalkAsync(Normalize(root), NextStamp(), visited, ct, beforeLevel);
+        var levels = new Dictionary<string, DiscoveredLevel>(StringComparer.OrdinalIgnoreCase);
+        await WalkAsync(Normalize(root), NextStamp(), visited, levels, ct, beforeLevel);
+        await DrainAsync(levels, ct);
         activity?.SetOutput(new { visitedCount = visited.Count });
         return visited;
     }
@@ -316,6 +309,7 @@ public sealed class FolderMetricsIndex(
         string prefix,
         long stamp,
         HashSet<string> visited,
+        Dictionary<string, DiscoveredLevel> levels,
         CancellationToken ct,
         Func<CancellationToken, Task>? beforeLevel)
     {
@@ -345,11 +339,14 @@ public sealed class FolderMetricsIndex(
             await beforeLevel(ct);
         }
 
-        foreach (NavChild child in await Nav.GetChildrenAsync(prefix, ct))
+        long version = CachedDynamicNavBuilder.Version;
+        var level = await Nav.GetChildrenAsync(prefix, ct);
+        levels.Add(prefix, new DiscoveredLevel(version, level));
+        foreach (NavChild child in level)
         {
             if (child.IsSection && child.Prefix is not null)
             {
-                await WalkAsync(Normalize(child.Prefix), stamp, visited, ct, beforeLevel);
+                await WalkAsync(Normalize(child.Prefix), stamp, visited, levels, ct, beforeLevel);
             }
         }
     }
@@ -358,10 +355,8 @@ public sealed class FolderMetricsIndex(
     /// Recomputes one folder from its direct children: section children contribute their own cell
     /// (no I/O), article leaves contribute 1. Only this folder's level is listed.
     /// </summary>
-    private async Task<(int Count, DateTimeOffset? Latest, Coverage Coverage, RootOwnValue? Own)> FoldAsync(string prefix, CancellationToken ct)
+    private (int Count, DateTimeOffset? Latest, Coverage Coverage, RootOwnValue? Own) Fold(string prefix, IReadOnlyList<NavChild> level)
     {
-        IReadOnlyList<NavChild> level = await Nav.GetChildrenAsync(prefix, ct);
-
         int count = 0;
         DateTimeOffset? latest = null;
         bool allKnown = true;
@@ -592,6 +587,7 @@ public sealed class FolderMetricsIndex(
     }
 
     private sealed record SnapshotEntry(int Count, DateTimeOffset? Latest, Coverage Coverage);
+    private sealed record DiscoveredLevel(long Version, IReadOnlyList<NavChild> Children);
 
     // The "$format" key can't be mistaken for a folder: an older snapshot, a bare map of folders, has no
     // such key and reads as format 0.

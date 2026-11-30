@@ -1,5 +1,3 @@
-using Diginsight.SmartDocs.Web.Shared.Services;
-
 namespace Diginsight.SmartDocs.Web.Caching;
 
 /// <summary>Tracks invalidations, including those received before a metadata scope is first read.</summary>
@@ -14,10 +12,7 @@ public sealed class MetadataInvalidationTracker
         return Generation([metadataKey]);
     }
 
-    public long Generation(ContentPathCacheKey key) =>
-        Generation(key.Kind == "page-route-v1"
-            ? PageLoader.Candidates(key.Path)
-            : [key.Path]);
+    public long Generation(ContentPathCacheKey key) => Generation([key.Path]);
 
     private long Generation(IEnumerable<string> paths)
     {

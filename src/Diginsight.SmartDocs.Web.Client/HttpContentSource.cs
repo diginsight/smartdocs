@@ -32,9 +32,10 @@ public sealed class HttpContentSource(HttpClient http, NavigationManager navigat
             return RenderedPageResolution.Nothing;
         }
 
-        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            or HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable)
         {
-            // A full document request uses the host's branded error page and real HTTP status,
+            // A full document request uses the host's branded entry page and real HTTP status,
             // including when a Markdown link was followed through the interactive router.
             navigation.NavigateTo(navigation.Uri, forceLoad: true);
             return RenderedPageResolution.Nothing;

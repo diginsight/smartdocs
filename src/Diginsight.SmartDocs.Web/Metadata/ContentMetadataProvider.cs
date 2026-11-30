@@ -22,8 +22,8 @@ public sealed class ContentMetadataProvider(
     SiteOptions site,
     ILogger<ContentMetadataProvider> logger)
 {
-    public const string CanonicalCacheKind = "metadata-v1";
-    public const string CompatibleCacheKind = "metadata-v1-legacy";
+    public const string CanonicalCacheKind = "metadata-v2";
+    public const string CompatibleCacheKind = "metadata-v2-legacy";
 
     private readonly string origin = Guid.NewGuid().ToString("N");
     private readonly ConcurrentDictionary<string, string> reported = new(StringComparer.OrdinalIgnoreCase);
@@ -77,8 +77,9 @@ public sealed class ContentMetadataProvider(
                     async innerCt =>
                     {
                         long started = invalidations.Generation(mountedKey);
+                        long observed = freshness.Clock.GetUtcNow().UtcTicks;
                         MetadataOutcome outcome = await ReadAsync(access, folder, innerCt);
-                        return MetadataSnapshotEnvelope.From(outcome, origin, started);
+                        return MetadataSnapshotEnvelope.From(outcome, origin, started) with { ObservedUtcTicks = observed };
                     },
                     options,
                     callerType: typeof(ContentMetadataProvider),
@@ -91,6 +92,7 @@ public sealed class ContentMetadataProvider(
                     continue;
                 }
 
+                LevelInputDeadline.Observe(envelope.ObservedUtcTicks, root ? freshness.Access : freshness.Structure);
                 MetadataOutcome result = envelope.ToOutcome();
                 Report(mountedKey, result, null);
                 activity?.SetOutput(new { result.Status });
@@ -104,6 +106,7 @@ public sealed class ContentMetadataProvider(
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             MetadataOutcome result = MetadataOutcome.Unreadable($"{ex.GetType().Name}: {ex.Message}");
+            LevelInputDeadline.Observe(0, TimeSpan.Zero);
             Report(mountedKey, result, ex);
             activity?.SetOutput(new { result.Status });
             return result;

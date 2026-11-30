@@ -16,7 +16,7 @@ public sealed record MetadataSnapshotEnvelope(
     string? Problem,
     string[] Warnings,
     string Origin,
-    long Generation) : ISizeableHeuristically
+    long Generation, long ObservedUtcTicks = 0) : ISizeableHeuristically
 {
     public static MetadataSnapshotEnvelope From(MetadataOutcome outcome, string origin, long generation)
     {
@@ -68,7 +68,7 @@ public sealed record MetadataSnapshotEnvelope(
         try
         {
             var navigationValues = (Navigation.Values ?? new Dictionary<string, string>())
-                .ToImmutableDictionary(static p => p.Key, static p => p.Value, StringComparer.OrdinalIgnoreCase);
+                .ToImmutableSortedDictionary(static p => p.Key, static p => p.Value, StringComparer.OrdinalIgnoreCase);
             if (navigationValues.ContainsKey("access") || navigationValues.ContainsKey("repository"))
             {
                 return MetadataOutcome.Invalid("The cached navigation projection contains a reserved key.", Fingerprint);

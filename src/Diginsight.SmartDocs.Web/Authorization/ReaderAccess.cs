@@ -131,6 +131,14 @@ public sealed class ReaderAccess(
             : record;
     }
 
+    internal async Task<FolderRecord> ProjectFolderAsync(NavChild child, CancellationToken ct)
+    {
+        string prefix = child.Prefix ?? throw new ArgumentException("Expected a section.", nameof(child));
+        return await IsPathVisibleAsync(prefix, ct)
+            ? await folders.ProjectAsync(child, ct)
+            : folders.Unknown(prefix);
+    }
+
     /// <summary>The site-wide counts this reader may see, or null while the index has no root cell.</summary>
     public async Task<FolderMetrics?> GetTotalAsync(CancellationToken cancellationToken = default) =>
         counts.ComposeRoot(await GetAllVisibilityAsync(cancellationToken));

@@ -26,10 +26,17 @@ public sealed class FolderRecordProvider(
         return record;
     }
 
-    public void Invalidate(string prefix)
+    internal async Task<FolderRecord> ProjectAsync(NavChild child, CancellationToken ct)
     {
-        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
-        metrics.InvalidateIfTracked(Normalize(prefix));
+        string prefix = child.Prefix ?? throw new ArgumentException("Expected a section.", nameof(child));
+        if (child.Metadata is { } meta)
+        {
+            return Compose(prefix, child, meta, metrics.TryGet(prefix) ?? default);
+        }
+
+        // Mount nodes have no authored metadata on the parent. Match the standalone folder projection.
+        FolderMeta fallback = await content.ReadFolderMetaAsync($"{prefix}/metadata.yml", ct);
+        return Compose(prefix, null, fallback, metrics.TryGet(prefix) ?? default);
     }
 
     private async Task<FolderRecord> BuildAsync(string prefix, CancellationToken cancellationToken)

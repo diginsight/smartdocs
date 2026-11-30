@@ -15,6 +15,7 @@ public partial class MainLayout
     private DotNetObjectReference<MainLayout>? _selfRef;
     private string _themeStorageKey = "lh-theme";
     private string? _defaultTheme;
+    private string? _stylesheetUrl;
     private int _themeRevision;
     private bool _themeReadPending;
     private bool _rerenderMermaid;
@@ -119,6 +120,7 @@ public partial class MainLayout
     private void SelectThemeContext(bool force = false)
     {
         SpaceShellInfo? space = Site.ResolveSpace(Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0]);
+        _stylesheetUrl = space?.StylesheetUrl;
         string key = "lh-theme";
         string defaultTheme = Site.Branding.DefaultTheme;
         if (space is not null && !string.IsNullOrWhiteSpace(space.DefaultTheme))

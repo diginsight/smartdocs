@@ -20,11 +20,23 @@ using Diginsight.SmartDocs.Web.Shared.Sites;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Diginsight.SmartDocs.Web.Sites;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.Authentication;
+using IAuthenticationService = Microsoft.AspNetCore.Authentication.IAuthenticationService;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components.Endpoints;
+using Microsoft.AspNetCore.Http;
+using Diginsight.SmartDocs.Web.Components;
+using Diginsight.SmartDocs.Web.Endpoints;
+using System.Security.Claims;
+using System.Net;
+using Diginsight.SmartDocs.Web.Client;
+using Microsoft.AspNetCore.Components;
 
 internal static class ProviderChecks
 {
@@ -74,12 +86,14 @@ internal static class ProviderChecks
         await FingerprintInvalidationRaceAsync(assert);
         await HubRefreshAsync(assert);
         await ArticleCacheConsolidationAsync(assert);
-        await RouteAliasInvalidationAsync(assert);
+        await RouteCandidateInvalidationAsync(assert);
+        await HeadReadFailureIsNotCachedAsync(assert);
         await FolderDescriptionConsolidationAsync(assert);
         await ScopeIsolationAsync(assert);
         await ScopedRoleEvaluationAsync(assert);
         await ConsumersAsync(assert);
         await DeliveryBoundariesAsync(assert);
+        await LoginEntryAsync(assert);
         await FileSystemAliasesAsync(assert);
         LiveRefreshFiltering(assert);
         foreach (bool blobShaped in new[] { false, true })
@@ -506,7 +520,7 @@ internal static class ProviderChecks
         var space = NewSpace("foreign", "/foreign");
         var foreignProvider = NewProvider(
             [new SpaceContentAccess(space, foreignSource, foreignSource)], new PreloadedCache(roundtrip),
-            foreignParser, new ContentFreshnessOptions(), new SiteOptions { LegacyMetadataCompatibility = false });
+            foreignParser, ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = false });
         MetadataOutcome foreign = await foreignProvider.GetForSpaceAsync("foreign");
         assert(foreign.Document?.Access?.Grants("reader").Contains("read") == true &&
             foreignSource.Reads == 0 && foreignParser.Count == 0, "second-host snapshot hit performs no origin read or parse");
@@ -551,6 +565,11 @@ internal static class ProviderChecks
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.Services.AddSmartCache(builder.Configuration, builder.Environment);
+        builder.Services.AddHttpContextAccessor();
+        SpaceOptions registeredSpace = NewSpace("coordination", "/coordination");
+        var registeredSource = new CountingSource(StringComparer.Ordinal);
+        builder.Services.AddSingleton(new SpaceRegistry([registeredSpace]));
+        builder.Services.AddSingleton(new SpaceContentRegistry([new(registeredSpace, registeredSource, registeredSource)]));
         SmartCacheCoordination.Register(builder.Services);
         using (IHost coordinatedHost = builder.Build())
         {
@@ -565,7 +584,7 @@ internal static class ProviderChecks
             NullLogger<CoordinatedSmartCache>.Instance);
         SpaceOptions space = NewSpace("alpha", "/alpha");
         var provider = NewProvider([new(space, fixture.Source, fixture.Source)], cache, fixture.Parser,
-            new ContentFreshnessOptions(), new SiteOptions { LegacyMetadataCompatibility = false }, tracker);
+            ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = false }, tracker);
 
         var rule = new ContentPathInvalidationRule(["alpha"], changedPaths: ["alpha/metadata.yml"]);
         ContentPathInvalidationRule transmitted =
@@ -620,7 +639,7 @@ internal static class ProviderChecks
         lateCache.AddExternalMiss(new CacheMissDescriptor("other-host", key, lateFixture.Clock.GetUtcNow(), "other-host",
             (typeof(MetadataSnapshotEnvelope), stale)));
         var lateProvider = NewProvider([new(space, lateFixture.Source, lateFixture.Source)], lateCache,
-            lateFixture.Parser, new ContentFreshnessOptions(),
+            lateFixture.Parser, ShortFreshness(),
             new SiteOptions { LegacyMetadataCompatibility = false }, lateTracker);
         result = await lateProvider.GetForSpaceAsync("alpha");
         assert(result.Document?.Access?.Grants("Reader").Contains("Read") == false && lateFixture.Source.Reads == 1,
@@ -646,7 +665,7 @@ internal static class ProviderChecks
         var mounted = new SpaceMountedContentSource(registry, new SpaceContentRegistry(entries),
             NullLogger<SpaceMountedContentSource>.Instance);
         var tracker = new MetadataInvalidationTracker();
-        var freshness = new ContentFreshnessOptions();
+        var freshness = ShortFreshness();
         ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser,
             freshness, new SiteOptions { LegacyMetadataCompatibility = false }, tracker);
         var fingerprints = new VisibleMetadataFingerprint(
@@ -713,7 +732,7 @@ internal static class ProviderChecks
         var mounted = new SpaceMountedContentSource(registry, new SpaceContentRegistry(entries),
             NullLogger<SpaceMountedContentSource>.Instance);
         var tracker = new MetadataInvalidationTracker();
-        var freshness = new ContentFreshnessOptions();
+        var freshness = ShortFreshness();
         var site = new SiteOptions { LegacyMetadataCompatibility = false };
         ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, site, tracker);
         var fingerprints = new VisibleMetadataFingerprint(mounted, provider, registry, site, tracker, freshness, fixture.Clock,
@@ -741,7 +760,7 @@ internal static class ProviderChecks
         var mounted = new SpaceMountedContentSource(registry, new SpaceContentRegistry(entries),
             NullLogger<SpaceMountedContentSource>.Instance);
         var tracker = new MetadataInvalidationTracker();
-        var freshness = new ContentFreshnessOptions();
+        var freshness = ShortFreshness();
         var site = new SiteOptions { LegacyMetadataCompatibility = false };
         ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, site, tracker);
         var fingerprints = new VisibleMetadataFingerprint(mounted, provider, registry, site, tracker, freshness, fixture.Clock,
@@ -770,10 +789,14 @@ internal static class ProviderChecks
         {
             observedCancellation = true;
         }
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        int listings = fixture.Source.Listings;
         Task<string> survivor = fingerprints.ForSpaceAsync(alpha);
         fixture.Source.ReleaseRead();
         assert(observedCancellation && await survivor == recovered && fixture.Source.Reads == 3,
             "canceling one fingerprint caller does not cancel the shared traversal");
+        assert(await fingerprints.ForSpaceAsync(alpha) == recovered && fixture.Source.Listings == listings + 1,
+            "a late waiter shares the slow traversal and reuse starts at successful completion");
     }
 
     private static async Task FingerprintInvalidationRaceAsync(Action<bool, string> assert)
@@ -787,7 +810,7 @@ internal static class ProviderChecks
         var mounted = new SpaceMountedContentSource(registry, new SpaceContentRegistry(entries),
             NullLogger<SpaceMountedContentSource>.Instance);
         var tracker = new MetadataInvalidationTracker();
-        var freshness = new ContentFreshnessOptions();
+        var freshness = ShortFreshness();
         var site = new SiteOptions { LegacyMetadataCompatibility = false };
         ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, site, tracker);
         var fingerprints = new VisibleMetadataFingerprint(mounted, provider, registry, site, tracker, freshness, fixture.Clock,
@@ -820,7 +843,7 @@ internal static class ProviderChecks
         var cache = new CoordinatedSmartCache(fixture.Cache, fixture.Companion, tracker, new RemoteContentInvalidations(),
             NullLogger<CoordinatedSmartCache>.Instance);
         var site = new SiteOptions { LegacyMetadataCompatibility = false };
-        var freshness = new ContentFreshnessOptions();
+        var freshness = ShortFreshness();
         var metadata = new ContentMetadataProvider(content, registry, cache, tracker, fixture.Parser, freshness,
             site, NullLogger<ContentMetadataProvider>.Instance);
         var physical = new SpaceMountedContentSource(registry, content, NullLogger<SpaceMountedContentSource>.Instance);
@@ -839,21 +862,64 @@ internal static class ProviderChecks
         var evaluator = new SpaceVisibilityEvaluator(registry, resolver, NullLogger<SpaceVisibilityEvaluator>.Instance);
         var active = new ActiveRoleSets();
         var hub = new CapturingHub();
-        var publisher = new NavChangePublisher(metrics, nav, folders, hub, active, evaluator, resolver,
+        using var publisher = new NavChangePublisher(metrics, nav, folders, hub, active, evaluator, resolver,
             new ReaderCountComposer(metrics, registry), registry,
             new VisibleMetadataFingerprint(cachedContent, metadata, registry, site, tracker, freshness, fixture.Clock,
                 NullLogger<VisibleMetadataFingerprint>.Instance),
             NullLogger<NavChangePublisher>.Instance);
+        await publisher.PublishCountsReadyAsync();
+        assert(inner.Reads.IsEmpty, "no active groups produce zero outbound record builds");
+        publisher.Wire();
+        metrics.Invalidate(string.Empty);
+        await metrics.DrainAsync();
+        var settled = metrics.Dump()[string.Empty];
         RoleSet reader = RoleSet.SignedIn(["Reader"]);
         RoleSet anonymous = RoleSet.Anonymous;
         active.Add("reader", reader);
         active.Add("anonymous", anonymous);
+        fixture.Source.BlockListing("guide");
+        Task coldConnect = publisher.SendCurrentCountsAsync(hub.Client("revoked-during-connect"), reader);
+        await fixture.Source.ListingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Source.Set("metadata.yml", RevokedPolicy);
+        nav.Invalidate("alpha/metadata.yml");
+        fixture.Source.ReleaseListing();
+        await coldConnect;
+        assert(hub.Messages.Any(m => m.Target == "revoked-during-connect" &&
+            m.Method == NavHubContract.VisibleSpaces && m.Arguments[0] is string[] { Length: 0 }),
+            "a cold connect rechecks current visibility after a slow descendant traversal");
+        fixture.Source.Set("metadata.yml", Policy);
+        nav.Invalidate("alpha/metadata.yml");
         await publisher.SendCurrentCountsAsync(hub.Client("reader"), reader);
         await publisher.SendCurrentCountsAsync(hub.Client("anonymous"), anonymous);
+        await publisher.PublishCountsReadyAsync();
+        assert(metrics.Dump()[string.Empty] == settled && (await metrics.DrainAsync()).Count == 0 &&
+            hub.Sent("reader", NavHubContract.CountsReady),
+            "initial counts and counts-ready publication leave a settled root unchanged");
+        hub.Messages.Clear();
+
+        fixture.Source.BlockListing("guide");
+        nav.Invalidate("alpha/guide/metadata.yml");
+        Task publishing = publisher.PublishChangeAsync("alpha/guide/metadata.yml");
+        await fixture.Source.ListingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        int blockedListings = fixture.Source.Listings;
+        try
+        {
+            await publisher.SendCurrentCountsAsync(hub.Client("reader"), reader).WaitAsync(TimeSpan.FromSeconds(3));
+            assert(hub.Sent("reader", NavHubContract.VisibleSpaces) && fixture.Source.Listings == blockedListings,
+                "known connect completes with no descendant listings while publication is blocked in a walk");
+        }
+        finally
+        {
+            fixture.Source.ReleaseListing();
+            await publishing;
+        }
         hub.Messages.Clear();
 
         fixture.Source.Set("guide/metadata.yml", "label: Updated");
         nav.Invalidate();
+        hub.FailRefresh = true;
+        await publisher.PublishChangeAsync(string.Empty);
+        hub.FailRefresh = false;
         await publisher.PublishChangeAsync(string.Empty);
         assert(hub.Sent(ActiveRoleSets.GroupOf(reader), NavHubContract.RefreshRequired) &&
             !hub.Sent(ActiveRoleSets.GroupOf(anonymous), NavHubContract.RefreshRequired),
@@ -885,6 +951,83 @@ internal static class ProviderChecks
         assert(hub.Sent(ActiveRoleSets.GroupOf(reader), NavHubContract.RefreshRequired) &&
             !hub.Sent(ActiveRoleSets.GroupOf(anonymous), NavHubContract.RefreshRequired),
             "a newly restored reader receives a refresh");
+
+        active.Remove("reader");
+        active.Remove("anonymous");
+        await WarmupHintsAsync(nav, metrics, publisher, inner, fixture.Clock, assert);
+        var foreign = new RemoteContentInvalidations();
+        var hints = new CapturedHints();
+        using var remoteService = new RemoteNavigationInvalidationService(foreign, nav, publisher, hints,
+            NullLogger<RemoteNavigationInvalidationService>.Instance);
+        await remoteService.StartAsync(default);
+        try
+        {
+            foreign.Enqueue(new ContentPathInvalidationRule("alpha/guide/one.md"));
+            assert(await hints.Suggested.Task.WaitAsync(TimeSpan.FromSeconds(5)) == "alpha/guide/one.md",
+                "remote change processing suggests only the named path, not a site-wide walk");
+        }
+        finally { await remoteService.StopAsync(default); }
+    }
+
+    private sealed class CapturedHints : INavigationWarmupQueue
+    {
+        public TaskCompletionSource<string> Suggested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void SuggestChangedParent(string path) => Suggested.SetResult(path);
+        public void SuggestChildren(IReadOnlyList<NavChild> children) => throw new InvalidOperationException();
+    }
+
+    private static async Task WarmupHintsAsync(CachedDynamicNavBuilder nav, FolderMetricsIndex metrics,
+        NavChangePublisher publisher, EmptyNavBuilder inner, ManualClock clock, Action<bool, string> assert)
+    {
+        string snapshot = Path.Combine(Path.GetTempPath(), $"smartdocs-metrics-{Guid.NewGuid():N}.json");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Site:MetricsSnapshotPath"] = snapshot, ["Site:NavigationPrefetch"] = "true"
+        }).Build();
+        var foreground = new ForegroundRequestGate();
+        using (foreground.Enter()) { }
+        using var lifetime = new CancellationTokenSource();
+        using var service = new NavigationWarmupService(nav, metrics, publisher, foreground, configuration,
+            new StartedLifetime(lifetime.Token), clock, NullLogger<NavigationWarmupService>.Instance);
+        try
+        {
+            service.SuggestChangedParent("superseded/file.md");
+            nav.Invalidate("other");
+            service.SuggestChangedParent("expired/file.md");
+            clock.Advance(TimeSpan.FromSeconds(31));
+            await nav.GetChildrenAsync("covered");
+            service.SuggestChangedParent("covered/file.md");
+            service.SuggestChangedParent("blocked/file.md");
+            var hints = Enumerable.Range(0, 40)
+                .Select(i => new NavChild($"Folder {i}", null, $"hint-{i}", null, true, true)).ToArray();
+            service.SuggestChildren(hints);
+            await nav.GetChildrenAsync("demand");
+            await service.StartAsync(default);
+            await inner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            service.SuggestChangedParent("blocked/again.md");
+            inner.Release.TrySetResult();
+            await inner.LastHint.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await service.StopAsync(default);
+            assert(!inner.Reads.ContainsKey("expired") && !inner.Reads.ContainsKey("superseded") &&
+                inner.Reads["covered"] == 1, "obsolete and fresh-resident hints do no origin work");
+            assert(inner.Reads["blocked"] == 1 && inner.Reads["demand"] == 1 &&
+                inner.Reads.Keys.Count(key => key.StartsWith("hint-")) == 28,
+                "32 pending hints stay bounded, running duplicates coalesce, and demand is not dropped");
+        }
+        finally
+        {
+            inner.Release.TrySetResult();
+            await service.StopAsync(default);
+            File.Delete(snapshot);
+        }
+    }
+
+    private sealed class StartedLifetime(CancellationToken stopping) : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => new(true);
+        public CancellationToken ApplicationStopping => stopping;
+        public CancellationToken ApplicationStopped => stopping;
+        public void StopApplication() => throw new NotSupportedException();
     }
 
     private static async Task ArticleCacheConsolidationAsync(Action<bool, string> assert)
@@ -925,32 +1068,105 @@ internal static class ProviderChecks
         assert(changed.Page?.Title == "Second" && changed.ResponseETag != first.ResponseETag &&
             fixture.Source.Reads == 2,
             "article invalidation replaces the co-located source and rendered representation");
+        fixture.Clock.Advance(TimeSpan.FromMinutes(6));
+        await fixture.Cached.ReadArticleHeadAsync("alpha/article.md");
+        var afterMenu = await fixture.Cached.GetArticleRecordAsync("alpha/article.md");
+        assert(ReferenceEquals(changed.ResponseBytes, afterMenu.ResponseBytes),
+            "an expired menu head keeps resident serialized bytes only after full revision validation");
+        fixture.Source.Set("article.md", "---\ntitle: Second\n---\n# Second\n\nOnly the body changed.");
+        fixture.Clock.Advance(TimeSpan.FromMinutes(6));
+        await fixture.Cached.ReadArticleHeadAsync("alpha/article.md");
+        var bodyEdit = await fixture.Cached.GetArticleRecordAsync("alpha/article.md");
+        assert(bodyEdit.ResponseETag != changed.ResponseETag && bodyEdit.Page!.Html.Contains("Only the body changed."),
+            "an identical navigation head cannot renew a changed article body");
+
+        ContentFreshnessOptions distinctFreshness = ShortFreshness();
+        distinctFreshness.Structure = TimeSpan.FromSeconds(10);
+        using var distinctAges = new ConsumerFixture(false, freshness: distinctFreshness);
+        await distinctAges.Cached.ReadArticleHeadAsync("alpha/new.md");
+        distinctAges.Source.Set("new.md", "---\ntitle: New\n---\n# New");
+        distinctAges.Clock.Advance(TimeSpan.FromSeconds(31));
+        assert((await distinctAges.Cached.ReadArticleHeadAsync("alpha/new.md")).Title == "New",
+            "missing heads recheck at Missing even when Structure is shorter than Missing");
+
+        using var race = new ConsumerFixture(false);
+        race.Source.Set("racing.md", "---\ntitle: Old\n---\n# Old");
+        race.Source.BlockNextRead();
+        var filling = race.Cached.GetArticleRecordAsync("alpha/racing.md");
+        await race.Source.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var readingHead = race.Cached.ReadArticleHeadAsync("alpha/racing.md");
+        race.Source.Set("racing.md", "---\ntitle: New\n---\n# New");
+        var invalidated = new ContentPathInvalidationRule("alpha/racing.md");
+        race.Tracker.Invalidate(invalidated);
+        race.Cache.Invalidate(invalidated);
+        race.Source.ReleaseRead();
+        assert((await filling).Page?.Title == "New" && (await readingHead).Title == "New" &&
+            (await race.Cached.GetArticleRecordAsync("alpha/racing.md")).Page?.Title == "New",
+            "concurrent head and full reads cannot restore a revision invalidated during the fill");
     }
 
-    private static async Task RouteAliasInvalidationAsync(Action<bool, string> assert)
+    private static async Task RouteCandidateInvalidationAsync(Action<bool, string> assert)
     {
-        using var fixture = new ConsumerFixture(required: false);
+        using var fixture = new ConsumerFixture(required: false, freshness: new ContentFreshnessOptions());
         fixture.Source.Set("guide.md", "# File route");
         fixture.Source.Set("guide/index.md", "# Folder route");
-        var pages = new RenderedPageProvider(
-            fixture.Cached,
-            fixture.Cache,
-            fixture.Tracker,
-            new ContentFreshnessOptions(),
-            NullLogger<RenderedPageProvider>.Instance);
+        var pages = new RenderedPageProvider(fixture.Cached, NullLogger<RenderedPageProvider>.Instance);
 
         RenderedPageResolution first = await pages.ResolveRenderedAsync("alpha/guide");
         assert(first.ContentKey == "alpha/guide.md" && first.Page?.Title == "File route",
-            "route cache preserves file-before-folder candidate precedence");
+            "route resolution preserves file-before-folder candidate precedence");
+
+        int reads = fixture.Source.Reads;
+        int heads = fixture.Source.HeadReads;
+        int validations = fixture.Source.Validations;
+        fixture.Clock.Advance(TimeSpan.FromDays(30));
+        RenderedPageResolution warm = await pages.ResolveRenderedAsync("alpha/guide");
+        assert(warm.ResponseETag == first.ResponseETag && fixture.Source.Reads == reads &&
+            fixture.Source.HeadReads == heads && fixture.Source.Validations == validations,
+            "with default tolerances a warm route reads nothing from the origin after 30 days");
 
         fixture.Source.Remove("guide.md");
-        var rule = new ContentPathInvalidationRule("alpha/guide.md");
-        fixture.Tracker.Invalidate(rule);
-        fixture.Cache.Invalidate(rule);
+        Invalidate("alpha/guide.md");
         RenderedPageResolution changed = await pages.ResolveRenderedAsync("alpha/guide");
         assert(changed.ContentKey == "alpha/guide/index.md" && changed.Page?.Title == "Folder route",
-            "file-candidate invalidation refreshes its route alias and selects the next candidate");
+            "invalidating the file candidate drops its record and selects the next candidate");
+
+        fixture.Source.Set("guide.md", "# Preferred again");
+        Invalidate("alpha/guide.md");
+        assert((await pages.ResolveRenderedAsync("alpha/guide")).Page?.Title == "Preferred again",
+            "invalidating a cached miss lets a re-added preferred file win again without waiting");
+
+        void Invalidate(string path)
+        {
+            var rule = new ContentPathInvalidationRule(path);
+            fixture.Tracker.Invalidate(rule);
+            fixture.Cache.Invalidate(rule);
+        }
     }
+
+    private static async Task HeadReadFailureIsNotCachedAsync(Action<bool, string> assert)
+    {
+        using var fixture = new ConsumerFixture(required: false, freshness: new ContentFreshnessOptions());
+        fixture.Source.Set("flaky.md", "---\ntitle: Flaky\n---\n# Flaky");
+        fixture.Source.FailNextHeadRead();
+
+        ArticleHead failed = await fixture.Cached.ReadArticleHeadAsync("alpha/flaky.md");
+        ArticleHead recovered = await fixture.Cached.ReadArticleHeadAsync("alpha/flaky.md");
+        assert(failed.Hidden && recovered.Title == "Flaky" && !recovered.Hidden,
+            "a transient head-read failure hides the entry once and is not cached as a miss");
+    }
+
+    // The tolerances these checks were written against; production defaults are 31 days because
+    // change notifications, not elapsed time, refresh content.
+    private static ContentFreshnessOptions ShortFreshness(TimeProvider? clock = null) =>
+        new(clock ?? TimeProvider.System)
+        {
+            Content = TimeSpan.FromMinutes(5),
+            Missing = TimeSpan.FromSeconds(30),
+            NavLevel = TimeSpan.FromMinutes(5),
+            Structure = TimeSpan.FromMinutes(5),
+            Access = TimeSpan.FromSeconds(30),
+        };
 
     private static async Task FolderDescriptionConsolidationAsync(Action<bool, string> assert)
     {
@@ -965,7 +1181,7 @@ internal static class ProviderChecks
         var registry = new SpaceRegistry([alpha]);
         var contentRegistry = new SpaceContentRegistry([new(alpha, fixture.Source, fixture.Source)]);
         var invalidations = new MetadataInvalidationTracker();
-        var freshness = new ContentFreshnessOptions();
+        var freshness = ShortFreshness(fixture.Clock);
         var site = new SiteOptions { LegacyMetadataCompatibility = false };
         var metadata = new ContentMetadataProvider(
             contentRegistry, registry, fixture.Cache, invalidations, fixture.Parser, freshness, site,
@@ -1004,6 +1220,15 @@ internal static class ProviderChecks
         assert(!collapsed.IsSection && collapsed.Metadata?.Label == "One-article folder" &&
             collapsedRecord.Label == "One-article folder",
             "collapsed-folder records reuse metadata retained in the cached navigation description");
+
+        await cached.ListChildrenAsync("alpha/guide");
+        fixture.Clock.Advance(TimeSpan.FromSeconds(298));
+        fixture.Source.Set("guide/three.md", "# Three");
+        var beforeExpiry = await nav.GetChildrenAsync("alpha/guide");
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        var pastExpiry = await nav.GetChildrenAsync("alpha/guide");
+        assert(beforeExpiry.Count == 2 && pastExpiry.Count == 3,
+            "a newly built level cannot extend the five-minute lifetime of an older listing");
     }
 
     private static async Task ScopeIsolationAsync(Action<bool, string> assert)
@@ -1022,7 +1247,7 @@ internal static class ProviderChecks
         SpaceOptions root = NewSpace("root", "/");
         var provider = NewProvider(
             [new(alpha, fixture.Source, fixture.Source), new(beta, secondSource, secondSource), new(root, rootSource, rootSource)],
-            fixture.Cache, fixture.Parser, new ContentFreshnessOptions(), new SiteOptions { LegacyMetadataCompatibility = false });
+            fixture.Cache, fixture.Parser, ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = false });
         MetadataOutcome a = await provider.GetForSpaceAsync("alpha");
         MetadataOutcome b = await provider.GetForSpaceAsync("beta");
         MetadataOutcome r = await provider.GetForMetadataKeyAsync("metadata.yml");
@@ -1152,6 +1377,153 @@ internal static class ProviderChecks
             "signed-in readers without roles retain authenticated only");
     }
 
+    public static async Task LoginEntryAsync(Action<bool, string> assert)
+    {
+        foreach (HttpStatusCode status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden,
+            HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable, HttpStatusCode.NoContent })
+        {
+            using var http = new HttpClient(new EntryResponseHandler(status)) { BaseAddress = new Uri("http://localhost/") };
+            var navigation = new EntryNavigation();
+            var source = new HttpContentSource(http, navigation);
+            RenderedPageResolution result = await source.ResolveRenderedAsync("alpha/article");
+            assert(result.Handled && result.Page is null, $"client entry handles {status} without a deserialization error");
+            assert(navigation.Reloaded == (status != HttpStatusCode.NoContent),
+                $"client entry reloads the document for {status} only when it needs an entry page");
+        }
+
+        await CheckAsync(Policy, "/", signedIn: false, expected: 401);
+        await CheckAsync(Policy, "/alpha/article", signedIn: false, expected: 401);
+        await CheckAsync(Policy, "/", signedIn: true, expected: 403);
+        await CheckAsync(Policy, "/alpha/article", signedIn: true, expected: 403);
+        await CheckAsync(Policy, "/alpha/article", signedIn: true, expected: 200, role: "Reader");
+        await CheckAsync(Policy, "/alpha/article", signedIn: true, expected: 200, scoped: true);
+        await CheckAsync(Policy, "/", signedIn: false, expected: 503, signInEnabled: false);
+        await CheckAsync(Policy, "/alpha/article", signedIn: false, expected: 503, signInEnabled: false);
+        await CheckAsync(Policy, "/alpha/missing", signedIn: false, expected: 404, autoRedirect: true);
+        await CheckAsync(null, "/", signedIn: false, expected: 200);
+        await CheckAsync(null, "/alpha/article", signedIn: false, expected: 200);
+        await CheckAsync("schema: smartdocs-metadata/v1\naccess: null", "/", signedIn: false, expected: 503, autoRedirect: true);
+        await CheckAsync("schema: smartdocs-metadata/v1\naccess: null", "/alpha/article", signedIn: false, expected: 503);
+        await CheckAsync(null, "/", signedIn: false, expected: 503, required: true);
+        await CheckAsync(Policy, "/alpha/article", signedIn: false, expected: 302, autoRedirect: true);
+        await CheckAsync(Policy, "/alpha/article", signedIn: false, expected: 401, autoRedirect: true);
+        await CheckAsync(Policy, "/alpha/article", signedIn: true, expected: 403, autoRedirect: true);
+        await CheckAsync(null, "/missing", signedIn: false, expected: 401, siteFloor: "authenticated");
+        await CheckAsync(null, "/missing", signedIn: false, expected: 302, siteFloor: "authenticated", autoRedirect: true);
+        await CheckAsync(null, "/missing", signedIn: false, expected: 503, siteFloor: "authenticated", signInEnabled: false);
+        await CheckAsync(null, "/alpha/article", signedIn: true, expected: 200, siteFloor: "authenticated");
+        await CheckAsync(Policy, "/", signedIn: false, expected: 200, publicSpace: true);
+        await CheckAsync(Policy, "/alpha/article", signedIn: false, expected: 401, publicSpace: true);
+        await CheckAsync(Policy, "/", signedIn: false, expected: 401, rootMounted: true);
+        await CheckAsync(Policy, "/article", signedIn: false, expected: 401, rootMounted: true);
+        await CheckAsync(Policy, "/article", signedIn: true, expected: 200, role: "Reader", rootMounted: true);
+        await CheckAsync(null, "/", signedIn: false, expected: 401, spaceFloor: "authenticated");
+        await CheckAsync(null, "/alpha/article", signedIn: true, expected: 200, spaceFloor: "authenticated");
+        await CheckAsync("schema: smartdocs-metadata/v1\naccess: null", "/", signedIn: false, expected: 200, publicSpace: true);
+
+        async Task CheckAsync(string? policy, string path, bool signedIn, int expected,
+            bool signInEnabled = true, bool autoRedirect = false, string siteFloor = "",
+            string? role = null, bool scoped = false, bool required = false, bool publicSpace = false,
+            bool rootMounted = false, string spaceFloor = "")
+        {
+            using var fixture = new ConsumerFixture(required, siteFloor: siteFloor, publicSpace: publicSpace,
+                rootMounted: rootMounted, spaceFloor: spaceFloor);
+            if (policy is not null)
+            {
+                fixture.Source.Set("metadata.yml", policy);
+            }
+            fixture.Source.Set("article.md", "# Protected article");
+            fixture.Site.Authorization.AutoRedirectToSignIn = autoRedirect;
+            fixture.Spaces.All[0].RoleScope = scoped ? "repo-a" : null;
+            var nav = new EmptyNavBuilder();
+            using ServiceProvider navServices = new ServiceCollection().AddSingleton<INavBuilder>(nav).BuildServiceProvider();
+            using var metrics = new FolderMetricsIndex(navServices, fixture.Spaces, NullLogger<FolderMetricsIndex>.Instance);
+            var folders = new FolderRecordProvider(nav, fixture.Cached, metrics, fixture.Site, NullLogger<FolderRecordProvider>.Instance);
+            var reader = new ReaderAccess(fixture.Spaces, fixture.Evaluator, fixture.Resolver, folders,
+                new ReaderCountComposer(metrics, fixture.Spaces), NullLogger<ReaderAccess>.Instance);
+            var challenge = new CapturingAuthentication();
+            using ServiceProvider services = new ServiceCollection()
+                .AddSingleton(new SignInConfiguration(signInEnabled))
+                .AddSingleton<IOptions<SiteOptions>>(Options.Create(fixture.Site))
+                .AddSingleton(fixture.Spaces)
+                .AddSingleton(fixture.Resolver)
+                .AddSingleton(reader)
+                .AddSingleton<IContentLister>(fixture.Cached)
+                .AddSingleton<IRenderedPageResolver>(new AuthorizingRenderedPageResolver(
+                    new RenderedPageProvider(fixture.Cached, NullLogger<RenderedPageProvider>.Instance),
+                    reader, NullLogger<AuthorizingRenderedPageResolver>.Instance))
+                .AddSingleton<IAuthenticationService>(challenge)
+                .BuildServiceProvider();
+            var context = new DefaultHttpContext { RequestServices = services };
+            context.Request.Method = expected == 302 ? HttpMethods.Get : HttpMethods.Head;
+            context.Request.PathBase = "/docs";
+            context.Request.Path = path;
+            context.Request.QueryString = new QueryString("?view=full&filter=a%20b");
+            context.SetEndpoint(new Endpoint(_ => Task.CompletedTask,
+                new EndpointMetadataCollection(new ComponentTypeMetadata(typeof(RouteStatusPage))), "page"));
+            if (signedIn)
+            {
+                Claim[] claims = scoped ? [new(RoleSet.ScopedRolesClaimType, "Reader@repo-a")]
+                    : role is null ? [] : [new(RoleSet.RolesClaimType, role)];
+                context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
+            }
+            await reader.InitializeAsync(context);
+            var pipeline = new ApplicationBuilder(services);
+            pipeline.UsePageRouteGuard();
+            pipeline.Run(_ => Task.CompletedTask);
+            await pipeline.Build()(context);
+
+            string scenario = $"{path}, signedIn={signedIn}, redirect={autoRedirect}, configured={signInEnabled}, floor={siteFloor}";
+            assert(context.Response.StatusCode == expected, $"page entry: {scenario} returns {expected}, got {context.Response.StatusCode}");
+            assert((challenge.Properties is not null) == (expected == 302), $"page entry: {scenario} challenges only when expected");
+            if (expected == 302)
+            {
+                assert(challenge.Properties?.RedirectUri == "/docs" + path + "?view=full&filter=a%20b",
+                    "automatic sign-in preserves the local path base, destination and query");
+            }
+            if (expected is 401 or 503 or 302)
+            {
+                assert(context.Response.Headers.CacheControl.ToString().Contains("no-store"),
+                    "sign-in and unavailable entry responses cannot be cached");
+            }
+        }
+    }
+
+    private sealed class CapturingAuthentication : IAuthenticationService
+    {
+        public AuthenticationProperties? Properties { get; private set; }
+        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+        {
+            Properties = properties;
+            context.Response.StatusCode = StatusCodes.Status302Found;
+            return Task.CompletedTask;
+        }
+        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => throw new NotSupportedException();
+        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => throw new NotSupportedException();
+        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) => throw new NotSupportedException();
+        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => throw new NotSupportedException();
+    }
+
+    private sealed class EntryResponseHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status));
+    }
+
+    private sealed class EntryNavigation : NavigationManager
+    {
+        public EntryNavigation() => Initialize("http://localhost/", "http://localhost/alpha/article?view=full");
+        public bool Reloaded { get; private set; }
+        protected override void NavigateToCore(string uri, bool forceLoad)
+        {
+            if (uri != Uri || !forceLoad)
+            {
+                throw new InvalidOperationException("Entry navigation must preserve the destination and reload the document.");
+            }
+            Reloaded = true;
+        }
+    }
+
     private static SpaceOptions NewSpace(string id, string route) =>
         new() { Id = id, RouteBase = route, Source = "FileSystem" };
 
@@ -1182,7 +1554,7 @@ internal static class ProviderChecks
             Parser = new CountingParser();
             SpaceOptions space = NewSpace("alpha", "/alpha");
             Provider = NewProvider([new(space, Source, Source)], Cache, Parser,
-                new ContentFreshnessOptions(), new SiteOptions { LegacyMetadataCompatibility = compatibility });
+                ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = compatibility });
         }
 
         public ManualClock Clock { get; }
@@ -1201,28 +1573,33 @@ internal static class ProviderChecks
             private readonly Fixture storage;
 
             public ConsumerFixture(bool required, bool compatibility = false, string siteFloor = "", string spaceFloor = "",
-                StringComparer? comparer = null)
+                StringComparer? comparer = null, ContentFreshnessOptions? freshness = null, bool publicSpace = false,
+                bool rootMounted = false)
             {
                 storage = new Fixture(compatibility, comparer);
-                var space = NewSpace("alpha", "/alpha");
+                var space = NewSpace("alpha", rootMounted ? "/" : "/alpha");
                 space.AccessFileRequired = required;
                 space.Access = spaceFloor;
-                Spaces = new SpaceRegistry([space]);
-                Content = new SpaceContentRegistry([new(space, storage.Source, storage.Source)]);
-                var site = new SiteOptions
+                SpaceOptions[] spaces = publicSpace ? [space, NewSpace("public", "/public")] : [space];
+                var publicSource = new CountingSource(StringComparer.Ordinal);
+                Spaces = new SpaceRegistry(spaces);
+                Content = new SpaceContentRegistry(spaces.Select(entry => entry == space
+                    ? new SpaceContentAccess(entry, storage.Source, storage.Source)
+                    : new SpaceContentAccess(entry, publicSource, publicSource)));
+                Site = new SiteOptions
                 {
                     LegacyMetadataCompatibility = compatibility,
                     Authorization = new SiteAuthorizationOptions { DefaultRequirement = siteFloor },
                 };
-                var freshness = new ContentFreshnessOptions();
+                freshness ??= ShortFreshness();
                 Tracker = new MetadataInvalidationTracker();
                 Provider = new ContentMetadataProvider(Content, Spaces, storage.Cache, Tracker,
                     storage.Parser, freshness,
-                    site, NullLogger<ContentMetadataProvider>.Instance);
+                    Site, NullLogger<ContentMetadataProvider>.Instance);
                 var policies = new AccessFileProvider(Content, Provider, NullLogger<AccessFileProvider>.Instance);
-                var resolver = new AccessRequirementResolver(Spaces, policies, site.Authorization,
+                Resolver = new AccessRequirementResolver(Spaces, policies, Site.Authorization,
                     NullLogger<AccessRequirementResolver>.Instance);
-                Evaluator = new SpaceVisibilityEvaluator(Spaces, resolver, NullLogger<SpaceVisibilityEvaluator>.Instance);
+                Evaluator = new SpaceVisibilityEvaluator(Spaces, Resolver, NullLogger<SpaceVisibilityEvaluator>.Instance);
                 Mounted = new SpaceMountedContentSource(Spaces, Content, NullLogger<SpaceMountedContentSource>.Instance);
                 Cached = new CachedContentSource(Mounted, Mounted, storage.Cache, Tracker, freshness, Provider,
                     new MarkdigMarkdownRenderer(),
@@ -1230,6 +1607,8 @@ internal static class ProviderChecks
             }
 
             public CountingSource Source => storage.Source;
+            public SiteOptions Site { get; }
+            public AccessRequirementResolver Resolver { get; }
             public CountingParser Parser => storage.Parser;
             public ManualClock Clock => storage.Clock;
             public ISmartCache Cache => storage.Cache;
@@ -1281,11 +1660,12 @@ internal static class ProviderChecks
         private int headReads;
         private int validations;
         private int blockNext;
+        private int failNextHead;
         private int blockListing;
         private TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource releaseListing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource releaseListing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource ListingStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ListingStarted { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? BlockedPrefix { get; private set; }
         public int Reads => Volatile.Read(ref reads);
         public int Listings => Volatile.Read(ref listings);
@@ -1296,9 +1676,12 @@ internal static class ProviderChecks
         public void Set(string key, string value) => files[key] = Encoding.UTF8.GetBytes(value);
         public void Remove(string key) => files.TryRemove(key, out _);
         public void BlockNextRead() => Interlocked.Exchange(ref blockNext, 1);
+        public void FailNextHeadRead() => Interlocked.Exchange(ref failNextHead, 1);
         public void ReleaseRead() => release.TrySetResult();
         public void BlockListing(string prefix)
         {
+            releaseListing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ListingStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
             BlockedPrefix = prefix;
             Interlocked.Exchange(ref blockListing, 1);
         }
@@ -1368,6 +1751,11 @@ internal static class ProviderChecks
         public async Task<string?> ReadHeadAsync(string key, CancellationToken ct = default)
         {
             Interlocked.Increment(ref headReads);
+            if (Interlocked.Exchange(ref failNextHead, 0) == 1)
+            {
+                throw new IOException("Synthetic transient head-read failure.");
+            }
+
             if (!files.TryGetValue(key, out byte[]? bytes))
             {
                 return null;
@@ -1397,8 +1785,17 @@ internal static class ProviderChecks
 
     private sealed class EmptyNavBuilder : INavBuilder
     {
-        public Task<IReadOnlyList<NavChild>> GetChildrenAsync(string prefix, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<NavChild>>([]);
+        public ConcurrentDictionary<string, int> Reads { get; } = new();
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource LastHint { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<IReadOnlyList<NavChild>> GetChildrenAsync(string prefix, CancellationToken ct = default)
+        {
+            Reads.AddOrUpdate(prefix, 1, (_, n) => n + 1);
+            if (prefix == "blocked") { Started.TrySetResult(); await Release.Task.WaitAsync(ct); }
+            if (prefix == "hint-27") LastHint.TrySetResult();
+            return [];
+        }
 
         public Task<IReadOnlyList<NavLeaf>> GetIndexAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<NavLeaf>>([]);
@@ -1407,6 +1804,7 @@ internal static class ProviderChecks
     private sealed class CapturingHub : IHubContext<NavHub>, IHubClients, IGroupManager
     {
         public ConcurrentBag<(string Target, string Method, object?[] Arguments)> Messages { get; } = [];
+        public bool FailRefresh { get; set; }
         IHubClients IHubContext<NavHub>.Clients => this;
         IGroupManager IHubContext<NavHub>.Groups => this;
         public bool Sent(string target, string method) =>
@@ -1425,15 +1823,16 @@ internal static class ProviderChecks
         public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
-        private IClientProxy Proxy(string target) => new CapturingClient(Messages, target);
+        private IClientProxy Proxy(string target) => new CapturingClient(this, target);
     }
 
     private sealed class CapturingClient(
-        ConcurrentBag<(string Target, string Method, object?[] Arguments)> messages, string target) : IClientProxy
+        CapturingHub hub, string target) : IClientProxy
     {
         public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
         {
-            messages.Add((target, method, args));
+            if (hub.FailRefresh && method == NavHubContract.RefreshRequired) throw new IOException("Synthetic send failure.");
+            hub.Messages.Add((target, method, args));
             return Task.CompletedTask;
         }
     }

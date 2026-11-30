@@ -65,10 +65,7 @@ public static class SiteEndpoints
                 return Results.NotFound();
             }
 
-            // The same staleness bound the site applies to any other content read, restated to the
-            // browser so the mark is fetched once a session instead of once a navigation.
-            http.Response.Headers.CacheControl =
-                $"public, max-age={(int)freshness.Content.TotalSeconds}";
+            http.Response.Headers.CacheControl = freshness.PublicAssetCacheControl;
 
             return Results.Bytes(result.Bytes, result.ContentType ?? "application/octet-stream");
         });
