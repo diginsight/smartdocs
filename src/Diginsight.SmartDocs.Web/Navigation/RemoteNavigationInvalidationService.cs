@@ -24,8 +24,8 @@ public sealed class RemoteNavigationInvalidationService(
                 foreach (string path in rule.ChangedPaths)
                 {
                     await publisher.PublishChangeAsync(path);
+                    warmup.SuggestChangedParent(path);
                 }
-                warmup.EnqueueAll();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

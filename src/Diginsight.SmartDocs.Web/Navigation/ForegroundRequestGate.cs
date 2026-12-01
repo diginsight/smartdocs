@@ -37,7 +37,10 @@ public sealed class ForegroundRequestGate
             idle = _activeRequests == 0 ? Task.CompletedTask : _idle.Task;
         }
 
-        await Task.WhenAny(idle, Task.Delay(maximumPause, cancellationToken));
+        if (!idle.IsCompleted)
+        {
+            await Task.WhenAny(idle, Task.Delay(maximumPause, cancellationToken));
+        }
         cancellationToken.ThrowIfCancellationRequested();
     }
 

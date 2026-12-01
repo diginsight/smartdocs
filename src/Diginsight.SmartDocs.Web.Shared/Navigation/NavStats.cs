@@ -144,25 +144,23 @@ public sealed class NavStats
         LatestAuthor = author ?? LatestAuthor;
         HasData = true;
 
-        // Keep whichever tier(s) reference this root in sync with its freshly reported count/label.
-        if (key is not null)
-        {
-            if (string.Equals(key, _hovKey, StringComparison.OrdinalIgnoreCase))
-            {
-                changed |= _hovLabel != label || _hovCount != value.Count || _hovCoverage != value.Coverage;
-                _hovLabel = label;
-                _hovCount = value.Count;
-                _hovCoverage = value.Coverage;
-            }
-            if (string.Equals(key, _selKey, StringComparison.OrdinalIgnoreCase))
-            {
-                changed |= _selLabel != label || _selCount != value.Count || _selCoverage != value.Coverage;
-                _selLabel = label;
-                _selCount = value.Count;
-                _selCoverage = value.Coverage;
-            }
-        }
+        if (key is not null) UpdateActiveSection(key, label, value.Count, value.Coverage);
+        if (changed) ScheduleRefresh();
+    }
 
+    public void UpdateActiveSection(string key, string label, int? count, Coverage coverage)
+    {
+        bool changed = false;
+        if (string.Equals(key, _hovKey, StringComparison.OrdinalIgnoreCase))
+        {
+            changed |= (_hovLabel, _hovCount, _hovCoverage) != (label, count, coverage);
+            (_hovLabel, _hovCount, _hovCoverage) = (label, count, coverage);
+        }
+        if (string.Equals(key, _selKey, StringComparison.OrdinalIgnoreCase))
+        {
+            changed |= (_selLabel, _selCount, _selCoverage) != (label, count, coverage);
+            (_selLabel, _selCount, _selCoverage) = (label, count, coverage);
+        }
         if (changed) ScheduleRefresh();
     }
 

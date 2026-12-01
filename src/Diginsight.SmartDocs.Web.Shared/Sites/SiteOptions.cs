@@ -69,6 +69,9 @@ public sealed class SiteAuthorizationOptions
     /// </summary>
     public string DefaultRequirement { get; set; } = string.Empty;
 
+    /// <summary>Skip the sign-in landing page and challenge anonymous page requests that need authentication.</summary>
+    public bool AutoRedirectToSignIn { get; set; }
+
     /// <summary>
     /// How long a sign-in lasts, without sliding. Roles refresh only at sign-in, so this bounds how
     /// long a removed grant keeps working.

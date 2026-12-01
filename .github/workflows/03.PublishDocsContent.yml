@@ -28,6 +28,7 @@ on:
       - "src/Diginsight.SmartDocs.Web*/packages.lock.json"
       - "eng/Download-PackageRelease.ps1"
       - "eng/Publish-Packages.ps1"
+      - "eng/Publish-ContentRevision.ps1"
       - "eng/upstream-releases.json"
       - "src/Directory.Build.props"
       - "global.json"
@@ -143,6 +144,9 @@ jobs:
           $account = ([Uri]$space.Blob.AccountUri).Host.Split('.')[0]
           $container = $space.Blob.ContainerName
           $webAppName = $json.Deployment.WebAppName
+          # Blob names are paths inside the space; the host keys its cache on the mounted path, so the
+          # invalidation call prefixes each changed name with the space's route segment.
+          $routePrefix = "$($space.RouteBase)".Trim().Trim('/')
 
           # This repository is public. Mask before these values reach any later log line.
           Write-Host "::add-mask::$account"
@@ -152,7 +156,8 @@ jobs:
           @(
             "STORAGE_ACCOUNT=$account",
             "STORAGE_CONTAINER=$container",
-            "WEBAPP_NAME=$webAppName"
+            "WEBAPP_NAME=$webAppName",
+            "CONTENT_ROUTE_PREFIX=$routePrefix"
           ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
           Write-Host "Resolved destination for space '$env:SPACE_ID'"
@@ -223,6 +228,94 @@ jobs:
             --federated-token $oidc.value --output none
           if ($LASTEXITCODE -ne 0) { Write-Error "Azure OIDC login failed"; exit 1 }
 
+      - name: Compute change set
+        shell: pwsh
+        env:
+          PYTHONWARNINGS: ignore
+        run: |
+          # The host keeps every article for up to 31 days and refreshes it only when told it changed,
+          # so this step records exactly which blobs the upload and the stale sweep are about to touch.
+          # Storage computes Content-MD5 for every blob uploaded in one request, which covers Markdown
+          # and images; comparing it with the staged file's MD5 separates real edits from re-uploads
+          # of identical bytes. When anything here is uncertain the change set is "all", which the
+          # invalidation step turns into a whole flush - never into a skipped one.
+          $changeFile = Join-Path $env:RUNNER_TEMP "smartdocs-changes.txt"
+          Remove-Item -Force $changeFile -ErrorAction SilentlyContinue
+
+          $remoteJson = az storage blob list `
+            --account-name $env:STORAGE_ACCOUNT --container-name $env:STORAGE_CONTAINER `
+            --auth-mode login --only-show-errors --num-results "*" `
+            --query "[].{name:name, md5:properties.contentSettings.contentMd5}" -o json
+          if ($LASTEXITCODE -ne 0 -or -not $remoteJson) {
+            Write-Host "Could not list the container; the host will be flushed completely."
+            "CHANGE_SET=all" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            exit 0
+          }
+
+          $remote = @{}
+          foreach ($blob in @($remoteJson | ConvertFrom-Json)) {
+            if ($blob.name.StartsWith('_smartdocs/', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($blob.name -and -not $blob.name.EndsWith('/')) { $remote[$blob.name.ToLowerInvariant()] = $blob }
+          }
+
+          $md5 = [System.Security.Cryptography.MD5]::Create()
+          $changed = [System.Collections.Generic.List[string]]::new()
+          $local = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          $localDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          foreach ($file in Get-ChildItem $env:CONTENT_STAGE -Recurse -File) {
+            $name = $file.FullName.Substring($env:CONTENT_STAGE.Length).TrimStart('\', '/').Replace('\', '/')
+            if ($name.StartsWith('_smartdocs/', [System.StringComparison]::OrdinalIgnoreCase)) {
+              throw 'The _smartdocs folder is reserved for publication control, not staged content.'
+            }
+            [void]$local.Add($name)
+            for ($slash = $name.LastIndexOf('/'); $slash -gt 0; $slash = $name.LastIndexOf('/', $slash - 1)) {
+              [void]$localDirs.Add($name.Substring(0, $slash))
+            }
+            $existing = $remote[$name.ToLowerInvariant()]
+            $hash = [Convert]::ToBase64String($md5.ComputeHash([System.IO.File]::ReadAllBytes($file.FullName)))
+            # A blob without a stored MD5 cannot be compared, so it counts as changed.
+            if (-not $existing -or -not $existing.md5 -or $existing.md5 -ne $hash -or $existing.name -cne $name) {
+              $changed.Add($name)
+            }
+          }
+          foreach ($blob in $remote.Values) {
+            # Blobs the stale sweep will delete. Directory markers that prefix a staged file are
+            # kept by that sweep and change nothing the host serves.
+            if (-not $local.Contains($blob.name) -and -not $localDirs.Contains($blob.name)) {
+              $changed.Add($blob.name)
+            }
+          }
+
+          $paths = @($changed | ForEach-Object {
+            if ($env:CONTENT_ROUTE_PREFIX) { "$env:CONTENT_ROUTE_PREFIX/$_" } else { $_ }
+          })
+          $paths | Set-Content -Path $changeFile -Encoding utf8
+          Write-Host "Change set: $($paths.Count) path(s)"
+          $paths | Select-Object -First 50 | ForEach-Object { Write-Host "  $_" }
+          @(
+            "CHANGE_SET=paths",
+            "CHANGE_SET_FILE=$changeFile"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Begin durable publication
+        shell: pwsh
+        run: |
+          if (Test-Path (Join-Path $env:CONTENT_STAGE '_smartdocs')) {
+            throw 'The _smartdocs folder is reserved for publication control.'
+          }
+          az storage container create --account-name $env:STORAGE_ACCOUNT --name $env:STORAGE_CONTAINER `
+            --auth-mode login --only-show-errors -o none
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create or access the content container.' }
+          $paths = @()
+          if ($env:CHANGE_SET -eq 'paths' -and (Test-Path $env:CHANGE_SET_FILE)) {
+            $paths = @(Get-Content $env:CHANGE_SET_FILE | Where-Object { $_ } | ForEach-Object {
+              if ($env:CONTENT_ROUTE_PREFIX) { $_.Substring($env:CONTENT_ROUTE_PREFIX.Length + 1) } else { $_ }
+            })
+          }
+          ./eng/Publish-ContentRevision.ps1 -Phase Begin -Account $env:STORAGE_ACCOUNT `
+            -Container $env:STORAGE_CONTAINER -Publisher "$env:GITHUB_REPOSITORY/$env:GITHUB_RUN_ID" `
+            -StateFile (Join-Path $env:RUNNER_TEMP 'smartdocs-publication.json') -Paths $paths
+
       - name: Upload to blob storage
         shell: pwsh
         env:
@@ -236,6 +329,7 @@ jobs:
             --account-name $env:STORAGE_ACCOUNT --destination $env:STORAGE_CONTAINER `
             --source="$env:CONTENT_STAGE" --overwrite true `
             --auth-mode login --only-show-errors | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Content upload failed; publication remains blocked until this run is resumed.' }
 
           $uploaded = @(Get-ChildItem $env:CONTENT_STAGE -Recurse -File)
           Write-Host "Uploaded $($uploaded.Count) files"
@@ -256,6 +350,7 @@ jobs:
           $remote = az storage blob list `
             --account-name $env:STORAGE_ACCOUNT --container-name $env:STORAGE_CONTAINER `
             --auth-mode login --only-show-errors --query "[].name" -o tsv
+          if ($LASTEXITCODE -ne 0) { throw 'Stale-blob enumeration failed; publication remains blocked.' }
 
           # Azure can expose virtual-directory markers as names ending in `/` or as parent paths
           # that prefix other blobs. Those are not real files and deleting them fails with
@@ -278,7 +373,8 @@ jobs:
           }
 
           $stale = @($remoteNames |
-            Where-Object { -not $_.EndsWith('/') -and -not $directoryNames.Contains($_) -and -not $localSet.Contains($_) })
+            Where-Object { -not $_.StartsWith('_smartdocs/', [System.StringComparison]::OrdinalIgnoreCase) -and
+              -not $_.EndsWith('/') -and -not $directoryNames.Contains($_) -and -not $localSet.Contains($_) })
           if ($stale.Count -eq 0) {
             Write-Host "No stale blobs"
             exit 0
@@ -291,11 +387,17 @@ jobs:
               --name $name --auth-mode login --only-show-errors | Out-Null
 
             if ($LASTEXITCODE -ne 0) {
-              Write-Warning "Skipping stale blob delete failure for '$name': Azure rejected a directory marker or a transient delete condition."
-              continue
+              throw "Stale blob deletion failed for '$name'; publication remains blocked."
             }
           }
           Write-Host "Deleted $($stale.Count) stale blob(s)"
+
+      - name: Commit durable publication
+        shell: pwsh
+        run: |
+          ./eng/Publish-ContentRevision.ps1 -Phase Complete -Account $env:STORAGE_ACCOUNT `
+            -Container $env:STORAGE_CONTAINER -Publisher "$env:GITHUB_REPOSITORY/$env:GITHUB_RUN_ID" `
+            -StateFile (Join-Path $env:RUNNER_TEMP 'smartdocs-publication.json')
 
       - name: Invalidate navigation cache
         shell: pwsh
@@ -303,15 +405,39 @@ jobs:
           PYTHONWARNINGS: ignore
           INVALIDATE_KEY: ${{ secrets.SMARTDOCS_INVALIDATE_KEY }}
         run: |
-          # The content is uploaded by now, and this call is what makes it visible promptly: the host
-          # watches nothing and rescans on no schedule. Site:ContentFreshness caps how long a lost
-          # call stays invisible, but that cap is a safety net rather than a plan, so a failure here
-          # is reported instead of swallowed - a green run that published nothing anyone can see is
-          # the outcome worth preventing.
+          # The content is uploaded by now, and this call is what makes it visible: the host keeps each
+          # article, menu level and access policy for up to 31 days and refreshes an entry only when
+          # told its path changed. Site:ContentFreshness is a last-resort bound, not a plan, so a
+          # failure here is reported instead of swallowed - a green run that published nothing anyone
+          # can see is the outcome worth preventing.
           #
-          # Note the limit of a single request: it reaches one instance. Where the site runs on more
-          # than one, cross-instance eviction is what Diginsight:SmartCache:ServiceBus provides, and
-          # without it the other instances fall back to the freshness window above.
+          # The request names the changed blobs (mounted under the space's route segment), so the
+          # host drops only those articles and the menu levels that list them; everything else stays
+          # warm. An unknown change set falls back to an empty body, which flushes the whole cache.
+          #
+          # This request accelerates local eviction and the optional Service Bus relay. Correctness
+          # no longer depends on receipt: every Blob reader verifies the durable revision marker
+          # committed above and recovers missed changes before reusing a cached answer.
+          $paths = @()
+          if ($env:CHANGE_SET -eq 'paths' -and $env:CHANGE_SET_FILE -and (Test-Path $env:CHANGE_SET_FILE)) {
+            $paths = @(Get-Content $env:CHANGE_SET_FILE | Where-Object { $_ })
+            if ($paths.Count -eq 0) {
+              # Storage already matched the repository. On a first push run that means nothing to
+              # tell the host; on a re-run or a manual dispatch it may mean an earlier run uploaded
+              # but never reached the host, so flush rather than trust that it did.
+              if ([int]$env:GITHUB_RUN_ATTEMPT -le 1 -and $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
+                Write-Host "Nothing changed in storage; no invalidation needed."
+                exit 0
+              }
+              Write-Host "Nothing changed in storage, but this is a re-run or manual dispatch; flushing the whole cache."
+            }
+          }
+          # Matches ContentChangeNotifier.MaxTargetedPaths: above it the host flushes anyway.
+          if ($paths.Count -gt 1000) { $paths = @() }
+          $body = if ($paths.Count -gt 0) { @{ paths = $paths } | ConvertTo-Json -Compress } else { $null }
+          $expectedScope = if ($body) { 'paths' } else { 'all' }
+          Write-Host "Invalidation scope: $expectedScope ($($paths.Count) path(s))"
+
           $rg = az webapp list --query "[?name=='$env:WEBAPP_NAME'].resourceGroup | [0]" -o tsv
           if (-not $rg) {
             Write-Error "Could not resolve the resource group for the target App Service; the navigation cache was not invalidated."
@@ -331,15 +457,29 @@ jobs:
           $delays = @(5, 15, 30, 60)
           for ($attempt = 0; $attempt -le $delays.Count; $attempt++) {
             try {
-              $response = Invoke-WebRequest -Uri "https://$hostName/_nav/invalidate" -Method Post `
-                -Headers $headers -TimeoutSec 60 -UseBasicParsing
+              $request = @{
+                Uri = "https://$hostName/_nav/invalidate"
+                Method = 'Post'
+                Headers = $headers
+                TimeoutSec = 60
+                UseBasicParsing = $true
+              }
+              if ($body) {
+                $request.Body = $body
+                $request.ContentType = 'application/json; charset=utf-8'
+              }
+              $response = Invoke-WebRequest @request
               # The endpoint answers with the navigation version it has just bumped. Reading that back
               # separates "the site dropped its cache" from "something on the way returned 200".
               # A body that is not JSON at all throws here and is caught below, which is the
               # right outcome: it means something other than the endpoint answered.
-              $version = ($response.Content | ConvertFrom-Json).version
+              $result = $response.Content | ConvertFrom-Json
+              $version = $result.version
               if ($null -ne $version) {
-                Write-Host "Navigation cache invalidated (version $version)"
+                # A host that predates targeted invalidation ignores the body and flushes everything,
+                # which is safe; the reported scope says which one happened.
+                $scope = if ($result.scope) { $result.scope } else { 'all' }
+                Write-Host "Navigation cache invalidated (version $version, scope $scope, $($result.count) path(s))"
                 exit 0
               }
               Write-Host "Attempt $($attempt + 1): answered 200 but carried no version; not the invalidation endpoint."
@@ -350,5 +490,5 @@ jobs:
             if ($attempt -lt $delays.Count) { Start-Sleep -Seconds $delays[$attempt] }
           }
 
-          Write-Error "The navigation cache was not invalidated after $($delays.Count + 1) attempts. The content is published and the site will pick it up within its configured freshness window; re-running this step makes it immediate."
+          Write-Error "The push invalidation failed after $($delays.Count + 1) attempts. The durable publication is committed; readers recover it on demand. Re-run to retry the push."
           exit 1

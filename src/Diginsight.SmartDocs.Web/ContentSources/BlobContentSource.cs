@@ -15,8 +15,15 @@ namespace Diginsight.SmartDocs.Web.ContentSources;
 /// </summary>
 public sealed class BlobContentSource : IContentSource, IConditionalContentSource, IContentLister
 {
+    internal BlobContainerClient Container => _container;
     private readonly BlobContainerClient _container;
     private readonly ILogger<BlobContentSource> logger;
+
+    public BlobContentSource(BlobContainerClient container, ILogger<BlobContentSource> logger)
+    {
+        _container = container;
+        this.logger = logger;
+    }
 
     public BlobContentSource(string accountUri, string containerName, ILogger<BlobContentSource> logger)
     {
@@ -69,6 +76,10 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
                 Conditions = etag is null ? null : new BlobRequestConditions { IfNoneMatch = new ETag(etag) },
             };
             response = await blob.DownloadContentAsync(options, ct);
+            if (response.GetRawResponse().Status == 304)
+            {
+                return ContentValidationResult.Unchanged;
+            }
         }
         catch (RequestFailedException ex) when (ex.Status == 304)
         {
@@ -106,6 +117,11 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
         await foreach (BlobHierarchyItem item in _container.GetBlobsByHierarchyAsync(
                            BlobTraits.None, BlobStates.None, delimiter: "/", prefix: p, cancellationToken: ct))
         {
+            if ((item.IsPrefix ? item.Prefix : item.Blob.Name).StartsWith(
+                Caching.BlobPublication.ReservedFolder + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
             if (item.IsPrefix)
             {
                 string full = item.Prefix.TrimEnd('/');
@@ -143,9 +159,16 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
             activity?.SetOutput(new { found = head is not null, length = head?.Length ?? 0 });
             return head;
         }
-        catch (RequestFailedException)
+        catch (RequestFailedException ex) when (ex.Status == 404)
         {
             return null;
+        }
+        catch (RequestFailedException ex) when (ex.Status == 416)
+        {
+            // A ranged read of a zero-length blob is rejected as an invalid range: the blob exists
+            // and has no header. Any other failure propagates, so a transient error is never
+            // mistaken for a deleted article and cached as one.
+            return string.Empty;
         }
     }
 

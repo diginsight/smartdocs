@@ -14,18 +14,32 @@ public sealed class CoordinatedSmartCache(
     ICacheCompanion companion,
     MetadataInvalidationTracker metadata,
     RemoteContentInvalidations remote,
-    ILogger<CoordinatedSmartCache> logger) : ISmartCache
+    ILogger<CoordinatedSmartCache> logger,
+    BlobRevisionCoordinator? revisions = null) : ISmartCache
 {
-    public Task<T> GetAsync<T>(
+    public async Task<T> GetAsync<T>(
         object key,
         Func<CancellationToken, Task<T>> fetchAsync,
         SmartCacheOperationOptions? operationOptions = null,
         Type? callerType = null,
-        CancellationToken cancellationToken = default) =>
-        inner.GetAsync(key, fetchAsync, operationOptions, callerType, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        if (key is not ContentPathCacheKey path || revisions is null)
+        {
+            return await inner.GetAsync(key, fetchAsync, operationOptions, callerType, cancellationToken);
+        }
+        while (true)
+        {
+            string? revision = await revisions.VerifyAsync(path.Path, cancellationToken);
+            T value = await inner.GetAsync(path with { PublicationRevision = revision },
+                fetchAsync, operationOptions, callerType, cancellationToken);
+            if (revision == revisions.CurrentVersion(path.Path)) return value;
+        }
+    }
 
     public bool TryGetDirectFromMemory(object key, [NotNullWhen(true)] out Type? type, out object? value) =>
-        inner.TryGetDirectFromMemory(key, out type, out value);
+        inner.TryGetDirectFromMemory(key is ContentPathCacheKey path && revisions is not null
+            ? path with { PublicationRevision = revisions.CurrentVersion(path.Path) } : key, out type, out value);
 
     public void Invalidate(IInvalidationRule rule)
     {
@@ -75,12 +89,25 @@ public static class SmartCacheCoordination
         services.AddSingleton(implementation);
         services.AddSingleton<MetadataInvalidationTracker>();
         services.AddSingleton<RemoteContentInvalidations>();
-        services.Replace(ServiceDescriptor.Singleton<ISmartCache>(sp => new CoordinatedSmartCache(
-            (ISmartCache)sp.GetRequiredService(implementation),
-            sp.GetRequiredService<ICacheCompanion>(),
-            sp.GetRequiredService<MetadataInvalidationTracker>(),
-            sp.GetRequiredService<RemoteContentInvalidations>(),
-            sp.GetRequiredService<ILogger<CoordinatedSmartCache>>())));
+        services.AddSingleton<BlobRevisionCoordinator>();
+        services.Replace(ServiceDescriptor.Singleton<ISmartCache>(sp =>
+        {
+            ISmartCache inner = (ISmartCache)sp.GetRequiredService(implementation);
+            var revisions = sp.GetRequiredService<BlobRevisionCoordinator>();
+            var cache = new CoordinatedSmartCache(
+                inner,
+                sp.GetRequiredService<ICacheCompanion>(),
+                sp.GetRequiredService<MetadataInvalidationTracker>(),
+                sp.GetRequiredService<RemoteContentInvalidations>(),
+                sp.GetRequiredService<ILogger<CoordinatedSmartCache>>(),
+                revisions);
+            revisions.Changed += rule =>
+            {
+                cache.Invalidate(rule);
+                sp.GetRequiredService<RemoteContentInvalidations>().Enqueue(rule);
+            };
+            return cache;
+        }));
     }
 }
 

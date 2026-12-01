@@ -5,6 +5,7 @@ using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
+using System.Threading.Channels;
 
 namespace Diginsight.SmartDocs.Web.Navigation;
 
@@ -29,10 +30,20 @@ public sealed class NavChangePublisher(
     ReaderCountComposer counts,
     SpaceRegistry spaces,
     VisibleMetadataFingerprint fingerprints,
-    ILogger<NavChangePublisher> logger)
+    ILogger<NavChangePublisher> logger) : BackgroundService
 {
     private int _wired;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly SemaphoreSlim _deliveryGate = new(1, 1);
+    private readonly Channel<bool> _reconcile = Channel.CreateBounded<bool>(1);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await foreach (bool _ in _reconcile.Reader.ReadAllAsync(stoppingToken))
+        {
+            await PublishMetadataRefreshAsync(string.Empty, stoppingToken);
+        }
+    }
 
     // The root-own value the previous drain left, to tell a change among the root-mounted space's own
     // articles from a change in any other space. Written only by the drain's handler, which never overlaps itself.
@@ -84,7 +95,7 @@ public sealed class NavChangePublisher(
         }
     }
 
-    private async Task PublishMetadataRefreshAsync(string path)
+    private async Task PublishMetadataRefreshAsync(string path, CancellationToken ct = default)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { path });
 
@@ -99,7 +110,7 @@ public sealed class NavChangePublisher(
             changedSpace = space.Id;
         }
 
-        await _refreshGate.WaitAsync();
+        await _refreshGate.WaitAsync(ct);
         try
         {
             var snapshots = new Dictionary<string, Task<string>>(StringComparer.OrdinalIgnoreCase);
@@ -107,17 +118,24 @@ public sealed class NavChangePublisher(
             {
                 try
                 {
-                    ReaderVisibility visibility = await evaluator.EvaluateAsync(roles);
+                    ReaderVisibility visibility = await evaluator.EvaluateAsync(roles, ct);
                     IReadOnlyDictionary<string, string> current =
-                        await VisibleMetadataAsync(visibility, snapshots, changedSpace);
-                    if (!activeRoleSets.NeedsRefresh(roles, current, changedSpace))
+                        await VisibleMetadataAsync(visibility, snapshots, changedSpace, ct);
+                    await _deliveryGate.WaitAsync(ct);
+                    try
                     {
-                        continue;
+                        if (activeRoleSets.NeedsRefresh(roles, current, changedSpace))
+                        {
+                            await hub.Clients.Group(ActiveRoleSets.GroupOf(roles)).SendAsync(NavHubContract.RefreshRequired, ct);
+                            activeRoleSets.Refreshed(roles, current, changedSpace);
+                        }
                     }
-
-                    await hub.Clients.Group(ActiveRoleSets.GroupOf(roles)).SendAsync(NavHubContract.RefreshRequired);
-                    activeRoleSets.Refreshed(roles, current, changedSpace);
+                    finally
+                    {
+                        _deliveryGate.Release();
+                    }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "Metadata refresh publish failed for a role set");
@@ -131,10 +149,9 @@ public sealed class NavChangePublisher(
     }
 
     private async Task<IReadOnlyDictionary<string, string>> VisibleMetadataAsync(
-        ReaderVisibility visibility, Dictionary<string, Task<string>>? snapshots = null, string? onlySpace = null)
+        ReaderVisibility visibility, Dictionary<string, Task<string>> snapshots, string? onlySpace, CancellationToken ct)
     {
         var visible = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        snapshots ??= new Dictionary<string, Task<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (string id in visibility.VisibleSpaceIds)
         {
             if (onlySpace is not null && !string.Equals(id, onlySpace, StringComparison.OrdinalIgnoreCase))
@@ -146,7 +163,7 @@ public sealed class NavChangePublisher(
             {
                 SpaceOptions space = spaces.ById(id)
                     ?? throw new InvalidOperationException($"Visible space '{id}' is not registered.");
-                snapshots[id] = snapshot = fingerprints.ForSpaceAsync(space);
+                snapshots[id] = snapshot = fingerprints.VerifiedForSpaceAsync(space, ct);
             }
             visible[id] = await snapshot;
         }
@@ -216,18 +233,6 @@ public sealed class NavChangePublisher(
                 changedPrefixes.Add(string.Empty);
             }
 
-            foreach (string prefix in changedPrefixes)
-            {
-                folders.Invalidate(prefix);
-            }
-
-            FolderRecord[] records = await Task.WhenAll(
-                changedPrefixes.Select(prefix => folders.GetAsync(prefix)));
-            if (records.Length == 0)
-            {
-                return;
-            }
-
             // The root-mounted space's own articles have no record of their own: their change moves only
             // the root, so it is detected here, and it counts as a visible change for the readers who
             // see that space.
@@ -235,8 +240,13 @@ public sealed class NavChangePublisher(
             bool rootOwnMoved = rootOwn != _lastRootOwn;
             _lastRootOwn = rootOwn;
 
+            IReadOnlyList<RoleSet> recipients = activeRoleSets.Snapshot();
+            if (recipients.Count == 0 || changedPrefixes.Count == 0) return;
+            FolderRecord[] records = await Task.WhenAll(
+                changedPrefixes.Select(prefix => folders.GetAsync(prefix)));
+
             int sent = 0;
-            foreach (RoleSet roles in activeRoleSets.Snapshot())
+            foreach (RoleSet roles in recipients)
             {
                 try
                 {
@@ -278,8 +288,10 @@ public sealed class NavChangePublisher(
 
         try
         {
+            IReadOnlyList<RoleSet> recipients = activeRoleSets.Snapshot();
+            if (recipients.Count == 0) return;
             FolderRecord[] records = await BuildRootRecordsAsync();
-            foreach (RoleSet roles in activeRoleSets.Snapshot())
+            foreach (RoleSet roles in recipients)
             {
                 try
                 {
@@ -306,21 +318,53 @@ public sealed class NavChangePublisher(
     /// Sends the current root aggregates a single just-connected client may see. A browser that connects
     /// after the scan finished would otherwise never learn the counts.
     /// </summary>
-    public async Task SendCurrentCountsAsync(IClientProxy caller, RoleSet roles)
+    public async Task SendCurrentCountsAsync(IClientProxy caller, RoleSet roles, CancellationToken ct = default)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
 
         try
         {
-            ReaderVisibility visibility = await evaluator.EvaluateAsync(roles);
-            activeRoleSets.RememberVisibility(roles, await VisibleMetadataAsync(visibility));
-            await caller.SendAsync(NavHubContract.VisibleSpaces, visibility.VisibleSpaceIds.ToArray());
-            FolderRecord[] records = await BuildRootRecordsAsync();
-            (FolderRecord[] visible, _) = await RecordsForAsync(visibility, records);
-            if (visible.Length > 0)
+            FolderRecord[] records = await BuildRootRecordsAsync(ct);
+            while (true)
             {
-                await caller.SendAsync(NavHubContract.CountsReady, visible);
+                SpaceOptions? missing = null;
+                await _deliveryGate.WaitAsync(ct);
+                try
+                {
+                    ReaderVisibility visibility = await evaluator.EvaluateAsync(roles, ct);
+                    var baseline = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    bool reconcile = false;
+                    foreach (string id in visibility.VisibleSpaceIds)
+                    {
+                        SpaceOptions space = spaces.ById(id) ?? throw new InvalidOperationException($"Unknown visible space '{id}'.");
+                        if (!fingerprints.TryGetVerified(space, out string digest, out bool stale))
+                        {
+                            missing = space;
+                            break;
+                        }
+                        baseline.Add(id, digest);
+                        reconcile |= stale;
+                    }
+                    if (missing is null)
+                    {
+                        (FolderRecord[] visible, _) = await RecordsForAsync(visibility, records);
+                        await caller.SendAsync(NavHubContract.VisibleSpaces, visibility.VisibleSpaceIds.ToArray(), ct);
+                        if (visible.Length > 0) await caller.SendAsync(NavHubContract.CountsReady, visible, ct);
+                        activeRoleSets.RememberVisibility(roles, baseline);
+                        if (reconcile) _reconcile.Writer.TryWrite(true);
+                        return;
+                    }
+                }
+                finally
+                {
+                    _deliveryGate.Release();
+                }
+                await fingerprints.VerifiedForSpaceAsync(missing, ct);
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -356,9 +400,9 @@ public sealed class NavChangePublisher(
         return (visible.ToArray(), others);
     }
 
-    private async Task<FolderRecord[]> BuildRootRecordsAsync()
+    private async Task<FolderRecord[]> BuildRootRecordsAsync(CancellationToken ct = default)
     {
-        IReadOnlyList<NavChild> roots = await nav.GetChildrenAsync(string.Empty);
+        IReadOnlyList<NavChild> roots = await nav.GetChildrenAsync(string.Empty, ct);
         var prefixes = roots
             .Where(static child => child.IsSection && child.Prefix is not null)
             .Select(static child => child.Prefix!)
@@ -368,12 +412,7 @@ public sealed class NavChangePublisher(
             prefixes.Insert(0, string.Empty);
         }
 
-        foreach (string prefix in prefixes)
-        {
-            folders.Invalidate(prefix);
-        }
-
-        return await Task.WhenAll(prefixes.Select(prefix => folders.GetAsync(prefix)));
+        return await Task.WhenAll(prefixes.Select(prefix => folders.GetAsync(prefix, ct)));
     }
 
     // A change to "a/b/article.md" is a change to folder "a/b"; a change to a folder is itself.

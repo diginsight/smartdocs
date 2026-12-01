@@ -31,12 +31,26 @@ internal static class MetadataChecks
                 return 0;
             }
 
+            if (args is ["test-login"])
+            {
+                await ProviderChecks.LoginEntryAsync(Assert);
+                Console.WriteLine($"PASS: {assertions} login assertions.");
+                return 0;
+            }
+
+            if (args is ["test-blob-recovery"] or ["test-blob-recovery", "--serve"])
+            {
+                await BlobReplicaChecks.RunAsync(Assert, args.Length == 2);
+                Console.WriteLine($"PASS: {assertions} Blob replica assertions.");
+                return 0;
+            }
+
             if (args is ["validate-tree", var path])
             {
                 return await ValidateTreeAsync(path);
             }
 
-            Console.Error.WriteLine("Usage: MetadataChecks test | test-authorization | validate-tree <content-root>");
+            Console.Error.WriteLine("Usage: MetadataChecks test | test-authorization | test-login | test-blob-recovery [--serve] | validate-tree <content-root>");
             return 2;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)

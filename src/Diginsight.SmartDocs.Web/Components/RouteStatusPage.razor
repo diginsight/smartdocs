@@ -20,7 +20,7 @@
 <body>
     <div class="page route-status-page theme-@Theme.ThemeId">
         <header class="topbar">
-            <a class="brand" href="/">
+            <a class="brand" href="@HomeUrl">
                 @if (!string.IsNullOrEmpty(Branding.LogoUrl))
                 {
                     <img class="brand-logo" src="@Branding.LogoUrl" alt="" />
@@ -36,7 +36,7 @@
             <section class="route-status-card">
                 <div class="route-status-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                        @if (AccessDenied)
+                        @if (StatusCode is 401 or 403)
                         {
                             <path d="M12 3 4 6v6c0 4 5 7 8 9 3-2 8-5 8-9V6l-8-3Z" />
                             <rect x="9" y="10" width="6" height="6" rx="1" />
@@ -49,19 +49,22 @@
                         }
                     </svg>
                 </div>
-                <p class="route-status-code">@(AccessDenied ? "403 - Access denied" : "404 - Page not found")</p>
+                <p class="route-status-code">@StatusLabel</p>
                 <h1 id="status-heading">@Heading</h1>
-                @if (AccessDenied)
+                @if (StatusCode == 401)
+                {
+                    <p>Sign in to open this documentation.</p>
+                    <p class="route-status-help">Use your work or school account. You'll continue where you left off after signing in.</p>
+                }
+                else if (StatusCode == 403)
                 {
                     <p>You don't have access to this item.</p>
-                    @if (SignInEnabled && !IsSignedIn)
-                    {
-                        <p class="route-status-help">Sign in with an account that has access. If you still can't open this item, contact the documentation owner to request access.</p>
-                    }
-                    else
-                    {
-                        <p class="route-status-help">Contact the documentation owner to request access.</p>
-                    }
+                    <p class="route-status-help">You're signed in, but your account doesn't have the required permission. Contact the documentation owner to request access.</p>
+                }
+                else if (StatusCode == 503)
+                {
+                    <p>@(SignInUnavailable ? "Sign-in isn't configured for this site." : "This documentation can't be opened right now.")</p>
+                    <p class="route-status-help">Contact the site administrator for help.</p>
                 }
                 else
                 {
@@ -69,11 +72,14 @@
                     <p class="route-status-help">Check the address, or return to the home page to find the documentation you're looking for.</p>
                 }
                 <nav class="route-status-actions" aria-label="Next steps">
-                    @if (AccessDenied && SignInEnabled && !IsSignedIn)
+                    @if (StatusCode == 401)
                     {
-                        <a class="route-status-button primary" href="@SignInUrl">Sign in</a>
+                        <a class="route-status-button primary" href="@SignInUrl">Sign in with Microsoft</a>
                     }
-                    <a class="route-status-button" href="/">Go to the home page</a>
+                    @if (ShowHomeLink)
+                    {
+                        <a class="route-status-button" href="@HomeUrl">Go to the home page</a>
+                    }
                 </nav>
             </section>
         </main>
@@ -82,12 +88,27 @@
 </html>
 
 @code {
-    [Parameter] public bool AccessDenied { get; set; }
-    [Parameter] public bool SignInEnabled { get; set; }
-    [Parameter] public bool IsSignedIn { get; set; }
+    [Parameter] public int StatusCode { get; set; } = 404;
+    [Parameter] public bool SignInUnavailable { get; set; }
     [Parameter] public string SignInUrl { get; set; } = string.Empty;
+    [Parameter] public string HomeUrl { get; set; } = "/";
+    [Parameter] public bool ShowHomeLink { get; set; } = true;
 
-    private string Heading => AccessDenied ? "You need access" : "Page not found";
+    private string Heading => StatusCode switch
+    {
+        401 => "Sign in to continue",
+        403 => "You need access",
+        503 => "Documentation unavailable",
+        _ => "Page not found",
+    };
+
+    private string StatusLabel => StatusCode switch
+    {
+        401 => "Welcome",
+        403 => "403 - Access denied",
+        503 => "503 - Service unavailable",
+        _ => "404 - Page not found",
+    };
 
     protected override void OnInitialized() => Theme.ApplyPreference(Site.Value.Branding.DefaultTheme);
 }

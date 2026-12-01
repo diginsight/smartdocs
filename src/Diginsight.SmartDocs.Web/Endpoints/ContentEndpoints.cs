@@ -59,15 +59,15 @@ public static class ContentEndpoints
             return Results.NotFound();
         }
 
-        // Images and attachments: the browser may reuse its copy for the same tolerance the server
-        // applies to content, and revalidates it afterwards instead of downloading it again. Markdown
+        // Server invalidation cannot evict an unversioned URL from a browser cache. Public assets
+        // have a separate HTTP lifetime and revalidate afterwards. Markdown
         // read here — the client's fallback when it can't resolve a route — revalidates every time,
         // because an article invalidated by a publish must not linger in the browser. Bytes of a
         // restricted space are kept by no cache at all.
         string etag = HttpValidators.Tag(key, result.ETag);
         string cacheControl = !access.IsPublic ? HttpValidators.NoStorePrivate
             : NavRules.IsMarkdown(key) ? HttpValidators.Revalidate
-            : $"public, max-age={(int)freshness.Content.TotalSeconds}";
+            : freshness.PublicAssetCacheControl;
         if (HttpValidators.IsNotModified(http, etag, cacheControl))
         {
             return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -84,7 +84,8 @@ public static class ContentEndpoints
     /// <para>
     /// Pages are read through <see cref="IRenderedPageResolver"/>, which checks the reader's access,
     /// so whether a route answers depends on the reader: every answer is <c>private, no-cache</c>, and a
-    /// restricted route answers 403 and a missing route answers 404. A visible folder with no
+    /// restricted route answers 401 before sign-in or 403 afterward, an unusable policy answers 503,
+    /// and a missing route answers 404. A visible folder with no
     /// page still answers 204 so the client can show its section landing page.
     /// </para>
     /// </summary>

@@ -125,6 +125,7 @@ Merge the following settings into the deployment's existing configuration. The e
   "Site": {
     "Authorization": {
       "DefaultRequirement": "",
+      "AutoRedirectToSignIn": false,
       "SessionLifetime": "08:00:00"
     },
     "Spaces": [
@@ -140,6 +141,8 @@ Merge the following settings into the deployment's existing configuration. The e
 ```
 
 A nonempty `AzureAd:ClientId` enables sign-in. `DefaultRequirement` and the per-space `Access` floor accept only empty or `authenticated`. Set the default to `authenticated` for a fully private site, or use a space floor to require sign-in for just that space. Each requirement adds to, rather than replaces, the access file's requirement.
+
+Anonymous readers who need authentication see a branded **Sign in to continue** page by default, including at the site root when no space is public. Set `Site:Authorization:AutoRedirectToSignIn` to `true` to skip that page and immediately start Entra sign-in. This also applies to a fully private site's default requirement; immediate redirection is now opt-in. The local destination and query survive sign-in, and credentials remain on Entra's page. Standard Entra roles and DIMA-provided roles use the same entry flow. Signed-in readers without permission still receive 403, while unusable access policies or required-but-unconfigured sign-in produce an unavailable response, not a login loop. See the [first-login behavior](../../202611/20261130.01-loginform/overview.md) for the response matrix.
 
 `AccessFileRequired: true` keeps a space hidden while its logical root policy is missing. An explicit `access: {}` is a valid policy, while navigation-only metadata doesn't satisfy this setting. Without it, a missing policy contributes no requirement. Invalid or unreadable selected policies fail closed. Role maps belong in each space's access policy, not in `Site:Authorization`.
 

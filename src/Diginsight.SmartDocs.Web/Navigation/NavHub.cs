@@ -35,7 +35,7 @@ public sealed class NavHub(
         RoleSet roles = RoleSet.FromPrincipal(Context.User);
         activeRoleSets.Add(Context.ConnectionId, roles);
         await Groups.AddToGroupAsync(Context.ConnectionId, ActiveRoleSets.GroupOf(roles));
-        await publisher.SendCurrentCountsAsync(Clients.Caller, roles);
+        await publisher.SendCurrentCountsAsync(Clients.Caller, roles, Context.ConnectionAborted);
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

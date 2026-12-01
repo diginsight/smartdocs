@@ -150,8 +150,13 @@ public partial class DynNav
             // The empty prefix is the site root — the authoritative whole-site total. Applied before
             // any await so the footer updates immediately instead of queueing behind a tree
             // re-render, which can span dozens of open sections.
-            foreach (FolderRecord record in records.Where(record => record.Prefix.Length == 0))
+            foreach (FolderRecord record in records)
             {
+                if (record.Prefix.Length != 0)
+                {
+                    Stats.UpdateActiveSection(record.Prefix, record.Label, record.ArticleCount, record.Coverage);
+                    continue;
+                }
                 Stats.SetTotal(new FolderArticleStats(
                     record.ArticleCount,
                     record.LatestArticleUtc,

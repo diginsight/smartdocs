@@ -15,8 +15,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Diginsight.SmartDocs.Web.Endpoints;
 
 /// <summary>
-/// Answers restricted page requests with 403 and missing page requests with 404, using a lightweight
-/// branded page without loading the interactive shell or exposing protected navigation.
+/// Distinguishes sign-in (401), denied access (403), missing pages (404), and unavailable access
+/// configuration (503), without loading the interactive shell or exposing protected navigation.
 /// <para>
 /// Answers a page request for a route that names nothing in the content with a real 404, before the
 /// page router prerenders it. The router's catch-all route claims every path, so an unknown route
@@ -51,39 +51,61 @@ public static class PageRouteGuard
             }
 
             bool signInEnabled = context.RequestServices.GetRequiredService<SignInConfiguration>().Enabled;
-            bool anonymous = !context.RequestServices.GetRequiredService<ReaderAccess>().Roles.IsSignedIn;
+            ReaderAccess reader = context.RequestServices.GetRequiredService<ReaderAccess>();
 
-            // A private site challenges an anonymous reader before the route is looked up, so the
-            // answer can't tell an existing route from a missing one. Without sign-in there is no one
-            // to challenge, and every route answers as missing, because nothing is visible.
-            if (signInEnabled && anonymous && !string.IsNullOrWhiteSpace(context.RequestServices
-                    .GetRequiredService<IOptions<SiteOptions>>().Value.Authorization.DefaultRequirement))
-            {
-                await context.ChallengeAsync();
-                return;
-            }
-
-            int statusCode = await GetStatusCodeAsync(context, context.Request.Path);
+            // This well-known browser discovery URL is not a content route. Don't reject all
+            // file-like segments: a real article or folder can have a dot in its route.
+            int statusCode = context.Request.Path.Equals("/.well-known/appspecific/com.chrome.devtools.json")
+                ? StatusCodes.Status404NotFound
+                : await GetStatusCodeAsync(context, context.Request.Path);
             if (statusCode == StatusCodes.Status200OK)
             {
+                await reader.GetVisibleSpacesAsync(context.RequestAborted);
                 await next(context);
                 return;
             }
 
+            bool signInRequired = statusCode == StatusCodes.Status401Unauthorized;
+            bool signInUnavailable = signInRequired && !signInEnabled;
+            string returnUrl = AuthEndpoints.ToLocalReturnUrl(
+                context.Request.PathBase.Add(context.Request.Path) + context.Request.QueryString);
+            if (signInRequired && signInEnabled && HttpMethods.IsGet(context.Request.Method) && !IsFileName(context.Request.Path)
+                && context.RequestServices.GetRequiredService<IOptions<SiteOptions>>()
+                    .Value.Authorization.AutoRedirectToSignIn)
+            {
+                context.Response.Headers.CacheControl = HttpValidators.NoStorePrivate;
+                await context.ChallengeAsync(new AuthenticationProperties { RedirectUri = returnUrl });
+                return;
+            }
+
+            if (signInUnavailable)
+            {
+                statusCode = StatusCodes.Status503ServiceUnavailable;
+            }
+
+            if (statusCode == StatusCodes.Status503ServiceUnavailable)
+            {
+                logger.LogWarning("Page entry is unavailable at {Path}: {Reason}", context.Request.Path,
+                    signInUnavailable ? "reader sign-in is not configured" : "no usable access policy");
+            }
+
             context.Response.StatusCode = statusCode;
             // With sign-in, the page depends on the reader, so no shared cache may keep it.
-            context.Response.Headers.CacheControl = signInEnabled ? HttpValidators.RevalidatePrivate : "no-cache";
+            context.Response.Headers.CacheControl = signInRequired || statusCode == StatusCodes.Status503ServiceUnavailable
+                ? HttpValidators.NoStorePrivate
+                : signInEnabled ? HttpValidators.RevalidatePrivate : HttpValidators.Revalidate;
 
             // A request for a file name — the browser's /favicon.ico, a mistyped image — wants no page.
             if (!IsFileName(context.Request.Path) && !HttpMethods.IsHead(context.Request.Method))
             {
-                string returnUrl = context.Request.PathBase.Add(context.Request.Path) + context.Request.QueryString;
                 await new RazorComponentResult<RouteStatusPage>(new
                 {
-                    AccessDenied = statusCode == StatusCodes.Status403Forbidden,
-                    SignInEnabled = signInEnabled,
-                    IsSignedIn = !anonymous,
-                    SignInUrl = QueryHelpers.AddQueryString(AuthEndpoints.SignInPath, "returnUrl", returnUrl),
+                    StatusCode = statusCode,
+                    SignInUnavailable = signInUnavailable,
+                    SignInUrl = QueryHelpers.AddQueryString(
+                        context.Request.PathBase.Add(AuthEndpoints.SignInPath).Value!, "returnUrl", returnUrl),
+                    HomeUrl = context.Request.PathBase.Add("/").Value!,
+                    ShowHomeLink = context.Request.Path.HasValue && context.Request.Path != "/",
                 })
                 {
                     StatusCode = statusCode,
@@ -115,12 +137,13 @@ public static class PageRouteGuard
     }
 
     /// <summary>
-    /// Returns 404 for an absent route, 403 for a restricted one, and 200 when the reader may see
+    /// Returns 404 for an absent route, 401 for a reader who must sign in, 403 for a signed-in reader
+    /// without permission, 503 for an unusable policy, and 200 when the reader may see
     /// what it shows, in three cases only: the route
     /// renders a page, which the reader can therefore see; the route is the site root and the reader
     /// sees at least one space, whose generated index or root page the shell then shows; or the route
     /// renders no page, hidden or absent, and names a folder the reader can see. Everything else is
-    /// answered with 403. Only the status distinguishes restricted content from missing content;
+    /// answered without exposing content. Only the status distinguishes restricted content from missing content;
     /// the response never includes the protected page's title, body, or navigation.
     /// <para>
     /// The page is the one the shared rendered-page cache rendered for the route, checked through the
@@ -133,13 +156,20 @@ public static class PageRouteGuard
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { path = path.Value });
 
+        ReaderAccess reader = context.RequestServices.GetRequiredService<ReaderAccess>();
+        // A private site's anonymous response must not reveal whether the requested route exists.
+        if (!reader.Roles.IsSignedIn && !string.IsNullOrWhiteSpace(context.RequestServices
+                .GetRequiredService<IOptions<SiteOptions>>().Value.Authorization.DefaultRequirement))
+        {
+            return StatusCodes.Status401Unauthorized;
+        }
+
         (bool exists, string folder) = await RouteExistsAsync(context, path);
         if (!exists)
         {
             return StatusCodes.Status404NotFound;
         }
 
-        ReaderAccess reader = context.RequestServices.GetRequiredService<ReaderAccess>();
         string route = (path.Value ?? string.Empty).Trim('/');
         RenderedPageResolution resolution = await context.RequestServices
             .GetRequiredService<IRenderedPageResolver>()
@@ -151,14 +181,31 @@ public static class PageRouteGuard
 
         if (route.Length == 0)
         {
-            return (await reader.GetVisibleSpacesAsync(context.RequestAborted)).Count > 0
-                ? StatusCodes.Status200OK
-                : StatusCodes.Status403Forbidden;
+            if ((await reader.GetVisibleSpacesAsync(context.RequestAborted)).Count > 0)
+            {
+                return StatusCodes.Status200OK;
+            }
+
+            // Zero visible spaces can also mean every policy is broken; signing in can't fix that.
+            SpaceRegistry spaces = context.RequestServices.GetRequiredService<SpaceRegistry>();
+            AccessRequirementResolver requirements = context.RequestServices.GetRequiredService<AccessRequirementResolver>();
+            AccessRequirement[] policies = await Task.WhenAll(spaces.All.Select(
+                space => requirements.ForSpaceAsync(space.Id, context.RequestAborted)));
+            return policies.Any(static policy => !policy.IsUnresolvable)
+                ? reader.Roles.IsSignedIn ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized
+                : StatusCodes.Status503ServiceUnavailable;
         }
 
-        return await reader.IsPathVisibleAsync(folder, context.RequestAborted)
-            ? StatusCodes.Status200OK
-            : StatusCodes.Status403Forbidden;
+        if (await reader.IsPathVisibleAsync(folder, context.RequestAborted))
+        {
+            return StatusCodes.Status200OK;
+        }
+
+        AccessRequirement requirement = await context.RequestServices.GetRequiredService<AccessRequirementResolver>()
+            .ForFolderAsync(folder, context.RequestAborted);
+        return requirement.IsUnresolvable
+            ? StatusCodes.Status503ServiceUnavailable
+            : reader.Roles.IsSignedIn ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
     }
 
     /// <summary>

@@ -30,7 +30,8 @@ public static class ContentKeyGuard
 
         foreach (string segment in normalized.Split('/'))
         {
-            if (segment.Trim('.', ' ').Length == 0)
+            if (segment.Trim('.', ' ').Length == 0 ||
+                segment.Equals(Caching.BlobPublication.ReservedFolder, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
