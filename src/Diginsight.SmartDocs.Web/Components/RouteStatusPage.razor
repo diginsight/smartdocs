@@ -60,6 +60,10 @@
                 {
                     <p>You don't have access to this item.</p>
                     <p class="route-status-help">You're signed in, but your account doesn't have the required permission. Contact the documentation owner to request access.</p>
+                    @if (!string.IsNullOrEmpty(SignOutUrl))
+                    {
+                        <p class="route-status-help">Sign out, then sign in again to refresh your permissions or use a different account.</p>
+                    }
                 }
                 else if (StatusCode == 503)
                 {
@@ -76,6 +80,13 @@
                     {
                         <a class="route-status-button primary" href="@SignInUrl">Sign in with Microsoft</a>
                     }
+                    @if (StatusCode == 403 && !string.IsNullOrEmpty(SignOutUrl))
+                    {
+                        <form method="post" action="@SignOutUrl">
+                            <input type="hidden" name="@SignOutFormField" value="@SignOutToken" />
+                            <button class="route-status-button primary" type="submit">Sign out</button>
+                        </form>
+                    }
                     @if (ShowHomeLink)
                     {
                         <a class="route-status-button" href="@HomeUrl">Go to the home page</a>
@@ -91,6 +102,9 @@
     [Parameter] public int StatusCode { get; set; } = 404;
     [Parameter] public bool SignInUnavailable { get; set; }
     [Parameter] public string SignInUrl { get; set; } = string.Empty;
+    [Parameter] public string SignOutUrl { get; set; } = string.Empty;
+    [Parameter] public string SignOutFormField { get; set; } = string.Empty;
+    [Parameter] public string SignOutToken { get; set; } = string.Empty;
     [Parameter] public string HomeUrl { get; set; } = "/";
     [Parameter] public bool ShowHomeLink { get; set; } = true;
 

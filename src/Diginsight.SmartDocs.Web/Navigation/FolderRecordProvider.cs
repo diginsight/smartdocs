@@ -34,9 +34,9 @@ public sealed class FolderRecordProvider(
             return Compose(prefix, child, meta, metrics.TryGet(prefix) ?? default);
         }
 
-        // Mount nodes have no authored metadata on the parent. Match the standalone folder projection.
+        // A mount keeps its configured identity even when its content root has generic metadata.
         FolderMeta fallback = await content.ReadFolderMetaAsync($"{prefix}/metadata.yml", ct);
-        return Compose(prefix, null, fallback, metrics.TryGet(prefix) ?? default);
+        return Compose(prefix, child, fallback, metrics.TryGet(prefix) ?? default);
     }
 
     private async Task<FolderRecord> BuildAsync(string prefix, CancellationToken cancellationToken)
@@ -67,7 +67,7 @@ public sealed class FolderRecordProvider(
         string parent = ParentOf(prefix);
         NavChild? node = (await nav.GetChildrenAsync(parent, cancellationToken))
             .FirstOrDefault(child =>
-                child.Metadata is not null &&
+                (child.Metadata is not null || child.IsSection) &&
                 string.Equals(child.SourceFolder, prefix, StringComparison.OrdinalIgnoreCase));
 
         FolderMeta meta = node?.Metadata
