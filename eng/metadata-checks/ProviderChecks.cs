@@ -37,6 +37,7 @@ using System.Security.Claims;
 using System.Net;
 using Diginsight.SmartDocs.Web.Client;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 
 internal static class ProviderChecks
 {
@@ -1171,6 +1172,7 @@ internal static class ProviderChecks
     private static async Task FolderDescriptionConsolidationAsync(Action<bool, string> assert)
     {
         using var fixture = new Fixture(compatibility: false);
+        fixture.Source.Set("metadata.yml", "label: Documentation\nicon: book\ncustom: root-value");
         fixture.Source.Set("guide/metadata.yml", "label: Guide\nshort: G\ncustom: value");
         fixture.Source.Set("guide/one.md", "# One");
         fixture.Source.Set("guide/two.md", "# Two");
@@ -1200,6 +1202,26 @@ internal static class ProviderChecks
             dynamic, fixture.Cache, fixture.Parallel, freshness, NullLogger<CachedDynamicNavBuilder>.Instance);
         var folders = new FolderRecordProvider(
             nav, cached, metrics, site, NullLogger<FolderRecordProvider>.Instance);
+
+        NavChild mount = (await nav.GetChildrenAsync(string.Empty))
+            .Single(child => child.Prefix == "alpha");
+        FolderRecord standaloneMount = await folders.GetAsync("alpha");
+        assert(standaloneMount.Label == mount.Text &&
+            standaloneMount.Icon == mount.Icon &&
+            standaloneMount.Route == mount.Route &&
+            standaloneMount.Classification == "section" &&
+            standaloneMount.Metadata.TryGetValue("custom", out string? rootValue) && rootValue == "root-value",
+            "pushed mount folder records preserve configured identity over generic content-root metadata");
+        var bootstrap = new NavigationBootstrapState();
+        bootstrap.SetLevel(string.Empty, [mount]);
+        bootstrap.SetFolderRecords([standaloneMount]);
+        using var client = new HttpClient { BaseAddress = new Uri("http://localhost/") };
+        var httpNav = new HttpNavProvider(client, bootstrap);
+        httpNav.ApplyFolderRecords([standaloneMount with { ArticleCount = 2, Coverage = Coverage.Complete }]);
+        NavChild updatedMount = (await httpNav.GetChildrenAsync(string.Empty)).Single();
+        assert(updatedMount.Text == mount.Text && updatedMount.Icon == mount.Icon &&
+            updatedMount.ArticleCount == 2,
+            "client rematerialization after a folder push retains mount labels and icons while updating counts");
 
         NavChild section = (await nav.GetChildrenAsync("alpha"))
             .Single(child => child.Prefix == "alpha/guide");
@@ -1379,6 +1401,40 @@ internal static class ProviderChecks
 
     public static async Task LoginEntryAsync(Action<bool, string> assert)
     {
+        using (ServiceProvider services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IOptions<SiteOptions>>(Options.Create(new SiteOptions()))
+            .AddSingleton(new BrandingAssets())
+            .AddSingleton<ThemeState>()
+            .BuildServiceProvider())
+        {
+            await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+            foreach (int status in new[] { 403, 401, 404, 503 })
+            {
+                string html = await renderer.Dispatcher.InvokeAsync(async () =>
+                {
+                    var parameters = ParameterView.FromDictionary(new Dictionary<string, object?>
+                    {
+                        [nameof(RouteStatusPage.StatusCode)] = status,
+                        [nameof(RouteStatusPage.SignOutUrl)] = "/docs/_auth/signout",
+                        [nameof(RouteStatusPage.SignOutFormField)] = "__RequestVerificationToken",
+                        [nameof(RouteStatusPage.SignOutToken)] = "fixture-token",
+                        [nameof(RouteStatusPage.ShowHomeLink)] = false,
+                    });
+                    return (await renderer.RenderComponentAsync<RouteStatusPage>(parameters)).ToHtmlString();
+                });
+                assert(html.Contains("action=\"/docs/_auth/signout\"") == (status == 403),
+                    $"only a denied-access page offers the path-base-aware sign-out form ({status})");
+                if (status == 403)
+                {
+                    assert(html.Contains("method=\"post\"") &&
+                        html.Contains("name=\"__RequestVerificationToken\" value=\"fixture-token\"") &&
+                        html.Contains("type=\"submit\">Sign out</button>"),
+                        "the denied-access page offers a native POST with its antiforgery token, even at the site root");
+                }
+            }
+        }
+
         foreach (HttpStatusCode status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden,
             HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable, HttpStatusCode.NoContent })
         {
@@ -1481,7 +1537,7 @@ internal static class ProviderChecks
                 assert(challenge.Properties?.RedirectUri == "/docs" + path + "?view=full&filter=a%20b",
                     "automatic sign-in preserves the local path base, destination and query");
             }
-            if (expected is 401 or 503 or 302)
+            if (expected is 401 or 403 or 503 or 302)
             {
                 assert(context.Response.Headers.CacheControl.ToString().Contains("no-store"),
                     "sign-in and unavailable entry responses cannot be cached");

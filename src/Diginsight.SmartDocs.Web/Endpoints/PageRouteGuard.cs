@@ -5,6 +5,7 @@ using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Components.Endpoints;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.StaticFiles;
@@ -91,19 +92,27 @@ public static class PageRouteGuard
 
             context.Response.StatusCode = statusCode;
             // With sign-in, the page depends on the reader, so no shared cache may keep it.
-            context.Response.Headers.CacheControl = signInRequired || statusCode == StatusCodes.Status503ServiceUnavailable
+            context.Response.Headers.CacheControl = signInRequired || statusCode is StatusCodes.Status403Forbidden or StatusCodes.Status503ServiceUnavailable
                 ? HttpValidators.NoStorePrivate
                 : signInEnabled ? HttpValidators.RevalidatePrivate : HttpValidators.Revalidate;
 
             // A request for a file name — the browser's /favicon.ico, a mistyped image — wants no page.
             if (!IsFileName(context.Request.Path) && !HttpMethods.IsHead(context.Request.Method))
             {
+                bool canSignOut = statusCode == StatusCodes.Status403Forbidden && signInEnabled && reader.Roles.IsSignedIn;
+                AntiforgeryTokenSet? signOutTokens = canSignOut
+                    ? context.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(context)
+                    : null;
                 await new RazorComponentResult<RouteStatusPage>(new
                 {
                     StatusCode = statusCode,
                     SignInUnavailable = signInUnavailable,
                     SignInUrl = QueryHelpers.AddQueryString(
                         context.Request.PathBase.Add(AuthEndpoints.SignInPath).Value!, "returnUrl", returnUrl),
+                    SignOutUrl = canSignOut ? context.Request.PathBase.Add(AuthEndpoints.SignOutPath).Value! : string.Empty,
+                    SignOutFormField = signOutTokens?.FormFieldName ?? string.Empty,
+                    SignOutToken = signOutTokens is null ? string.Empty : signOutTokens.RequestToken
+                        ?? throw new InvalidOperationException("The sign-out form requires an antiforgery request token."),
                     HomeUrl = context.Request.PathBase.Add("/").Value!,
                     ShowHomeLink = context.Request.Path.HasValue && context.Request.Path != "/",
                 })

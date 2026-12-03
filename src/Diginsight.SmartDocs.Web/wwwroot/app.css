@@ -110,8 +110,10 @@
     border-radius: 6px;
     color: var(--fg);
     background: var(--bg);
+    font: inherit;
     font-weight: 600;
     text-decoration: none;
+    cursor: pointer;
 }
 
 .route-status-button:hover {
@@ -124,7 +126,7 @@
     background: var(--brand);
 }
 
-.route-status-page a:focus-visible {
+.route-status-page :is(a, button):focus-visible {
     outline: 3px solid var(--brand);
     outline-offset: 4px;
 }
