@@ -38,6 +38,13 @@ internal static class MetadataChecks
                 return 0;
             }
 
+            if (args is ["test-navigation"])
+            {
+                await NavigationChecks.RunAsync(Assert);
+                Console.WriteLine($"PASS: {assertions} navigation assertions.");
+                return 0;
+            }
+
             if (args is ["test-blob-recovery"] or ["test-blob-recovery", "--serve"])
             {
                 await BlobReplicaChecks.RunAsync(Assert, args.Length == 2);
@@ -50,7 +57,7 @@ internal static class MetadataChecks
                 return await ValidateTreeAsync(path);
             }
 
-            Console.Error.WriteLine("Usage: MetadataChecks test | test-authorization | test-login | test-blob-recovery [--serve] | validate-tree <content-root>");
+            Console.Error.WriteLine("Usage: MetadataChecks test | test-authorization | test-login | test-navigation | test-blob-recovery [--serve] | validate-tree <content-root>");
             return 2;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)

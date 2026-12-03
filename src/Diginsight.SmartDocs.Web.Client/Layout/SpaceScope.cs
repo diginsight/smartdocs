@@ -29,6 +29,12 @@ internal static class SpaceScope
             ? await provider.RefreshChildrenAsync(scope)
             : await provider.GetChildrenAsync(scope);
 
+        return ScopeRoot(site, scope, level);
+    }
+
+    public static IReadOnlyList<NavChild> ScopeRoot(
+        SiteShellState site, string scope, IReadOnlyList<NavChild> level)
+    {
         if (scope.Length > 0)
         {
             var scoped = new List<NavChild>(level.Count + 1) { Home(site, scope) };

@@ -51,7 +51,7 @@ public partial class DynNav
         }
         else if (Bootstrap.TryGetLevel(_scope, out IReadOnlyList<NavChild> bootstrapped))
         {
-            _root = bootstrapped;
+            _root = SpaceScope.ScopeRoot(Site, _scope, bootstrapped);
         }
         else
         {
@@ -60,7 +60,6 @@ public partial class DynNav
 
         PersistedScope = _scope;
         PersistedRoot = _root.ToArray();
-        Bootstrap.SetLevel(_scope, _root);
         IEnumerable<string> recordPrefixes = _root
             .Where(static child => child.IsSection && child.Prefix is not null)
             .Select(static child => child.Prefix!)
