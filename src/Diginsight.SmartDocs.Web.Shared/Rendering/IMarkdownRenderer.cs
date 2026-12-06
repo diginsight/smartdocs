@@ -9,6 +9,13 @@ public interface IMarkdownRenderer
     /// relative image/link URLs. Empty for root-level content.
     /// </param>
     RenderedPage Render(string markdown, string contentDir);
+
+    /// <summary>
+    /// Identity of the rendering behavior, or null when the renderer's output can't be persisted. A
+    /// stored rendering is reused only under the identity that produced it, so this value must change
+    /// whenever the same Markdown would render differently.
+    /// </summary>
+    string? PipelineId => null;
 }
 
 /// <summary>The HTML body, title, table of contents, and word count produced from a Markdown document.</summary>

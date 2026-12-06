@@ -8,13 +8,12 @@ namespace Diginsight.SmartDocs.Web.Metadata;
 /// <summary>Serializable cache representation; permission comparers are restored after reading it.</summary>
 public sealed record MetadataSnapshotEnvelope(
     MetadataStatus Status,
-    bool Versioned,
+    string? Schema,
     FolderMeta? Navigation,
     RepositorySnapshot? Repository,
     AccessSnapshot? Access,
     string? Fingerprint,
     string? Problem,
-    string[] Warnings,
     string Origin,
     long Generation, long ObservedUtcTicks = 0) : ISizeableHeuristically
 {
@@ -28,7 +27,7 @@ public sealed record MetadataSnapshotEnvelope(
         MetadataDocument? document = outcome.Document;
         return new MetadataSnapshotEnvelope(
             outcome.Status,
-            document?.Versioned ?? false,
+            document?.Schema,
             document?.Navigation,
             document?.Repository is { } repository
                 ? new RepositorySnapshot(repository.Id, repository.Visibility,
@@ -43,7 +42,6 @@ public sealed record MetadataSnapshotEnvelope(
                 : null,
             outcome.Fingerprint,
             outcome.Problem,
-            document?.Warnings.ToArray() ?? [],
             origin,
             generation);
     }
@@ -60,7 +58,7 @@ public sealed record MetadataSnapshotEnvelope(
             return MetadataOutcome.Invalid(Problem ?? "The cached metadata is invalid.", Fingerprint);
         }
 
-        if (Status != MetadataStatus.Valid || Navigation is null || Fingerprint is null || Warnings is null)
+        if (Status != MetadataStatus.Valid || Schema != MetadataParser.Schema || Navigation is null || Fingerprint is null)
         {
             return MetadataOutcome.Invalid("The cached metadata entry is incomplete or unrecognized.", Fingerprint);
         }
@@ -90,8 +88,7 @@ public sealed record MetadataSnapshotEnvelope(
                     Access.Fingerprint,
                     Access.Permissions.Select(static p => new KeyValuePair<string, string?>(p.Name, p.Value)));
             return MetadataOutcome.Valid(new MetadataDocument(
-                Versioned, Navigation with { Values = navigationValues }, repository, access,
-                Fingerprint, Warnings.ToImmutableArray()));
+                Schema, Navigation with { Values = navigationValues }, repository, access, Fingerprint));
         }
         catch (ArgumentException)
         {

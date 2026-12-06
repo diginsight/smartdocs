@@ -21,12 +21,11 @@ public sealed record RepositoryMetadata(
 
 /// <summary>A parsed document and its distinct, server-side projections.</summary>
 public sealed record MetadataDocument(
-    bool Versioned,
+    string Schema,
     FolderMeta Navigation,
     RepositoryMetadata? Repository,
     AccessFile? Access,
-    string Fingerprint,
-    ImmutableArray<string> Warnings);
+    string Fingerprint);
 
 public sealed record MetadataOutcome(
     MetadataStatus Status,
@@ -50,5 +49,4 @@ public interface IMetadataDocumentParser
 {
     MetadataOutcome Parse(byte[] bytes, bool isContentRoot);
 
-    AccessFileOutcome ParseLegacyAccess(byte[] bytes);
 }

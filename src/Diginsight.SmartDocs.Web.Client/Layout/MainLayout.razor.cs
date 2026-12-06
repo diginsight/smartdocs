@@ -11,11 +11,13 @@ namespace Diginsight.SmartDocs.Web.Client.Layout;
 public partial class MainLayout
 {
     private bool _searchOpen;
+    private bool HasSearch => Site.Spaces.Any(space => space.SearchEnabled);
     private bool _notifyOpen;
     private DotNetObjectReference<MainLayout>? _selfRef;
     private string _themeStorageKey = "lh-theme";
     private string? _defaultTheme;
     private string? _stylesheetUrl;
+    private SpaceShellInfo? _currentSpace;
     private int _themeRevision;
     private bool _themeReadPending;
     private bool _rerenderMermaid;
@@ -61,6 +63,25 @@ public partial class MainLayout
     }
 
     private string ArticleLine => Article.Title is { } title ? $"Article: {title}" : string.Empty;
+
+    private string? SpaceLine
+    {
+        get
+        {
+            if (_currentSpace is not { } space)
+            {
+                return null;
+            }
+
+            string count = Stats.GetSpaceCount(space.Segment) switch
+            {
+                { Coverage: Coverage.Complete } articles => $"{articles.Count:N0} articles",
+                { Coverage: Coverage.Partial } articles => $"\u2265 {articles.Count:N0} articles",
+                _ => "\u2026",
+            };
+            return $"{space.Title}: {count}";
+        }
+    }
 
     private string ArticleMetaLine
     {
@@ -113,6 +134,7 @@ public partial class MainLayout
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(() =>
     {
+        _searchOpen = false;
         SelectThemeContext();
         StateHasChanged();
     });
@@ -120,6 +142,7 @@ public partial class MainLayout
     private void SelectThemeContext(bool force = false)
     {
         SpaceShellInfo? space = Site.ResolveSpace(Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0]);
+        _currentSpace = space;
         _stylesheetUrl = space?.StylesheetUrl;
         string key = "lh-theme";
         string defaultTheme = Site.Branding.DefaultTheme;

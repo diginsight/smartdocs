@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Diginsight.SmartDocs.Web.Shared.Navigation;
 
 public sealed record FolderRecord(
@@ -15,7 +17,11 @@ public sealed record FolderRecord(
     int ArticleCount,
     DateTimeOffset? LatestArticleUtc,
     Coverage Coverage,
-    IReadOnlyDictionary<string, string> Metadata);
+    IReadOnlyDictionary<string, string> Metadata)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FolderArticleStats? RootSpaceArticles { get; init; }
+}
 
 public sealed record NavLevelReference(string? FolderPrefix, NavChild? Leaf)
 {

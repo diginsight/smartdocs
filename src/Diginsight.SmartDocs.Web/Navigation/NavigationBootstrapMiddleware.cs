@@ -22,7 +22,8 @@ public sealed class NavigationBootstrapMiddleware(
             return;
         }
 
-        if (context.Request.Path.StartsWithSegments("/_page") ||
+        if (context.Request.Path.StartsWithSegments("/_search") ||
+            context.Request.Path.StartsWithSegments("/_page") ||
             context.Request.Path.StartsWithSegments("/_nav"))
         {
             await next(context);

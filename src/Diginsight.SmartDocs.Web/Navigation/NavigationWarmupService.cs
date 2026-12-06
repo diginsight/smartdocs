@@ -50,21 +50,28 @@ public sealed class NavigationWarmupService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await WaitForApplicationStartedAsync(stoppingToken);
-        await foreground.WaitForFirstResponseOrGraceAsync(FirstResponseGrace, stoppingToken);
-        logger.LogInformation("Navigation startup warm-up started after the application began listening");
+        if (configuration.GetValue("Site:NavigationWarmupEnabled", true))
+        {
+            await foreground.WaitForFirstResponseOrGraceAsync(FirstResponseGrace, stoppingToken);
+            logger.LogInformation("Navigation startup warm-up started after the application began listening");
 
-        try
-        {
-            await RunStartupWarmupAsync(stoppingToken);
-            logger.LogInformation("Navigation startup warm-up completed");
+            try
+            {
+                await RunStartupWarmupAsync(stoppingToken);
+                logger.LogInformation("Navigation startup warm-up completed");
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Navigation startup warm-up failed");
+            }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        else
         {
-            return;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Navigation startup warm-up failed");
+            logger.LogInformation("Navigation startup warm-up disabled by configuration");
         }
 
         await foreach (WarmupRequest request in _requests.Reader.ReadAllAsync(stoppingToken))

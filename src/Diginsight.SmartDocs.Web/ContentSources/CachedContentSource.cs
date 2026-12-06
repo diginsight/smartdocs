@@ -1,10 +1,7 @@
-using System.Text;
-using System.Text.Json;
 using Diginsight.Diagnostics;
 using Diginsight.Runtime;
 using Diginsight.SmartCache;
 using Diginsight.SmartDocs.Web.Caching;
-using Diginsight.SmartDocs.Web.Endpoints;
 using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Shared;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
@@ -29,7 +26,9 @@ public sealed class CachedContentSource(
     ContentFreshnessOptions freshness,
     ContentMetadataProvider metadata,
     IMarkdownRenderer renderer,
-    ILogger<CachedContentSource> logger) : IContentSource, IContentLister
+    ILogger<CachedContentSource> logger,
+    PrerenderPolicy? prerender = null,
+    IArtifactWriteBackScheduler? writeBackScheduler = null) : IContentSource, IContentLister
 {
     private const string ArticleCacheKind = "article-v2";
     private readonly string origin = Guid.NewGuid().ToString("N");
@@ -45,6 +44,12 @@ public sealed class CachedContentSource(
         }
 
         CachedArticleRecord record = await GetArticleRecordAsync(contentKey, ct);
+        if (record is { Exists: true, Content: null })
+        {
+            // Held as a stored rendering, which carries no source: raw delivery reads the source.
+            return await inner.GetAsync(contentKey, ct);
+        }
+
         activity?.SetOutput(new { found = record.Content is not null });
         return record.Content;
     }
@@ -66,6 +71,30 @@ public sealed class CachedContentSource(
         {
             async Task<CachedArticleRecord> BuildAsync(CancellationToken innerCt)
             {
+                long startedGeneration = invalidations.Generation(key);
+                PrerenderSettings settings = prerender?.For(contentKey) ?? PrerenderSettings.Off;
+                string? pipelineId = settings.Read && inner is IRenderedArtifactReader reader &&
+                    reader.SupportsArtifacts(contentKey) ? renderer.PipelineId : null;
+                bool artifactAttempted = false;
+                string? rejectedArtifactETag = null;
+                if (pipelineId is not null && previous?.Content is null)
+                {
+                    ArtifactRead artifact = await TryReadArtifactAsync(
+                        contentKey, pipelineId, previous?.ArtifactETag, innerCt);
+                    if (artifact.Record is { } fromArtifact)
+                    {
+                        return fromArtifact;
+                    }
+
+                    if (artifact.Unchanged && previous is not null)
+                    {
+                        return previous with { FullNeedsValidation = false };
+                    }
+
+                    artifactAttempted = artifact.Conclusive;
+                    rejectedArtifactETag = artifact.RejectedETag;
+                }
+
                 ContentResult? content;
                 if (previous?.Content is { } previousContent &&
                     inner is IConditionalContentSource conditionalSource)
@@ -90,22 +119,21 @@ public sealed class CachedContentSource(
                     return previous with { Content = content, FullNeedsValidation = false };
                 }
 
-                string leadingText = await FrontMatter.ReadHeadAsync(
-                    new MemoryStream(content.Bytes, writable: false), innerCt);
-                ArticleHead head = FrontMatter.ParseHead(leadingText);
+                RenderedArticle article = await RenderedArtifacts.RenderAsync(renderer, contentKey, content.Bytes, innerCt);
+                if (artifactAttempted && settings.WriteBack && pipelineId is not null)
+                {
+                    ScheduleWriteBack(
+                        key, contentKey, pipelineId, content, article, settings.MinSourceBytes,
+                        rejectedArtifactETag, startedGeneration);
+                }
 
-                string contentDir = contentKey.Contains('/')
-                    ? contentKey[..contentKey.LastIndexOf('/')]
-                    : string.Empty;
-                RenderedPage page = renderer.Render(Encoding.UTF8.GetString(content.Bytes), contentDir);
-                byte[] responseBytes = JsonSerializer.SerializeToUtf8Bytes(page);
                 return new CachedArticleRecord(
                     true,
                     content,
-                    head,
-                    page,
-                    responseBytes,
-                    HttpValidators.Tag(responseBytes));
+                    article.Head,
+                    article.Page,
+                    article.ResponseBytes,
+                    article.ResponseETag);
             }
 
             CachedArticleRecord record = await ReadRecordAsync(key, freshness.Content, BuildAsync, ct);
@@ -113,7 +141,7 @@ public sealed class CachedContentSource(
             {
                 record = await ReadRecordAsync(key, freshness.Missing, BuildAsync, ct);
             }
-            while (record.Exists && (record.Content is null || record.FullNeedsValidation))
+            while (record.Exists && (!record.HasFullRepresentation() || record.FullNeedsValidation))
             {
                 previous = record;
                 record = await ReadRecordAsync(key, TimeSpan.Zero, BuildAsync, ct);
@@ -121,6 +149,112 @@ public sealed class CachedContentSource(
 
             return record;
         }
+    }
+
+    /// <summary>The outcome of asking a source for a stored rendering.</summary>
+    /// <param name="Record">The record built from a usable rendering.</param>
+    /// <param name="Unchanged">The held rendering is still current.</param>
+    /// <param name="Conclusive">The source answered, so write-back may fill a gap it found.</param>
+    /// <param name="RejectedETag">Version of a stored rendering that cannot be used here and may be replaced.</param>
+    private readonly record struct ArtifactRead(
+        CachedArticleRecord? Record, bool Unchanged, bool Conclusive, string? RejectedETag);
+
+    private async Task<ArtifactRead> TryReadArtifactAsync(
+        string contentKey, string pipelineId, string? heldETag, CancellationToken ct)
+    {
+        ContentValidationResult result;
+        try
+        {
+            result = await ((IRenderedArtifactReader)inner).ReadArtifactAsync(contentKey, pipelineId, heldETag, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // A failed read says nothing about whether a rendering exists, so the article is read and
+            // rendered the usual way and nothing is written.
+            PrerenderDiagnostics.Read("error");
+            logger.LogWarning(ex, "Could not read the stored rendering of {Key}; rendering it instead", contentKey);
+            return new ArtifactRead(null, false, false, null);
+        }
+
+        if (result.NotModified)
+        {
+            PrerenderDiagnostics.Read("unchanged");
+            return new ArtifactRead(null, true, false, null);
+        }
+
+        if (result.Content is not { } stored)
+        {
+            PrerenderDiagnostics.Read("miss");
+            return new ArtifactRead(null, false, true, null);
+        }
+
+        RenderedArtifact? parsed = stored.Bytes.Length <= RenderedArtifacts.MaxBytes
+            ? RenderedArtifacts.TryParse(stored.Bytes)
+            : null;
+        if (parsed is null || !RenderedArtifacts.Matches(parsed, pipelineId, contentKey))
+        {
+            PrerenderDiagnostics.Read("invalid");
+            logger.LogInformation(
+                "The stored rendering of {Key} is not usable by pipeline {Pipeline}; rendering it instead",
+                contentKey,
+                pipelineId);
+            return new ArtifactRead(null, false, true, stored.ETag);
+        }
+
+        PrerenderDiagnostics.Read("hit");
+        var record = new CachedArticleRecord(
+            true, null, parsed.Header.Head, parsed.Page, parsed.ResponseBytes, parsed.ResponseETag,
+            ArtifactETag: stored.ETag);
+        return new ArtifactRead(record, false, true, null);
+    }
+
+    /// <summary>
+    /// Stores the rendering just made, off the request path. Nothing here can fail a request: the
+    /// article has already been rendered, and a refused or lost write is only counted.
+    /// </summary>
+    private void ScheduleWriteBack(
+        ContentPathCacheKey key,
+        string contentKey,
+        string pipelineId,
+        ContentResult content,
+        RenderedArticle article,
+        long minSourceBytes,
+        string? rejectedETag,
+        long startedGeneration)
+    {
+        if (inner is not IRenderedArtifactWriter writer || writeBackScheduler is null ||
+            !writer.SupportsArtifacts(contentKey))
+        {
+            return;
+        }
+
+        if (content.Bytes.LongLength < minSourceBytes)
+        {
+            PrerenderDiagnostics.Write("skipped");
+            return;
+        }
+
+        byte[] artifact = RenderedArtifacts.BuildFor(article, pipelineId, contentKey, content.Bytes);
+        writeBackScheduler.TryEnqueue(async ct =>
+        {
+            // The rendering is only as good as the source it was made from: store it when the source
+            // is still that one and no change has been announced since.
+            ContentValidationResult current = inner is IConditionalContentSource conditional
+                ? await conditional.GetIfChangedAsync(contentKey, content.ETag, ct)
+                : (await inner.GetAsync(contentKey, ct)) is { } now && now.ETag == content.ETag
+                    ? ContentValidationResult.Unchanged
+                    : ContentValidationResult.Missing;
+            if (!current.NotModified || invalidations.Generation(key) != startedGeneration)
+            {
+                PrerenderDiagnostics.Write("skipped");
+                return;
+            }
+
+            PrerenderDiagnostics.Write(
+                await writer.TryWriteArtifactAsync(contentKey, pipelineId, artifact, rejectedETag, ct)
+                    ? "stored"
+                    : "rejected");
+        });
     }
 
     private async Task<CachedArticleRecord> ReadHeadRecordAsync(string contentKey, CancellationToken ct)
@@ -134,7 +268,7 @@ public sealed class CachedContentSource(
             string? leadingText = await innerLister.ReadHeadAsync(contentKey, innerCt);
             if (leadingText is null) return CachedArticleRecord.Missing;
             ArticleHead head = FrontMatter.ParseHead(leadingText);
-            return resident?.Content is null
+            return resident is null || !resident.HasFullRepresentation()
                 ? new CachedArticleRecord(true, null, head, null, null, null)
                 : resident with { Head = head, FullNeedsValidation = true };
         }
@@ -193,32 +327,51 @@ public sealed class CachedContentSource(
     /// so the same folders were being enumerated several times over within one scan. Keyed by
     /// path like the content entries, so the existing branch-scoped invalidation drops it too.
     /// </summary>
-    public async Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default) =>
+        (await ListChildrenCoreAsync(prefix, null, ct)).Items;
+
+    public Task<ChildListing> ListForLookaheadAsync(
+        string prefix, Func<ChildEntry, LookaheadEvidence> classify, CancellationToken ct = default) =>
+        ListChildrenCoreAsync(prefix, classify, ct);
+
+    private async Task<ChildListing> ListChildrenCoreAsync(
+        string prefix, Func<ChildEntry, LookaheadEvidence>? classify, CancellationToken ct)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
-        var key = new ContentPathCacheKey("children-v2", ContentPathCacheKey.Normalize(prefix));
-
-        var options = new SmartCacheOperationOptions
+        var key = new ContentPathCacheKey("children-v3", ContentPathCacheKey.Normalize(prefix));
+        CachedChildren envelope = await ReadAsync(forceComplete: false);
+        if (!envelope.Complete && (classify is null || !envelope.Items.Any(new FolderLookahead(classify).Observe)))
         {
-            CoalesceRacingCacheMisses = true,
-            MaxAge = freshness.Structure,
-        };
+            // A partial lookahead can prove a section, but must never stand in for a complete level.
+            envelope = await ReadAsync(forceComplete: true);
+            if (!envelope.Complete)
+            {
+                throw new InvalidOperationException($"Full listing of '{prefix}' returned a cached lookahead.");
+            }
+        }
 
-        CachedChildren envelope = await smartCache.GetAsync(
+        LevelInputDeadline.Observe(envelope.ObservedUtcTicks, freshness.Structure);
+        activity?.SetOutput(new { count = envelope.Items.Length, envelope.Complete });
+        return new(envelope.Items, envelope.Complete);
+
+        Task<CachedChildren> ReadAsync(bool forceComplete) => smartCache.GetAsync(
             key,
             async innerCt =>
             {
                 long observed = freshness.Clock.GetUtcNow().UtcTicks;
-                return new CachedChildren((await innerLister.ListChildrenAsync(prefix, innerCt)).ToArray(), observed);
+                ChildListing listing = forceComplete || classify is null
+                    ? new(await innerLister.ListChildrenAsync(prefix, innerCt), Complete: true)
+                    : await innerLister.ListForLookaheadAsync(prefix, classify, innerCt);
+                return new CachedChildren(listing.Items.ToArray(), observed, listing.Complete);
             },
-            options,
+            new SmartCacheOperationOptions
+            {
+                CoalesceRacingCacheMisses = !forceComplete,
+                MaxAge = forceComplete ? TimeSpan.Zero : freshness.Structure,
+            },
             callerType: typeof(CachedContentSource),
             cancellationToken: ct);
-
-        LevelInputDeadline.Observe(envelope.ObservedUtcTicks, freshness.Structure);
-        activity?.SetOutput(new { count = envelope.Items.Length });
-        return envelope.Items;
     }
 
     /// <summary>
@@ -281,10 +434,19 @@ public sealed class CachedContentSource(
         string? Origin = null,
         long Generation = 0,
         bool FullNeedsValidation = false,
-        long ObservedUtcTicks = 0) : ISizeableHeuristically
+        long ObservedUtcTicks = 0,
+        string? ArtifactETag = null) : ISizeableHeuristically
     {
         public static CachedArticleRecord Missing { get; } =
             new(false, null, ArticleHead.Empty, null, null, null);
+
+        /// <summary>
+        /// True when the record can serve a page: it holds the source and its rendering, or it was
+        /// built from a stored rendering (<see cref="ArtifactETag"/>), which carries no source.
+        /// A head-only record, filled by navigation, is neither.
+        /// </summary>
+        public bool HasFullRepresentation() =>
+            Content is not null || (ArtifactETag is not null && Page is not null && ResponseBytes is not null);
 
         public HeuristicSizeResult GetSizeHeuristically(HeuristicSizeGetter innerGet)
         {
@@ -296,7 +458,8 @@ public sealed class CachedContentSource(
                 (Head.Author?.Length ?? 0) +
                 (Page?.Html.Length ?? 0) +
                 (Page?.Title.Length ?? 0) +
-                (ResponseETag?.Length ?? 0));
+                (ResponseETag?.Length ?? 0) +
+                (ArtifactETag?.Length ?? 0));
             if (Page is { } page)
             {
                 size += page.Toc.Sum(static item => 2L * (item.Text.Length + item.Id.Length));
@@ -307,7 +470,7 @@ public sealed class CachedContentSource(
     }
 
     /// <summary>Serializable envelope for a folder listing (an array, so it round-trips through Redis).</summary>
-    public sealed record CachedChildren(ChildEntry[] Items, long ObservedUtcTicks) : ISizeableHeuristically
+    public sealed record CachedChildren(ChildEntry[] Items, long ObservedUtcTicks, bool Complete) : ISizeableHeuristically
     {
         public HeuristicSizeResult GetSizeHeuristically(HeuristicSizeGetter innerGet) =>
             new(128L + Items.Sum(static item =>

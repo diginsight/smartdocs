@@ -27,7 +27,7 @@ verification_stamp:
       observed: "2026-10-28"
     - dossier: "_evidence/smartdocs-web/security.md"
       observed: "2026-11-02"
-  open_gaps: 3
+  open_gaps: 4
 -->
 
 # Browsing the navigation tree
@@ -46,6 +46,10 @@ verification_stamp:
 - **Actor**: a reader with a browser
 - **Outcome**: the sidebar shows the content hierarchy, with counts that improve as they become known
 - **Component**: `smartdocs-web`, `smartdocs-web-client`, `smartdocs-web-shared`
+
+> **Not established**: the footer behaviour below was added after the last evidence capture and has no dossier records yet. ^[gap]
+
+The footer shows the current section's article count on the first line. The second line shows the total across spaces visible to the reader, followed by a comma and the current space's count. On the generated site index there is no current space, so the second line shows only the total. Space counts reuse the navigation level and live count updates; they do not depend on which sections the reader has expanded.
 
 ## ✅ Preconditions
 

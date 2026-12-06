@@ -26,28 +26,31 @@ public sealed class BlobRevisionCoordinator(
         SpaceOptions[] relevant = RelevantSpaces(path);
         foreach (SpaceOptions space in relevant)
         {
-            State state = states.GetOrAdd(space.Id, _ => new State());
-            if (http.HttpContext is { } context)
-            {
-                ConcurrentDictionary<string, Lazy<Task>> checks;
-                lock (context.Items)
-                {
-                    if (!context.Items.TryGetValue(requestKey, out object? value))
-                    {
-                        context.Items[requestKey] = value = new ConcurrentDictionary<string, Lazy<Task>>();
-                    }
-                    checks = (ConcurrentDictionary<string, Lazy<Task>>)value!;
-                }
-                await checks.GetOrAdd(space.Id, _ => new Lazy<Task>(
-                    () => CheckAsync(space, state, context.RequestAborted))).Value.WaitAsync(ct);
-            }
-            else
-            {
-                await CheckAsync(space, state, ct);
-            }
+            await ReadyRevisionAsync(space, ct);
         }
         return CurrentVersion(path);
     }
+
+    public Task<string> ReadyRevisionAsync(SpaceOptions space, CancellationToken ct)
+    {
+        State state = states.GetOrAdd(space.Id, _ => new State());
+        if (http.HttpContext is not { } context) return CheckAsync(space, state, ct);
+
+        ConcurrentDictionary<string, Lazy<Task<string>>> checks;
+        lock (context.Items)
+        {
+            if (!context.Items.TryGetValue(requestKey, out object? value))
+            {
+                context.Items[requestKey] = value = new ConcurrentDictionary<string, Lazy<Task<string>>>();
+            }
+            checks = (ConcurrentDictionary<string, Lazy<Task<string>>>)value!;
+        }
+        return checks.GetOrAdd(space.Id, _ => new Lazy<Task<string>>(
+            () => CheckAsync(space, state, context.RequestAborted))).Value.WaitAsync(ct);
+    }
+
+    internal bool IsCurrent(string spaceId, string revision) =>
+        states.TryGetValue(spaceId, out State? state) && Volatile.Read(ref state.VerifiedRevision) == revision;
 
     public string? CurrentVersion(string path)
     {
@@ -84,7 +87,7 @@ public sealed class BlobRevisionCoordinator(
         return relevant.Where(space => content.Get(space.Id).Source is BlobContentSource).ToArray();
     }
 
-    private async Task CheckAsync(SpaceOptions space, State state, CancellationToken ct)
+    private async Task<string> CheckAsync(SpaceOptions space, State state, CancellationToken ct)
     {
         await state.Gate.WaitAsync(ct);
         try
@@ -96,9 +99,11 @@ public sealed class BlobRevisionCoordinator(
             state.LastRead = publication;
             if (publication.State != "ready")
             {
+                Volatile.Write(ref state.VerifiedRevision, null);
                 throw new BlobPublicationUnavailableException("A Blob publication is incomplete.");
             }
-            if (publication.Revision == state.AppliedRevision) return;
+            Volatile.Write(ref state.VerifiedRevision, publication.Revision);
+            if (publication.Revision == state.AppliedRevision) return publication.Revision;
 
             string mount = space.NormalizedRouteBase.Trim('/');
             string[] changed = publication.Paths.Select(path =>
@@ -132,9 +137,11 @@ public sealed class BlobRevisionCoordinator(
             }
             logger.LogInformation("Recovered Blob publication for space {SpaceId}; scope {Scope}, paths {Count}",
                 space.Id, reset ? "space" : "paths", rule.Paths.Count);
+            return publication.Revision;
         }
         catch (Exception ex) when (ex is RequestFailedException or JsonException or IOException)
         {
+            Volatile.Write(ref state.VerifiedRevision, null);
             logger.LogWarning(ex, "Cannot verify Blob publication for space {SpaceId}; cached answers are unavailable", space.Id);
             throw new BlobPublicationUnavailableException("Content publication could not be verified.", ex);
         }
@@ -151,6 +158,7 @@ public sealed class BlobRevisionCoordinator(
         public long Sequence;
         public string? BaseRevision;
         public string? AppliedRevision;
+        public string? VerifiedRevision;
         public ETag? ETag;
         public BlobPublication? LastRead;
     }

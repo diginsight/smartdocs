@@ -27,7 +27,7 @@ verification_stamp:
       observed: "2026-08-18"
     - dossier: "_evidence/smartdocs-web/security.md"
       observed: "2026-11-02"
-  open_gaps: 4
+  open_gaps: 5
 -->
 
 # Configuration settings
@@ -70,6 +70,11 @@ Values below are those declared **in this repository**. An empty value is not a 
 | `Site:NotFoundPath` | `404.html` | declared; what consumes it is not established — see below ^[configuration-05] |
 | `Site:InvalidateApiKey` | *(deployment-specific)* | Opt-in management guard: when set, `POST /_nav/invalidate` requires a matching `X-Invalidate-Key` header and answers 401 otherwise; when empty, the endpoint is open ^[security-05,security-06] |
 | `Site:MetricsSnapshotPath` | *(not declared in the public base file)* | falls back to `nav-metrics-snapshot.json` beside the application binaries ^[code-37] |
+| `Site:NavigationWarmupEnabled` | `true` when absent | Controls the full startup navigation crawl and metrics snapshot load/save in [NavigationWarmupService](../../Diginsight.SmartDocs.Web/Navigation/NavigationWarmupService.cs). Set `Site__NavigationWarmupEnabled=false` to skip it; queued navigation work and content-change handling remain active. |
+| `Site:NavigationListingProbeEnabled` | `false` | Experimental storage lookahead for visible menu classification. Allows an early stop only after the folder metadata file and enough evidence of a section are found. Expanding the section still requires a complete listing. Enable separately from warmup for controlled comparisons. |
+| `Site:Search:Enabled` | `true` | The top-bar box searches article text using the existing host. Watched filesystem spaces build their index on first search; managed Blob spaces receive it on their next verified content publication. The host and publisher inherit this setting unless a site or space overrides it. The `cpucost` and `scale` benchmark profiles explicitly disable search. The sidebar title filter is independent. |
+| `Site:Search:ClientEnabled` | `false` | Allows a small **public** space to be searched in a dedicated browser worker. Per-space override supported. Requires compressed static assets and a gzip-capable client. In a development/build run, set `ReloadStaticAssetsAtRuntime: false` to use these bytes instead of the SDK's uncompressed hot-reload representation. Restricted or larger spaces and All visible spaces always use the host. A client reporting data-saver, a slow connection (3G or below), or under 2 GiB device memory also uses the host without downloading the index. |
+| `Site:Search:MaxIndexBytes` / `CacheBudgetBytes` | 536870912 / 2147483648 | Per-file byte ceiling and per-replica private disk budget. Reserve at least three times the file ceiling for staging and compaction. The cache is created on demand under the process's temporary directory, outside the content tree. |
 | `Site:Branding:ProductName` | `Diginsight SmartDocs` | ^[configuration-06] |
 | `Site:Branding:IconClass` | `bi-lightbulb-fill` | ^[configuration-06] |
 | `Site:Branding:LogoPath` | *(empty)* | ^[configuration-06] Resolved once at startup and served at `/_branding/logo` to every caller with public caching, even from a protected space; a path naming an access file is refused with an `Error` log entry and the built-in icon is shown ^[security-44] |
@@ -85,6 +90,7 @@ The base file declares an **empty array**. Each environment must supply complete
 | `IconPath` | Optional image path inside the space's content, shown instead of the emoji `Icon`; served through `/_content/` |
 | `StylesheetPath` | Optional stylesheet path inside the space's content, linked in the head of that space's pages only and served through `/_content/` with the space's access rules. It lets the documentation repository own its presentation, for example screenshot frames; other spaces and the shell are unaffected, and an empty value links nothing |
 | `Source` and physical-source options | Supplied by the environment ^[configuration-07,configuration-17] |
+| `Search:ImmutableFileSystem` | `false`. Use `FileSystem:WatchForChanges` for editable sources. Set this only for a genuinely immutable directory updated through explicit invalidation or host restart; an unwatched mutable space cannot offer verified search. |
 | `Access` | Empty by default; only empty or `authenticated`, additive to file requirements ^[configuration-36] |
 | `AccessFileRequired` | `false` by default; when true a missing root file hides the space ^[configuration-37] |
 | `RoleScope` | Optional explicit scope for provider assignments; trimmed, case-insensitive matching. No scope means only global roles apply. Scopes aren't derived from `Id`, `RouteBase`, or metadata ^[configuration-45,code-108] |
@@ -242,6 +248,8 @@ Management protection is deployment-specific and separate from reader roles. Ver
 The composition root, for every service registration decision it makes. ^[code-01] The deployment workflow, for the four application settings it writes. ^[devops-18]
 
 ## 🕳️ Open questions
+
+> **Not established**: the navigation warm-up, listing-probe and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
 
 > **Not established**: no consumer of `AzureKeyVault:Uri` was found in this repository. The key is declared, empty, in the settings file; the source tree was searched for `AzureKeyVault`, `SecretClient` and key-vault configuration extensions and none appeared. It may be consumed by the external Diginsight configuration extension, which was not read. ^[gap]
 

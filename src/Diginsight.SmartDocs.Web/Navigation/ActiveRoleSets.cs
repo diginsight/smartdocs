@@ -56,26 +56,33 @@ public sealed class ActiveRoleSets
     }
 
     /// <summary>Remembers what connected readers could see without discarding earlier readers' view.</summary>
-    public void RememberVisibility(RoleSet roles, IReadOnlyDictionary<string, string> visible)
+    internal bool RememberVisibility(RoleSet roles, IReadOnlyDictionary<string, MetadataBaseline> visible)
     {
         lock (gate)
         {
             if (byId.TryGetValue(roles.Id, out Entry? entry))
             {
-                foreach ((string space, string fingerprint) in visible)
+                if (entry.HasDeliveredVisibility)
+                {
+                    return entry.Visible.Count != visible.Count ||
+                        entry.Visible.Any(pair => !visible.TryGetValue(pair.Key, out MetadataBaseline next) || pair.Value != next);
+                }
+                entry.HasDeliveredVisibility = true;
+                foreach ((string space, MetadataBaseline fingerprint) in visible)
                 {
                     entry.Visible.TryAdd(space, fingerprint);
                 }
             }
+            return false;
         }
     }
 
     /// <summary>Only a previously or currently visible scope may cause a refresh notification.</summary>
-    public bool NeedsRefresh(RoleSet roles, IReadOnlyDictionary<string, string> current, string? changedSpace)
+    internal bool NeedsRefresh(RoleSet roles, IReadOnlyDictionary<string, MetadataBaseline> current, string? changedSpace)
     {
         lock (gate)
         {
-            if (!byId.TryGetValue(roles.Id, out Entry? entry))
+            if (!byId.TryGetValue(roles.Id, out Entry? entry) || !entry.HasDeliveredVisibility)
             {
                 return false;
             }
@@ -86,17 +93,19 @@ public sealed class ActiveRoleSets
             }
 
             return entry.Visible.Count != current.Count ||
-                entry.Visible.Any(pair => !current.TryGetValue(pair.Key, out string? fingerprint) ||
-                    !string.Equals(pair.Value, fingerprint, StringComparison.Ordinal));
+                entry.Visible.Any(pair => !current.TryGetValue(pair.Key, out MetadataBaseline next) ||
+                    (pair.Value.Digest is null
+                        ? pair.Value.Generation != next.Generation
+                        : !string.Equals(pair.Value.Digest, next.Digest, StringComparison.Ordinal)));
         }
     }
 
-    /// <summary>Advances the remembered view only after a refresh was delivered successfully.</summary>
-    public void Refreshed(RoleSet roles, IReadOnlyDictionary<string, string> current, string? changedSpace)
+    /// <summary>Records a verified baseline or a successfully delivered refresh.</summary>
+    internal void Refreshed(RoleSet roles, IReadOnlyDictionary<string, MetadataBaseline> current, string? changedSpace)
     {
         lock (gate)
         {
-            if (!byId.TryGetValue(roles.Id, out Entry? entry))
+            if (!byId.TryGetValue(roles.Id, out Entry? entry) || !entry.HasDeliveredVisibility)
             {
                 return;
             }
@@ -104,12 +113,12 @@ public sealed class ActiveRoleSets
             if (changedSpace is null)
             {
                 entry.Visible.Clear();
-                foreach ((string space, string fingerprint) in current)
+                foreach ((string space, MetadataBaseline fingerprint) in current)
                 {
                     entry.Visible[space] = fingerprint;
                 }
             }
-            else if (current.TryGetValue(changedSpace, out string? fingerprint))
+            else if (current.TryGetValue(changedSpace, out MetadataBaseline fingerprint))
             {
                 entry.Visible[changedSpace] = fingerprint;
             }
@@ -133,6 +142,10 @@ public sealed class ActiveRoleSets
     {
         public RoleSet Roles { get; } = roles;
         public int Count { get; set; }
-        public Dictionary<string, string> Visible { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool HasDeliveredVisibility { get; set; }
+        public Dictionary<string, MetadataBaseline> Visible { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
+
 }
+
+internal readonly record struct MetadataBaseline(string? Digest, long Generation);

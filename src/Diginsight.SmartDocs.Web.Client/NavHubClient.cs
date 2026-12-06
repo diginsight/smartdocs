@@ -28,6 +28,8 @@ public sealed class NavHubClient(NavigationManager nav) : IAsyncDisposable
 
     /// <summary>Raised after the connection is re-established, so consumers can re-sync missed changes.</summary>
     public event Action? Reconnected;
+    public event Action? ConnectionLost;
+    public bool IsConnected => _connection?.State == HubConnectionState.Connected;
 
     /// <summary>Builds the connection (auto-reconnect) and starts it. Idempotent.</summary>
     public async Task StartAsync()
@@ -54,6 +56,8 @@ public sealed class NavHubClient(NavigationManager nav) : IAsyncDisposable
             Reconnected?.Invoke();
             return Task.CompletedTask;
         };
+        _connection.Reconnecting += _ => { ConnectionLost?.Invoke(); return Task.CompletedTask; };
+        _connection.Closed += _ => { ConnectionLost?.Invoke(); return Task.CompletedTask; };
 
         try
         {

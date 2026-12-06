@@ -19,8 +19,7 @@ public sealed class AuthorizingRenderedPageResolver(
     ReaderAccess reader,
     ILogger<AuthorizingRenderedPageResolver> logger) : IRenderedPageResolver
 {
-    public async Task<RenderedPageResolution> ResolveRenderedAsync(
-        string? routePath,
+    public async Task<RenderedPageResolution> ResolveRenderedAsync(string? routePath,
         CancellationToken cancellationToken = default)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { routePath });

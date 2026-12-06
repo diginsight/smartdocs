@@ -11,6 +11,7 @@ public sealed class FolderRecordProvider(
     IContentLister content,
     FolderMetricsIndex metrics,
     SiteOptions site,
+    SpaceRegistry spaces,
     ILogger<FolderRecordProvider> logger)
 {
     private readonly ConcurrentDictionary<string, byte> warnedReservedFolders = new(StringComparer.OrdinalIgnoreCase);
@@ -29,6 +30,12 @@ public sealed class FolderRecordProvider(
     internal async Task<FolderRecord> ProjectAsync(NavChild child, CancellationToken ct)
     {
         string prefix = child.Prefix ?? throw new ArgumentException("Expected a section.", nameof(child));
+        if (spaces.MountedAt(prefix) is { } mount)
+        {
+            child = DynamicNavBuilder.CreateMountNode(mount);
+            prefix = mount.NormalizedRouteBase.Trim('/');
+        }
+
         if (child.Metadata is { } meta)
         {
             return Compose(prefix, child, meta, metrics.TryGet(prefix) ?? default);
@@ -64,11 +71,21 @@ public sealed class FolderRecordProvider(
                 new Dictionary<string, string>());
         }
 
-        string parent = ParentOf(prefix);
-        NavChild? node = (await nav.GetChildrenAsync(parent, cancellationToken))
-            .FirstOrDefault(child =>
-                (child.Metadata is not null || child.IsSection) &&
-                string.Equals(child.SourceFolder, prefix, StringComparison.OrdinalIgnoreCase));
+        NavChild? node;
+        if (spaces.MountedAt(prefix) is { } mount)
+        {
+            // Mount identity belongs to this site's configuration, not a cached parent level.
+            node = DynamicNavBuilder.CreateMountNode(mount);
+            prefix = mount.NormalizedRouteBase.Trim('/');
+        }
+        else
+        {
+            string parent = ParentOf(prefix);
+            node = (await nav.GetChildrenAsync(parent, cancellationToken))
+                .FirstOrDefault(child =>
+                    (child.Metadata is not null || child.IsSection) &&
+                    string.Equals(child.SourceFolder, prefix, StringComparison.OrdinalIgnoreCase));
+        }
 
         FolderMeta meta = node?.Metadata
             ?? await content.ReadFolderMetaAsync($"{prefix}/metadata.yml", cancellationToken);

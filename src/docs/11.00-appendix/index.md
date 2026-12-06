@@ -29,6 +29,7 @@ The vocabulary this documentation uses, and how the documentation itself was pro
 | Page | Covers |
 |---|---|
 | [Glossary](01-glossary.md) | Terms as this repository uses them, plus the naming conventions applied throughout |
+| [Converting retired metadata formats](02-legacy-metadata-conversion.md) | Recognize legacy navigation, access and repository carriers and convert them to the current schema |
 
 ## 🧪 How this documentation was produced
 

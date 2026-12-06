@@ -110,10 +110,32 @@ public static class NavRules
     public static bool IsAssetFolder(string name) =>
         AssetFolderNames.Contains(name, StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> RootInfrastructure = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "src", "deploy", "docs", "scripts", "readme_files", "99.00-temp", "bin", "obj", "node_modules",
+    };
+
+    private static readonly HashSet<string> BuildOutput = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin", "obj", "node_modules",
+    };
+
+    public static bool IsInfrastructure(string name, bool isFolder, bool atSpaceRoot) =>
+        (isFolder && BuildOutput.Contains(name)) || (atSpaceRoot && RootInfrastructure.Contains(name));
+
     /// <summary>A markdown content file eligible for the menu.</summary>
     public static bool IsMarkdown(string name) =>
         name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ||
         name.EndsWith(".qmd", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The navigation route proposed by a mounted file or folder; a page loader still resolves its winning source.</summary>
+    public static string Route(string path)
+    {
+        string route = path.Replace('\\', '/').Trim('/');
+        if (route.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) return route[..^3];
+        if (route.EndsWith(".qmd", StringComparison.OrdinalIgnoreCase)) return route[..^4];
+        return route;
+    }
 
     /// <summary>
     /// The <c>href</c> of an in-app route: rooted, so it names the same page whatever page it appears

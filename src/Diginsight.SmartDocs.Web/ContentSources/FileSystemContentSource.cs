@@ -12,7 +12,8 @@ namespace Diginsight.SmartDocs.Web.ContentSources;
 /// Reads content from the local repo clone. Used on the developer machine so the app renders
 /// straight from source with no storage credentials.
 /// </summary>
-public sealed class FileSystemContentSource : IContentSource, IContentLister
+public sealed class FileSystemContentSource : IContentSource, IContentLister,
+    IRenderedArtifactReader, IRenderedArtifactWriter
 {
     private static readonly FileExtensionContentTypeProvider ContentTypes = new();
     private readonly string _root;
@@ -66,7 +67,96 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister
         return result;
     }
 
-    public Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default)
+    public async Task<ContentValidationResult> ReadArtifactAsync(
+        string contentKey, string pipelineId, string? ifNoneMatchETag, CancellationToken ct = default)
+    {
+        if (ArtifactFile(contentKey, pipelineId) is not { } full)
+        {
+            return ContentValidationResult.Missing;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = await File.ReadAllBytesAsync(full, ct);
+        }
+        catch (FileNotFoundException)
+        {
+            return ContentValidationResult.Missing;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return ContentValidationResult.Missing;
+        }
+
+        string etag = "\"" + Convert.ToHexString(SHA1.HashData(bytes)) + "\"";
+        return string.Equals(etag, ifNoneMatchETag, StringComparison.Ordinal)
+            ? ContentValidationResult.Unchanged
+            : ContentValidationResult.Changed(new ContentResult(bytes, "application/octet-stream", etag));
+    }
+
+    public async Task<bool> TryWriteArtifactAsync(
+        string contentKey, string pipelineId, byte[] artifact, string? replaceETag, CancellationToken ct = default)
+    {
+        if (ArtifactFile(contentKey, pipelineId) is not { } full)
+        {
+            return false;
+        }
+
+        string temp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            if (replaceETag is not null)
+            {
+                if (!File.Exists(full) ||
+                    !string.Equals("\"" + Convert.ToHexString(SHA1.HashData(await File.ReadAllBytesAsync(full, ct))) + "\"",
+                        replaceETag, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            await File.WriteAllBytesAsync(temp, artifact, ct);
+            File.Move(temp, full, overwrite: replaceETag is not null);
+            return true;
+        }
+        catch (IOException)
+        {
+            // An artifact is already stored, or the file is in use: a create-only write yields.
+            return false;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger.LogWarning(ex, "Writing a rendered article under '{Root}' was refused.", _root);
+            return false;
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
+    /// <summary>The file a rendering is stored in, or null for a key that cannot name one inside the root.</summary>
+    private string? ArtifactFile(string contentKey, string pipelineId)
+    {
+        if (RenderedArtifacts.PathFor(contentKey, pipelineId) is not { } name)
+        {
+            return null;
+        }
+
+        string full = Path.GetFullPath(Path.Combine(_root, name.Replace('/', Path.DirectorySeparatorChar)));
+        return full.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? full : null;
+    }
+
+    public Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default) =>
+        Task.FromResult(ListChildrenCore(prefix, null, ct).Items);
+
+    public Task<ChildListing> ListForLookaheadAsync(
+        string prefix, Func<ChildEntry, LookaheadEvidence> classify, CancellationToken ct = default) =>
+        Task.FromResult(ListChildrenCore(prefix, new FolderLookahead(classify), ct));
+
+    private ChildListing ListChildrenCore(string prefix, FolderLookahead? probe, CancellationToken ct)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
@@ -77,7 +167,7 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister
         if (!dir.Equals(_root, StringComparison.OrdinalIgnoreCase) &&
             !dir.StartsWith(boundary, StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult<IReadOnlyList<ChildEntry>>(Array.Empty<ChildEntry>());
+            return new([], Complete: true);
         }
 
         var items = new List<ChildEntry>();
@@ -86,19 +176,33 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister
             string basePrefix = string.IsNullOrEmpty(rel) ? string.Empty : rel + "/";
             foreach (string d in Directory.EnumerateDirectories(dir))
             {
+                ct.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(d);
+                if (name.Equals(RenderedArtifacts.RootFolder, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 items.Add(new ChildEntry(name, true, basePrefix + name));
+                probe?.Observe(items[^1]);
             }
 
             foreach (string f in Directory.EnumerateFiles(dir))
             {
+                ct.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(f);
-                items.Add(new ChildEntry(name, false, basePrefix + name));
+                var child = new ChildEntry(name, false, basePrefix + name);
+                items.Add(child);
+                if (probe?.Observe(child) == true)
+                {
+                    activity?.SetOutput(new { count = items.Count, complete = false });
+                    return new(items, Complete: false);
+                }
             }
         }
 
         activity?.SetOutput(new { count = items.Count });
-        return Task.FromResult<IReadOnlyList<ChildEntry>>(items);
+        return new(items, Complete: true);
     }
 
     public async Task<string?> ReadHeadAsync(string key, CancellationToken ct = default)

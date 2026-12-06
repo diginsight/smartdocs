@@ -30,8 +30,11 @@ public static class ContentKeyGuard
 
         foreach (string segment in normalized.Split('/'))
         {
+            // Trailing dots and spaces are dropped by some file systems, so `.render.` names `.render`.
+            string reserved = segment.TrimEnd('.', ' ');
             if (segment.Trim('.', ' ').Length == 0 ||
-                segment.Equals(Caching.BlobPublication.ReservedFolder, StringComparison.OrdinalIgnoreCase))
+                reserved.Equals(Caching.BlobPublication.ReservedFolder, StringComparison.OrdinalIgnoreCase) ||
+                reserved.Equals(RenderedArtifacts.RootFolder, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }

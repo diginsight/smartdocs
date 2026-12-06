@@ -1,23 +1,19 @@
 using System.Collections.Immutable;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using YamlDotNet.Core;
-using YamlDotNet.Core.Events;
-using YamlDotNet.Serialization;
 
 namespace Diginsight.SmartDocs.Web.Authorization;
 
-/// <summary>What reading a space's <c>access.metadata.yml</c> produced.</summary>
+/// <summary>The outcome of reading a space's canonical access section.</summary>
 public enum AccessFileStatus
 {
-    /// <summary>No file at the space's content root.</summary>
+    /// <summary>No access section at the space's content root.</summary>
     Missing,
 
-    /// <summary>A file whose content passed every rule.</summary>
+    /// <summary>An access section whose content passed every rule.</summary>
     Valid,
 
-    /// <summary>A file that was read but broke a rule. The space is hidden until a valid file is published.</summary>
+    /// <summary>An invalid access section. The space is hidden until valid metadata is published.</summary>
     Invalid,
 
     /// <summary>A read that failed for a reason other than "not found". Never cached.</summary>
@@ -25,7 +21,7 @@ public enum AccessFileStatus
 }
 
 /// <summary>
-/// A space's parsed <c>access.metadata.yml</c>: the permissions it declares, the ones a reader needs
+/// A space's parsed <c>metadata.yml</c> access section: the permissions it declares, the ones a reader needs
 /// to see the space, and what each app role grants in this space only.
 /// <para>
 /// The parser is strict on purpose. An unknown key, a duplicate or reserved name, an unknown schema,
@@ -35,21 +31,15 @@ public enum AccessFileStatus
 /// </summary>
 public sealed partial class AccessFile
 {
-    public const string FileName = "access.metadata.yml";
-
-    public const int SupportedSchema = 1;
+    internal const string RetiredFileName = "access.metadata.yml";
 
     /// <summary>
-    /// Upper bound on the file's size. An access file is a few hundred bytes; the bound keeps a
+    /// Upper bound on the canonical metadata file's size. The bound keeps a
     /// mistaken or hostile upload — YAML aliases included — from costing more than a page to parse.
     /// </summary>
     public const int MaxBytes = 64 * 1024;
 
     private const int MaxQuotedLength = 80;
-
-    private static readonly IDeserializer Deserializer = new DeserializerBuilder()
-        .WithDuplicateKeyChecking()
-        .Build();
 
     private static readonly ImmutableSortedSet<string> EmptySet =
         ImmutableSortedSet.Create<string>(StringComparer.OrdinalIgnoreCase);
@@ -88,82 +78,19 @@ public sealed partial class AccessFile
         Roles.TryGetValue(role, out ImmutableSortedSet<string>? granted) ? granted : EmptySet;
 
     /// <summary>
-    /// Parses the bytes of an access file. Never throws for bad content: anything the parser or the
-    /// rules reject answers <see cref="AccessFileStatus.Invalid"/>.
-    /// </summary>
-    public static AccessFileOutcome Parse(byte[] bytes)
-    {
-        ArgumentNullException.ThrowIfNull(bytes);
-
-        string fingerprint = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        if (bytes.Length > MaxBytes)
-        {
-            return AccessFileOutcome.Invalid(
-                $"The file is {bytes.Length} bytes long; an access file may be at most {MaxBytes} bytes.", fingerprint);
-        }
-
-        Document? document;
-        try
-        {
-            using var reader = new StreamReader(
-                new MemoryStream(bytes, writable: false),
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
-                detectEncodingFromByteOrderMarks: true);
-            var parser = new Parser(reader);
-            parser.Consume<StreamStart>();
-            document = Deserializer.Deserialize<Document>(parser);
-            if (!parser.Accept<StreamEnd>(out _))
-            {
-                return AccessFileOutcome.Invalid(
-                    "The file holds more than one YAML document; an access file is a single document.", fingerprint);
-            }
-        }
-        catch (YamlException ex)
-        {
-            string detail = Innermost(ex).Message;
-            detail = UnknownKeyPattern().Match(detail) is { Success: true } unknown
-                ? $"{Quote(unknown.Groups["key"].Value)} isn't a key an access file accepts; the keys are 'schema', 'permissions', 'requires', and 'roles'."
-                : Sanitize(detail);
-            return AccessFileOutcome.Invalid(
-                $"The YAML is invalid at line {ex.Start.Line}, column {ex.Start.Column}: {detail}", fingerprint);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // Untrusted content: whatever else the reader or the deserializer throws is a fault of
-            // the file, so it closes the space as invalid rather than escaping as a read failure.
-            return AccessFileOutcome.Invalid($"The file can't be read as YAML: {Sanitize(Innermost(ex).Message)}", fingerprint);
-        }
-
-        if (document is null)
-        {
-            return AccessFileOutcome.Invalid($"The file is empty. It must contain at least 'schema: {SupportedSchema}'.", fingerprint);
-        }
-
-        return Validate(document, fingerprint);
-    }
-
-    /// <summary>
     /// True when <paramref name="key"/> names an access file at any depth. The key is canonicalized
     /// first — dot segments resolved, trailing dots and spaces removed, alternate data streams cut —
     /// because a file system can resolve <c>access.metadata.yml.</c> or <c>access.metadata.yml::$DATA</c>
     /// to the same file, and the exclusion must hold for every spelling that reaches it.
     /// </summary>
     public static bool IsAccessFileKey(string? key) =>
-        IsKeyNamed(key, FileName);
+        IsKeyNamed(key, RetiredFileName);
 
     internal static bool IsKeyNamed(string? key, string fileName) =>
         CanonicalSegments(key) is { Count: > 0 } segments
         && string.Equals(segments[^1], fileName, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// True when <paramref name="innerKey"/>, a key inside one space, names an access file below the
-    /// space's content root. Version 1 reads only the root file, so a deeper one restricts nothing.
-    /// </summary>
-    public static bool IsNestedAccessFileKey(string? innerKey) =>
-        CanonicalSegments(innerKey) is { Count: > 1 } segments
-        && string.Equals(segments[^1], FileName, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Rebuilds a file that <see cref="Parse"/> already validated, from a cached copy.</summary>
+    /// <summary>Rebuilds a previously validated access section from a cached copy.</summary>
     internal static AccessFile Restore(
         IEnumerable<string> permissions,
         IEnumerable<string> requires,
@@ -184,7 +111,7 @@ public sealed partial class AccessFile
             fingerprint);
     }
 
-    /// <summary>Validates an already-parsed unified access section using the legacy policy rules.</summary>
+    /// <summary>Validates an already-parsed canonical access section.</summary>
     internal static AccessFileOutcome ValidatePolicy(
         Dictionary<string, string?>? permissions,
         List<string?>? requires,
@@ -192,7 +119,6 @@ public sealed partial class AccessFile
         string fingerprint) =>
         Validate(new Document
         {
-            Schema = SupportedSchema,
             Permissions = permissions,
             Requires = requires,
             Roles = roles,
@@ -203,17 +129,6 @@ public sealed partial class AccessFile
 
     private static AccessFileOutcome Validate(Document document, string fingerprint)
     {
-        if (document.Schema is not { } schema)
-        {
-            return AccessFileOutcome.Invalid($"'schema' is missing. Add 'schema: {SupportedSchema}'.", fingerprint);
-        }
-
-        if (schema != SupportedSchema)
-        {
-            return AccessFileOutcome.Invalid(
-                $"'schema' is {schema}, but the only supported version is {SupportedSchema}.", fingerprint);
-        }
-
         var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string name in document.Permissions?.Keys ?? Enumerable.Empty<string>())
         {
@@ -341,16 +256,6 @@ public sealed partial class AccessFile
         return builder.ToString();
     }
 
-    private static Exception Innermost(Exception ex)
-    {
-        while (ex.InnerException is not null)
-        {
-            ex = ex.InnerException;
-        }
-
-        return ex;
-    }
-
     private static List<string> CanonicalSegments(string? key)
     {
         var segments = new List<string>();
@@ -394,22 +299,13 @@ public sealed partial class AccessFile
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex NamePattern();
 
-    [GeneratedRegex(@"\AProperty '(?<key>[^']*)' not found on type", RegexOptions.CultureInvariant)]
-    private static partial Regex UnknownKeyPattern();
-
-    /// <summary>The file's shape. Unknown keys fail deserialization, because unmatched properties aren't ignored.</summary>
+    /// <summary>The canonical parser's access-policy projection.</summary>
     private sealed class Document
     {
-        [YamlMember(Alias = "schema")]
-        public int? Schema { get; set; }
-
-        [YamlMember(Alias = "permissions")]
         public Dictionary<string, string?>? Permissions { get; set; }
 
-        [YamlMember(Alias = "requires")]
         public List<string?>? Requires { get; set; }
 
-        [YamlMember(Alias = "roles")]
         public Dictionary<string, List<string?>?>? Roles { get; set; }
     }
 }

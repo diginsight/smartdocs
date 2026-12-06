@@ -3,6 +3,7 @@
 @inject TocState Toc
 @inject ArticleState Article
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 @inject Diginsight.SmartDocs.Web.Shared.Sites.SiteShellState Site
 @inject NavigationBootstrapState Bootstrap
 @implements IDisposable
@@ -92,5 +93,5 @@ else
             }
         </nav>
     }
-    <article class="markdown-body">@((MarkupString)_page.Html)</article>
+    <article class="markdown-body" data-document-route="@PersistedPageRoute">@((MarkupString)_page.Html)</article>
 }

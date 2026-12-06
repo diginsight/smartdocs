@@ -237,7 +237,7 @@ internal static class BlobReplicaChecks
             Id = "test", RouteBase = "/test", Source = "Blob", AccessFileRequired = true,
             Blob = new() { AccountUri = "http://127.0.0.1:10000/devstoreaccount1", ContainerName = containerName },
         };
-        var site = new SiteOptions { Spaces = [space], LegacyMetadataCompatibility = false };
+        var site = new SiteOptions { Spaces = [space] };
         services.AddSingleton(site);
         services.AddSingleton<IOptions<SiteOptions>>(Options.Create(site));
         services.AddSingleton(new SpaceRegistry(site.Spaces));

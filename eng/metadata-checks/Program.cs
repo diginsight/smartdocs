@@ -19,6 +19,9 @@ internal static class MetadataChecks
             if (args is ["test"])
             {
                 await TestAsync();
+                await MetadataRegressionChecks.RunAsync();
+                await SearchIndexChecks.RunAsync();
+                await SearchHostChecks.RunAsync();
                 Console.WriteLine($"PASS: {assertions} metadata assertions.");
                 return 0;
             }
@@ -52,12 +55,51 @@ internal static class MetadataChecks
                 return 0;
             }
 
-            if (args is ["validate-tree", var path])
+            if (args is ["validate-tree", _] or ["validate-tree", _, "--require-access"])
             {
-                return await ValidateTreeAsync(path);
+                return await ValidateTreeAsync(args[1], requireAccess: args.Length == 3);
             }
 
-            Console.Error.WriteLine("Usage: MetadataChecks test | test-authorization | test-login | test-navigation | test-blob-recovery [--serve] | validate-tree <content-root>");
+            if (args is ["validate-file", _] or ["validate-file", _, "--root"])
+            {
+                string file = args[1];
+                MetadataOutcome outcome = Parser.Parse(await File.ReadAllBytesAsync(file), args.Length == 3);
+                if (Path.GetFileName(file) != MetadataParser.FileName || outcome.Status != MetadataStatus.Valid)
+                {
+                    Console.Error.WriteLine($"{file}: {outcome.Problem ?? "Use the exact lowercase filename metadata.yml."}");
+                    return 1;
+                }
+
+                Console.WriteLine($"PASS: canonical metadata validated at '{Path.GetFullPath(file)}'.");
+                return 0;
+            }
+
+            if (args is ["test-metadata"])
+            {
+                await MetadataRegressionChecks.RunAsync(metadataOnly: true);
+                return 0;
+            }
+
+            if (args is ["test-prerender"])
+            {
+                await PrerenderChecks.RunAsync();
+                return 0;
+            }
+
+            if (args is ["test-search"])
+            {
+                await SearchIndexChecks.RunAsync();
+                await SearchHostChecks.RunAsync();
+                return 0;
+            }
+
+            if (args is ["measure-search", var size] && int.TryParse(size, out int count) && count is > 0 and <= 100_000)
+            {
+                await SearchCapacityCheck.RunAsync(count);
+                return 0;
+            }
+
+            Console.Error.WriteLine("Usage: MetadataChecks test | test-authorization | test-login | test-navigation | test-blob-recovery [--serve] | test-metadata | test-prerender | test-search | measure-search <articles:1..100000> | validate-tree <content-root> [--require-access] | validate-file <metadata.yml> [--root]");
             return 2;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
@@ -71,7 +113,6 @@ internal static class MetadataChecks
     {
         string fixtures = Path.Combine("eng", "metadata-checks", "fixtures");
         MetadataDocument combined = await ValidFileAsync(Path.Combine(fixtures, "combined-root", "metadata.yml"), true);
-        Assert(combined.Versioned, "combined root uses the versioned schema");
         Assert(combined.Navigation.Label == "Example documentation", "navigation label");
         Assert(combined.Repository?.Id == "example/docs", "repository identity");
         Assert(combined.Repository?.InternalPeer["path_env"] == "EXAMPLE_INTERNAL_FOLDER", "peer data");
@@ -85,26 +126,6 @@ internal static class MetadataChecks
         MetadataDocument separateContent = await ValidFileAsync(Path.Combine(fixtures, "separate-roots", "content", "metadata.yml"), true);
         Assert(separateRepository.Repository is not null && separateRepository.Access is null, "repository-only root");
         Assert(separateContent.Repository is null && separateContent.Access?.Requires.Contains("authenticated") == true, "separate content root");
-
-        MetadataDocument legacy = await ValidFileAsync(Path.Combine(fixtures, "legacy-flat", "metadata.yml"), false);
-        Assert(!legacy.Versioned && legacy.Navigation.Short == "Legacy", "legacy aliases");
-        Assert(legacy.Navigation.Values?["custom-value"] == "Retained", "legacy scalar projection");
-        Assert(legacy.Navigation.Values?.ContainsKey("access") == false && legacy.Warnings.Length == 1, "legacy reserved key excluded");
-        MetadataDocument reserved = Parse("label: Safe\nrequires: Read\nvisibility: private\nroles: secret").Document!;
-        Assert(reserved.Navigation.Label == "Safe" && reserved.Warnings.Length == 3 &&
-            reserved.Navigation.Values?.Keys.All(key => !MetadataParser.IsReservedNavigationKey(key)) == true,
-            "legacy policy and repository fields never reach navigation");
-
-        AccessFileOutcome legacyPolicy = AccessFile.Parse(await File.ReadAllBytesAsync(
-            Path.Combine(fixtures, "legacy-policy", "access.metadata.yml")));
-        Assert(legacyPolicy.File is not null && MetadataPolicyComparer.Equivalent(combined.Access!, legacyPolicy.File), "equivalent policies");
-        Assert(!MetadataPolicyComparer.Equivalent(combined.Access!, Parse("""
-            schema: smartdocs-metadata/v1
-            access:
-              requires: [Read]
-              permissions: {Read: Different}
-              roles: {Reader: [Read]}
-            """).Document!.Access!), "different policies conflict");
 
         Assert(Parse("schema: smartdocs-metadata/v1\naccess: {}").Document?.Access is not null, "explicit empty policy");
         Assert(Parse("schema: smartdocs-metadata/v1\nlabel: Navigation").Document?.Access is null, "missing policy");
@@ -132,76 +153,16 @@ internal static class MetadataChecks
         Invalid("schema: smartdocs-metadata/v1\nrepository: {id: example}", false, "nested repository");
         Invalid("schema: smartdocs-metadata/v1\n---\nlabel: another", true, "multiple YAML documents");
         Assert(Parser.Parse([0xff], true).Status == MetadataStatus.Invalid, "invalid UTF-8");
-        Assert(Parse("# no overrides\n").Status == MetadataStatus.Valid, "empty legacy metadata");
-        const string legacyScalarSyntax = """
-            label: Legacy # literal text
-            short: null
-            icon: ' spaced '
-            order: 2 # not a number to the legacy parser
-            custom-value: "literal\nvalue"
-            """;
-        FolderMeta originalScalars = FolderMeta.Parse(legacyScalarSyntax);
-        FolderMeta? projectedScalars = Parse(legacyScalarSyntax, false).Document?.Navigation;
-        Assert(projectedScalars?.Label == originalScalars.Label &&
-            projectedScalars?.Short == originalScalars.Short &&
-            projectedScalars?.Icon == originalScalars.Icon &&
-            projectedScalars?.Order == originalScalars.Order &&
-            projectedScalars?.Values?["custom-value"] == originalScalars.Values?["custom-value"],
-            "legacy scalar syntax preserves the original values and navigation projection");
-        const string fencedLegacy = "---\nlabel: Fenced legacy\n---\n# trailing comment\n";
-        Assert(Parse(fencedLegacy, false).Document?.Navigation.Label == FolderMeta.Parse(fencedLegacy).Label,
-            "legacy metadata accepts surrounding document fences");
-        const string fencedDuplicates = """
-            --- # opening fence
-            label: First
-            requires: private
-            nav-label: Second
-            label: Final # retained
-            --- # closing fence
-            """;
-        MetadataDocument? fencedDocument = Parse(fencedDuplicates, false).Document;
-        Assert(fencedDocument?.Navigation.Label == FolderMeta.Parse(fencedDuplicates).Label &&
-            fencedDocument?.Navigation.Values?.ContainsKey("requires") == false &&
-            fencedDocument?.Warnings.Length == 1,
-            "fenced duplicate legacy keys preserve ordering without exposing reserved values");
-        Invalid("label: first\n---\nlabel: second", false, "multiple legacy documents without a final fence");
-        Invalid("label: first\n---\nlabel: second\n---", false, "multiple legacy YAML documents");
-        Invalid("label: first\n...\n---\nlabel: second", false, "legacy documents after an explicit end");
-        Invalid("---\nlabel: legacy\n---\naccess: {requires: [authenticated]}", true, "legacy fence cannot conceal a second policy document");
+        Assert(Parse("# no overrides\n").Status == MetadataStatus.Invalid, "schema-less metadata is rejected");
+        Invalid("label: first\n---\nlabel: second", false, "multiple YAML documents without a final fence");
         Invalid("schema: smartdocs-metadata/v1\naccess: {}\n---", true, "versioned trailing document marker");
-        Assert(Diginsight.SmartDocs.Web.Shared.Navigation.FolderMeta.Parse(
-            "label: A\nnav-label: B\nlabel: C").Label == "C", "legacy repeated alias order");
-        Assert(Parse("label: A\nnav-label: B\nlabel: C", false).Document?.Navigation.Label == "C",
-            "shared parser preserves legacy repeated alias order");
-        Assert(Parse("  label: A\n  nav-label: B\n  label: C", false).Document?.Navigation.Label == "C",
-            "shared parser preserves indented legacy repeated alias order");
-        const string repeatedInvalidValues = """
-            order: 3
-            order: invalid
-            article-count: 12
-            article-count: invalid
-            latest-article: 2026-01-02
-            latest-article: invalid
-            """;
-        var oldNavigation = Diginsight.SmartDocs.Web.Shared.Navigation.FolderMeta.Parse(repeatedInvalidValues);
-        var sharedNavigation = Parse(repeatedInvalidValues, false).Document?.Navigation;
-        Assert(sharedNavigation?.Order == oldNavigation.Order &&
-            sharedNavigation?.ArticleCount == oldNavigation.ArticleCount &&
-            sharedNavigation?.LatestArticleUtc == oldNavigation.LatestArticleUtc &&
-            sharedNavigation?.Values?["order"] == "invalid",
-            "legacy duplicates retain earlier valid numeric and date values without changing the last raw value");
-        var repeatedReserved = Parse("label: Safe\nrequires: first\nrequires: second", false).Document;
-        Assert(repeatedReserved?.Navigation.Label == "Safe" &&
-            repeatedReserved.Navigation.Values?.ContainsKey("requires") == false &&
-            repeatedReserved.Warnings.Length == 1,
-            "legacy duplicate fallback excludes reserved fields from its navigation projection");
-        await ExistingNavigationParityAsync();
 
         string beyondHead = "schema: smartdocs-metadata/v1\n" + string.Concat(Enumerable.Repeat("# padding\n", 900))
             + "access: {requires: [authenticated]}\n";
         Assert(Encoding.UTF8.GetByteCount(beyondHead) > 8192 &&
             Parse(beyondHead).Document?.Access?.Requires.Contains("authenticated") == true, "policy after 8 KiB");
         Assert(Parser.Parse(new byte[MetadataParser.MaxBytes + 1], true).Status == MetadataStatus.Invalid, "oversized input");
+        await ExistingMetadataIsValidAsync();
         Assert(await ValidateTreeAsync(Path.Combine(fixtures, "combined-root")) == 0, "valid tree");
         Assert(await ValidateTreeAsync(Path.Combine(fixtures, "invalid-alias"), quiet: true) != 0, "invalid alias tree");
         Assert(await ValidateTreeAsync(Path.Combine(fixtures, "invalid-policy"), quiet: true) != 0, "invalid policy tree");
@@ -263,121 +224,32 @@ internal static class MetadataChecks
         }
     }
 
-    private static async Task ExistingNavigationParityAsync()
+    private static async Task ExistingMetadataIsValidAsync()
     {
         string root = Path.GetFullPath(Path.Combine("src", "docs"));
-        string[] files = Directory.GetFiles(root, MetadataParser.FileName, SearchOption.AllDirectories);
-        Assert(files.Length > 0, "documentation metadata inventory is not empty");
-        foreach (string file in files)
-        {
-            byte[] bytes = await File.ReadAllBytesAsync(file);
-            bool isRoot = Path.GetDirectoryName(file)!.Equals(root, StringComparison.OrdinalIgnoreCase);
-            MetadataOutcome outcome = Parser.Parse(bytes, isRoot);
-            Assert(outcome.Status == MetadataStatus.Valid && outcome.Document is not null,
-                $"existing metadata is valid: {file}");
-            if (outcome.Document!.Versioned)
-            {
-                continue;
-            }
-
-            FolderMeta previous = FolderMeta.Parse(Encoding.UTF8.GetString(bytes));
-            FolderMeta current = outcome.Document.Navigation;
-            Assert(previous.Label == current.Label && previous.Short == current.Short &&
-                previous.Icon == current.Icon && previous.Order.Equals(current.Order) &&
-                previous.Hidden == current.Hidden && previous.TopbarHidden == current.TopbarHidden &&
-                previous.TopbarAlign == current.TopbarAlign && previous.ArticleCount == current.ArticleCount &&
-                previous.LatestArticleUtc == current.LatestArticleUtc,
-                $"existing legacy navigation preserves its display values: {file}");
-
-            var safePreviousValues = previous.Values?
-                .Where(pair => !MetadataParser.IsReservedNavigationKey(pair.Key))
-                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase)
-                ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            IReadOnlyDictionary<string, string> currentValues = current.Values
-                ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            Assert(currentValues.Count == safePreviousValues.Count &&
-                safePreviousValues.All(pair => currentValues.TryGetValue(pair.Key, out string? value) && value == pair.Value),
-                $"existing legacy navigation preserves its safe projected values: {file}");
-        }
+        Assert(Directory.GetFiles(root, MetadataParser.FileName, SearchOption.AllDirectories).Length > 0,
+            "documentation metadata inventory is not empty");
+        IReadOnlyList<string> problems = await MetadataTreeChecks.ValidateAsync(root, requireAccess: false);
+        Assert(problems.Count == 0, $"existing metadata is valid: {string.Join(" | ", problems)}");
     }
 
-    private static async Task<int> ValidateTreeAsync(string path, bool quiet = false)
+    private static async Task<int> ValidateTreeAsync(string path, bool quiet = false, bool requireAccess = false)
     {
-        string root = Path.GetFullPath(path);
-        if (!Directory.Exists(root))
-        {
-            throw new InvalidOperationException($"Content root '{path}' doesn't exist.");
-        }
-
-        var files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .Where(static file =>
-                Path.GetFileName(file).Equals(MetadataParser.FileName, StringComparison.OrdinalIgnoreCase) ||
-                Path.GetFileName(file).Equals(AccessFile.FileName, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(static file => file, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        MetadataDocument? rootDocument = null;
-        AccessFile? legacyPolicy = null;
-        int failures = 0;
-        foreach (string file in files)
-        {
-            string name = Path.GetFileName(file);
-            bool isRoot = Path.GetDirectoryName(file)!.Equals(root,
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-            string relative = Path.GetRelativePath(root, file);
-            string? problem = null;
-            if (name.Equals(MetadataParser.FileName, StringComparison.OrdinalIgnoreCase))
-            {
-                if (!name.Equals(MetadataParser.FileName, StringComparison.Ordinal))
-                {
-                    problem = $"Rename the file to '{MetadataParser.FileName}'.";
-                }
-                else
-                {
-                    MetadataOutcome outcome = Parser.Parse(await File.ReadAllBytesAsync(file), isRoot);
-                    problem = outcome.Problem;
-                    if (isRoot && outcome.Status == MetadataStatus.Valid)
-                    {
-                        rootDocument = outcome.Document;
-                    }
-                }
-            }
-            else if (!name.Equals(AccessFile.FileName, StringComparison.Ordinal) || !isRoot)
-            {
-                problem = "A legacy access file must use its canonical name at the content root.";
-            }
-            else
-            {
-                AccessFileOutcome outcome = AccessFile.Parse(await File.ReadAllBytesAsync(file));
-                problem = outcome.Problem;
-                legacyPolicy = outcome.File;
-            }
-
-            if (problem is not null)
-            {
-                failures++;
-                if (!quiet)
-                {
-                    Console.Error.WriteLine($"{relative}: {problem}");
-                }
-            }
-        }
-
-        if (rootDocument?.Access is { } canonical && legacyPolicy is not null &&
-            !MetadataPolicyComparer.Equivalent(canonical, legacyPolicy))
-        {
-            failures++;
-            if (!quiet)
-            {
-                Console.Error.WriteLine("Root canonical and legacy access policies conflict.");
-            }
-        }
-
+        IReadOnlyList<string> problems = await MetadataTreeChecks.ValidateAsync(path, requireAccess);
         if (!quiet)
         {
-            Console.WriteLine($"Checked {files.Length} metadata file(s); {failures} failure(s).");
+            foreach (string problem in problems)
+            {
+                Console.Error.WriteLine(problem);
+            }
+
+            if (problems.Count == 0)
+            {
+                Console.WriteLine($"PASS: canonical metadata validated under '{Path.GetFullPath(path)}'.");
+            }
         }
 
-        return failures == 0 ? 0 : 1;
+        return problems.Count == 0 ? 0 : 1;
     }
 
     private static async Task<MetadataDocument> ValidFileAsync(string path, bool root)

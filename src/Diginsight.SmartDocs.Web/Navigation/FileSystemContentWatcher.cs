@@ -14,7 +14,8 @@ public sealed class FileSystemContentWatcher(
     SpaceRegistry spaces,
     IWebHostEnvironment environment,
     ContentChangeNotifier notifier,
-    ILogger<FileSystemContentWatcher> logger) : BackgroundService
+    ILogger<FileSystemContentWatcher> logger,
+    FileSystemWatchState? status = null) : BackgroundService
 {
     // Editors save in bursts (temp file, rename, attribute touch). One quiet interval coalesces a
     // burst into one notification without delaying a single save noticeably.
@@ -165,10 +166,12 @@ public sealed class FileSystemContentWatcher(
         };
         watcher.Error += (_, e) =>
         {
+            if (e.GetException() is not InternalBufferOverflowException) status?.Stop(space.Id);
             logger.LogWarning(e.GetException(), "Watcher for space '{SpaceId}' lost events; flushing all content.", space.Id);
             changes.Writer.TryWrite(null);
         };
         watcher.EnableRaisingEvents = true;
+        status?.Start(space.Id);
         return watcher;
 
         string? ContentPath(string fullPath)

@@ -4,4 +4,4 @@ title: "Product C notes"
 
 # Product C notes
 
-This folder holds a misplaced `access.metadata.yml`. Version 1 reads only the file at the content root, so the folder stays public, and the host logs one warning for it.
+This folder holds a misplaced `access` declaration in its `metadata.yml`. Access is accepted only in the metadata file at the content root, so this folder's metadata is rejected as invalid, the folder keeps the space's own requirement, and the host logs one warning for it.

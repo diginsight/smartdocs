@@ -955,19 +955,16 @@ body {
 }
 
 /* ---- search overlay ---- */
-.search-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    padding-top: 12vh;
+.search-box::backdrop {
     background: rgba(15, 23, 42, 0.45);
 }
 
 .search-box {
+    box-sizing: border-box;
     width: min(720px, 92vw);
+    max-height: 78dvh;
+    margin: 10vh auto auto;
+    padding: 0;
     background: var(--bg);
     color: var(--fg);
     border: 1px solid var(--border);
@@ -975,6 +972,13 @@ body {
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
     overflow: hidden;
 }
+
+.search-box[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.topbar-search:disabled { opacity: .6; cursor: default; }
 
 .search-input-row {
     display: flex;
@@ -991,6 +995,7 @@ body {
 
 .search-input {
     flex: 1 1 auto;
+    min-width: 0;
     border: none;
     outline: none;
     background: transparent;
@@ -1014,6 +1019,8 @@ body {
 .search-results {
     padding: 1rem 1.15rem 1.4rem;
     min-height: 90px;
+    overflow: auto;
+    overscroll-behavior: contain;
 }
 
 .search-hint {
@@ -1021,6 +1028,31 @@ body {
     font-size: 0.92rem;
     margin: 0;
 }
+
+.search-scope {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: .75rem 1.15rem 0;
+}
+
+.search-scope select, .search-retry {
+    max-width: 75%;
+    padding: .25rem .5rem;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: .3rem;
+}
+
+.search-articles { margin: .7rem 0 0; padding: 0; list-style: none; }
+.search-articles li { padding: .65rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.search-title { font-weight: 650; }
+.search-box a { color: var(--brand); }
+.search-crumb { color: var(--muted); font-size: .8rem; }
+.search-passage { margin: .35rem 0 0 .8rem; }
+.search-passage p { margin: .1rem 0 0; font-size: .92rem; }
+.search-retry { margin-top: .4rem; }
 
 /* ---- notifications panel (Visual Studio style, right-docked) ---- */
 .notify-backdrop {

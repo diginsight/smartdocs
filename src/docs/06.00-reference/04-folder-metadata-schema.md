@@ -66,7 +66,7 @@ Fields are optional. Omitted values leave the corresponding navigation default i
 
 Versioned files use `schema: smartdocs-metadata/v1`. Unknown or incorrectly cased keys, duplicate mapping keys, multiple aliases for one field, and invalid non-null typed values are rejected. The parser accepts UTF-8 input of at most 65,536 bytes. ^[smartdocs-web/code-71,smartdocs-web/code-72,smartdocs-web/code-73]
 
-An unversioned flat file retains legacy ordering, optional fences, and scalar custom values, while reserved policy and repository keys don't enter its navigation projection. Structured `access` and `repository` sections require the versioned schema. ^[smartdocs-web/code-74,smartdocs-web/security-52]
+Unversioned flat files, surrounding legacy fences and scalar custom fields are no longer supported. Every document requires the versioned schema. See the [conversion appendix](../11.00-appendix/02-legacy-metadata-conversion.md) before converting literal legacy values.
 
 The folder's own file supplies its navigation values; they aren't inherited from parent metadata. A declared `order` is compared on the same scale as a name-derived numeric prefix. Count and date seeds are superseded by the counting index when it has a value. ^[smartdocs-web/code-76,smartdocs-web/code-39,smartdocs-web/code-40]
 
@@ -74,7 +74,7 @@ The folder's own file supplies its navigation values; they aren't inherited from
 
 `hidden` controls navigation, not authorization. A nested `access` section isn't a supported folder policy; whole-space access belongs at the physical content root. ^[smartdocs-web/code-26,smartdocs-web-shared/code-42]
 
-The shared snapshot supplies navigation and authorization projections without a separate canonical read by each consumer. Compatibility mode can additionally read the legacy access carrier. ^[smartdocs-web/code-83,smartdocs-web/code-85,smartdocs-web/code-97]
+The shared snapshot supplies navigation and authorization projections without a separate canonical read by each consumer. Only canonical versioned metadata is acquired; no legacy carrier is read.
 
 ## 🔗 Used by
 

@@ -34,6 +34,7 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 /// Folder names treated as asset folders in addition to <see cref="NavRules.AssetFolderNames"/>,
 /// from <c>Site:AssetFolders</c>.
 /// </param>
+/// <param name="listingProbeEnabled">Allows the storage provider to stop once lookahead is conclusive.</param>
 public sealed class DynamicNavBuilder(
     IContentLister lister,
     FolderMetricsIndex metrics,
@@ -41,7 +42,8 @@ public sealed class DynamicNavBuilder(
     Lazy<INavBuilder> levelSource,
     ILogger<DynamicNavBuilder> logger,
     SpaceRegistry? spaces = null,
-    IEnumerable<string>? assetFolderNames = null) : INavBuilder
+    IEnumerable<string>? assetFolderNames = null,
+    bool listingProbeEnabled = false) : INavBuilder
 {
     private readonly HashSet<string> assetFolders =
         new(NavRules.AssetFolderNames.Concat(assetFolderNames ?? []), StringComparer.OrdinalIgnoreCase);
@@ -143,7 +145,9 @@ public sealed class DynamicNavBuilder(
             // Both used to list it independently, and the metadata read used to be a blind probe for
             // a file that exists in a handful of folders out of hundreds — so the overwhelmingly
             // common answer was a not-found round trip. The listing already carries that answer.
-            IReadOnlyList<ChildEntry> kids = await lister.ListChildrenAsync(entry.Path, ct) ?? [];
+            IReadOnlyList<ChildEntry> kids = listingProbeEnabled
+                ? (await lister.ListForLookaheadAsync(entry.Path, ClassifyLookaheadEntry, ct)).Items
+                : await lister.ListChildrenAsync(entry.Path, ct) ?? [];
 
             FolderMeta meta = await ReadFolderMetaAsync(kids, ct);
             if (meta.Hidden)
@@ -173,7 +177,7 @@ public sealed class DynamicNavBuilder(
 
             string label = head.Title ?? NavRules.Label(Path.GetFileNameWithoutExtension(entry.Name));
             return (NavRules.SortKey(entry.Name),
-                new NavChild(label, Route(entry.Path), null, null, false, false,
+                new NavChild(label, NavRules.Route(entry.Path), null, null, false, false,
                     Date: head.Date, Author: head.Author) { SourceFolder = prefix });
         }
 
@@ -183,17 +187,27 @@ public sealed class DynamicNavBuilder(
     /// <summary>A space's mount point at the site root: always a section, labelled and ordered by configuration.</summary>
     private (SortTuple Key, NavChild Node) ScoreMount(SpaceOptions space, ChildEntry entry)
     {
-        string label = string.IsNullOrWhiteSpace(space.Title) ? NavRules.Label(entry.Name) : space.Title;
         (int? articleCount, DateTimeOffset? latestUtc, Coverage coverage) = FolderAggregate(entry.Path, FolderMeta.None);
-        var node = new NavChild(label, Route(entry.Path), entry.Path, "journal-bookmark", true, true,
-            ArticleCount: articleCount, LatestArticleUtc: latestUtc, CountCoverage: coverage)
+        NavChild node = CreateMountNode(space) with
         {
-            SourceFolder = Folder(entry.Path),
+            ArticleCount = articleCount,
+            LatestArticleUtc = latestUtc,
+            CountCoverage = coverage,
         };
 
         // Group 0 with a negative weight: mounts come first, in configuration order, ahead of a
         // root-mounted space's own numbered sections.
         return (new SortTuple(0, spaces!.IndexOf(space) - 10_000, entry.Name.ToLowerInvariant()), node);
+    }
+
+    internal static NavChild CreateMountNode(SpaceOptions space)
+    {
+        string prefix = space.NormalizedRouteBase.Trim('/');
+        string label = string.IsNullOrWhiteSpace(space.Title) ? NavRules.Label(prefix) : space.Title;
+        return new NavChild(label, prefix, prefix, "journal-bookmark", true, true)
+        {
+            SourceFolder = prefix,
+        };
     }
 
     /// <summary>Decides whether a folder is a section, a collapsed single link, or nothing.</summary>
@@ -202,30 +216,28 @@ public sealed class DynamicNavBuilder(
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { folder });
 
-        var subFolders = kids.Where(k => k.IsFolder && !NavRules.IsExcludedName(k.Name)
-                                         && !assetFolders.Contains(k.Name) && !BuildOutput.Contains(k.Name)).ToList();
-        var articles = kids.Where(k => !k.IsFolder && NavRules.IsMarkdown(k.Name)
-                                       && !NavRules.IsExcludedName(k.Name) && !NavRules.IsIndexName(k.Name)).ToList();
-        ChildEntry? index = kids.FirstOrDefault(k => !k.IsFolder && NavRules.IsIndexName(k.Name));
-
         string icon = meta.Icon ?? NavRules.IconFor(folder.Name, folder.Name);
+        ChildEntry? article = null;
+        ChildEntry? index = null;
 
-        // Section: has meaningful subfolders, or more than one article.
-        if (subFolders.Count > 0 || articles.Count > 1)
+        foreach (ChildEntry child in kids)
         {
-            string? href = Route(folder.Path);
-            (int? articleCount, DateTimeOffset? latestUtc, Coverage coverage) = FolderAggregate(folder.Path, meta);
-            return new NavChild(meta.Label ?? NavRules.Label(folder.Name), href, folder.Path, icon, true, true,
-                meta.Short, meta.TopbarHidden, meta.TopbarAlign,
-                ArticleCount: articleCount, LatestArticleUtc: latestUtc, CountCoverage: coverage)
+            switch (ClassifyLookaheadEntry(child))
             {
-                SourceFolder = Folder(folder.Path),
-                Metadata = meta,
-            };
+                case LookaheadEvidence.Subfolder:
+                    return Section();
+                case LookaheadEvidence.Article:
+                    if (article is not null) return Section();
+                    article = child;
+                    break;
+                case LookaheadEvidence.None when !child.IsFolder && NavRules.IsIndexName(child.Name):
+                    index ??= child;
+                    break;
+            }
         }
 
         // Collapse: exactly one article (or only an index/readme) → single link.
-        ChildEntry? single = articles.Count == 1 ? articles[0] : index;
+        ChildEntry? single = article ?? index;
         if (single is null)
         {
             return null; // no publishable content
@@ -233,10 +245,10 @@ public sealed class DynamicNavBuilder(
 
         // Collapsed folders render as article links: no folder symbol unless metadata.yml sets one.
         ArticleHead singleHead = await lister.ReadArticleHeadAsync(single.Path, ct);
-        if (articles.Count == 1 && singleHead.Hidden)
+        if (article is not null && singleHead.Hidden)
         {
             return index is null ? null
-                : new NavChild(meta.Label ?? NavRules.Label(folder.Name), Route(folder.Path), null, meta.Icon, false, false)
+                : new NavChild(meta.Label ?? NavRules.Label(folder.Name), NavRules.Route(folder.Path), null, meta.Icon, false, false)
                 {
                     SourceFolder = Folder(folder.Path),
                     Metadata = meta,
@@ -247,13 +259,43 @@ public sealed class DynamicNavBuilder(
         string label = meta.Label ?? (title is not null
             ? NavRules.WithDatePrefix(folder.Name, title)
             : NavRules.Label(folder.Name));
-        string route = single == index ? Route(folder.Path) : Route(single.Path);
+        string route = NavRules.Route(single == index ? folder.Path : single.Path);
         return new NavChild(label, route, null, meta.Icon, false, false,
             Date: singleHead.Date, Author: singleHead.Author)
         {
             SourceFolder = Folder(folder.Path),
             Metadata = meta,
         };
+
+        NavChild Section()
+        {
+            (int? articleCount, DateTimeOffset? latestUtc, Coverage coverage) = FolderAggregate(folder.Path, meta);
+            return new NavChild(meta.Label ?? NavRules.Label(folder.Name), NavRules.Route(folder.Path), folder.Path, icon, true, true,
+                meta.Short, meta.TopbarHidden, meta.TopbarAlign,
+                ArticleCount: articleCount, LatestArticleUtc: latestUtc, CountCoverage: coverage)
+            {
+                SourceFolder = Folder(folder.Path),
+                Metadata = meta,
+            };
+        }
+    }
+
+    private LookaheadEvidence ClassifyLookaheadEntry(ChildEntry child)
+    {
+        if (child.IsFolder)
+        {
+            return !NavRules.IsExcludedName(child.Name) && !assetFolders.Contains(child.Name) &&
+                   !NavRules.IsInfrastructure(child.Name, true, false)
+                ? LookaheadEvidence.Subfolder : LookaheadEvidence.None;
+        }
+
+        if (string.Equals(child.Name, "metadata.yml", StringComparison.OrdinalIgnoreCase))
+        {
+            return LookaheadEvidence.Metadata;
+        }
+
+        return NavRules.IsMarkdown(child.Name) && !NavRules.IsIndexName(child.Name) && !NavRules.IsExcludedName(child.Name)
+            ? LookaheadEvidence.Article : LookaheadEvidence.None;
     }
 
     /// <summary>
@@ -286,23 +328,8 @@ public sealed class DynamicNavBuilder(
         return entry is null ? FolderMeta.None : await lister.ReadFolderMetaAsync(entry.Path, ct);
     }
 
-    // Project and infrastructure folders at the top of a space — a space can be a repository clone,
-    // whose root holds source, scripts and build output beside the content.
-    private static readonly HashSet<string> RootInfra = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "src", "deploy", "docs", "scripts", "readme_files", "bin", "obj", "node_modules",
-        "99.00-temp",
-    };
-
-    // Build output, excluded at any depth: a code sample's bin or obj folder is never content.
-    private static readonly HashSet<string> BuildOutput = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "bin", "obj", "node_modules",
-    };
-
     private bool IsInfrastructure(string prefix, ChildEntry entry) =>
-        (entry.IsFolder && BuildOutput.Contains(entry.Name)) ||
-        (IsSpaceRoot(prefix) && RootInfra.Contains(entry.Name));
+        NavRules.IsInfrastructure(entry.Name, entry.IsFolder, IsSpaceRoot(prefix));
 
     // The site root is the root-mounted space's top level; a mount segment is a prefixed space's.
     private bool IsSpaceRoot(string prefix) =>
@@ -310,17 +337,4 @@ public sealed class DynamicNavBuilder(
 
     private static string Folder(string path) => path.Replace('\\', '/').Trim('/');
 
-    private static string Route(string path)
-    {
-        string r = path.Replace('\\', '/').Trim('/');
-        foreach (string ext in new[] { ".md", ".qmd" })
-        {
-            if (r.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
-            {
-                return r[..^ext.Length];
-            }
-        }
-
-        return r;
-    }
 }

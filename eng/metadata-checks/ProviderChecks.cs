@@ -99,7 +99,7 @@ internal static class ProviderChecks
         LiveRefreshFiltering(assert);
         foreach (bool blobShaped in new[] { false, true })
         {
-            await CompatibilityAsync(blobShaped, assert);
+            await RetiredCarriersAsync(blobShaped, assert);
         }
     }
 
@@ -230,8 +230,8 @@ internal static class ProviderChecks
         RoleSet anonymous = RoleSet.Anonymous;
         active.Add("reader", reader);
         active.Add("anonymous", anonymous);
-        var visible = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alpha"] = "policy-1" };
-        var hidden = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var visible = new Dictionary<string, MetadataBaseline>(StringComparer.OrdinalIgnoreCase) { ["alpha"] = new("policy-1", 1) };
+        var hidden = new Dictionary<string, MetadataBaseline>(StringComparer.OrdinalIgnoreCase);
         active.RememberVisibility(reader, visible);
         active.RememberVisibility(anonymous, hidden);
 
@@ -247,7 +247,7 @@ internal static class ProviderChecks
         active.Refreshed(reader, visible, "alpha");
         assert(!active.NeedsRefresh(reader, visible, null),
             "whole-site invalidation without a visible policy change is quiet");
-        var changed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alpha"] = "policy-2" };
+        var changed = new Dictionary<string, MetadataBaseline>(StringComparer.OrdinalIgnoreCase) { ["alpha"] = new("policy-2", 2) };
         assert(active.NeedsRefresh(reader, changed, null) && !active.NeedsRefresh(anonymous, hidden, null),
             "whole-site invalidation refreshes only groups affected by a visible metadata change");
         active.Remove("reader");
@@ -264,18 +264,18 @@ internal static class ProviderChecks
     {
         using (var fixture = new ConsumerFixture(required: false, comparer: comparer))
         {
-            fixture.Source.Set("metadata.yml", "---\nlabel: Legacy # literal\nrequires: ignored\n---");
+            fixture.Source.Set("metadata.yml", "schema: smartdocs-metadata/v1\nlabel: \"Navigation # literal\"");
             FolderMeta navigation = await fixture.Cached.ReadFolderMetaAsync("alpha/metadata.yml");
             bool visible = (await fixture.Evaluator.EvaluateAsync(RoleSet.Anonymous)).Spaces["alpha"].IsVisible;
-            assert(visible && navigation.Label == "Legacy # literal" &&
-                navigation.Values?.ContainsKey("requires") == false,
-                "legacy navigation parity keeps reserved metadata out of the projection");
+            assert(visible && navigation.Label == "Navigation # literal" &&
+                navigation.Values?.ContainsKey("schema") == false,
+                "navigation projection keeps reserved metadata keys out of the values");
             assert(fixture.Source.Reads == 1 && fixture.Parser.Count == 1,
-                "legacy navigation and authorization share one cold read and YAML parse");
+                "navigation and authorization share one cold read and YAML parse");
             await fixture.Cached.ReadFolderMetaAsync("alpha/metadata.yml");
             await fixture.Evaluator.EvaluateAsync(RoleSet.Anonymous);
             assert(fixture.Source.Reads == 1 && fixture.Parser.Count == 1,
-                "legacy warm consumers add no origin reads or YAML parses");
+                "warm consumers add no origin reads or YAML parses");
         }
 
         using (var fixture = new ConsumerFixture(required: true, comparer: comparer))
@@ -343,7 +343,7 @@ internal static class ProviderChecks
 
         using (var fixture = new ConsumerFixture(required: false, siteFloor: "authenticated", comparer: comparer))
         {
-            fixture.Source.Set("metadata.yml", "label: Public content");
+            fixture.Source.Set("metadata.yml", "schema: smartdocs-metadata/v1\nlabel: Public content");
             assert(!(await fixture.Evaluator.EvaluateAsync(RoleSet.Anonymous)).Spaces["alpha"].IsVisible &&
                 (await fixture.Evaluator.EvaluateAsync(RoleSet.SignedIn([]))).Spaces["alpha"].IsVisible,
                 "configured site floor remains additive without a policy");
@@ -357,11 +357,11 @@ internal static class ProviderChecks
                 "configured space floor remains additive with an empty policy");
         }
 
-        using (var fixture = new ConsumerFixture(required: true, compatibility: true, comparer: comparer))
+        using (var fixture = new ConsumerFixture(required: true, comparer: comparer))
         {
             fixture.Source.Set("access.metadata.yml", LegacyPolicy);
-            assert((await fixture.Evaluator.EvaluateAsync(RoleSet.SignedIn(["Reader"]))).Spaces["alpha"].IsVisible,
-                "legacy-only policy satisfies the required policy in compatibility mode");
+            assert(!(await fixture.Evaluator.EvaluateAsync(RoleSet.SignedIn(["Reader"]))).Spaces["alpha"].IsVisible,
+                "a retired access file no longer satisfies the required policy");
         }
 
         using (var fixture = new ConsumerFixture(required: true, comparer: comparer))
@@ -482,7 +482,7 @@ internal static class ProviderChecks
         };
         ActivitySource.AddActivityListener(listener);
         using var fixture = new ConsumerFixture(required: false);
-        fixture.Source.Set("metadata.yml", "label: Example");
+        fixture.Source.Set("metadata.yml", "schema: smartdocs-metadata/v1\nlabel: Example");
         using var request = new Activity("server-logging-check").Start();
         ReaderVisibility result = await fixture.Evaluator.EvaluateAsync(RoleSet.Anonymous);
         Activity evaluation = activities.Single(activity => activity.OperationName.Contains("EvaluateAsync", StringComparison.Ordinal));
@@ -495,7 +495,7 @@ internal static class ProviderChecks
 
     private static async Task SharedAndFreshAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         fixture.Source.Set("metadata.yml", Policy);
         MetadataOutcome authorization = await fixture.Provider.GetForSpaceAsync("alpha");
         MetadataOutcome navigation = await fixture.Provider.GetForMetadataKeyAsync("alpha/metadata.yml");
@@ -521,7 +521,7 @@ internal static class ProviderChecks
         var space = NewSpace("foreign", "/foreign");
         var foreignProvider = NewProvider(
             [new SpaceContentAccess(space, foreignSource, foreignSource)], new PreloadedCache(roundtrip),
-            foreignParser, ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = false });
+            foreignParser, ShortFreshness());
         MetadataOutcome foreign = await foreignProvider.GetForSpaceAsync("foreign");
         assert(foreign.Document?.Access?.Grants("reader").Contains("read") == true &&
             foreignSource.Reads == 0 && foreignParser.Count == 0, "second-host snapshot hit performs no origin read or parse");
@@ -535,7 +535,7 @@ internal static class ProviderChecks
 
     private static async Task ConcurrentAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         fixture.Source.Set("metadata.yml", Policy);
         fixture.Source.Delay = TimeSpan.FromMilliseconds(100);
         MetadataOutcome[] outcomes = await Task.WhenAll(Enumerable.Range(0, 100)
@@ -546,7 +546,7 @@ internal static class ProviderChecks
 
     private static async Task InvalidationRaceAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         fixture.Source.Set("metadata.yml", Policy);
         fixture.Source.BlockNextRead();
         Task<MetadataOutcome> oldFill = fixture.Provider.GetForSpaceAsync("alpha");
@@ -578,14 +578,14 @@ internal static class ProviderChecks
                 "application cache coordination resolves through dependency injection");
         }
 
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         var tracker = new MetadataInvalidationTracker();
         var remote = new RemoteContentInvalidations();
         var cache = new CoordinatedSmartCache(fixture.Cache, fixture.Companion, tracker, remote,
             NullLogger<CoordinatedSmartCache>.Instance);
         SpaceOptions space = NewSpace("alpha", "/alpha");
         var provider = NewProvider([new(space, fixture.Source, fixture.Source)], cache, fixture.Parser,
-            ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = false }, tracker);
+            ShortFreshness(), tracker);
 
         var rule = new ContentPathInvalidationRule(["alpha"], changedPaths: ["alpha/metadata.yml"]);
         ContentPathInvalidationRule transmitted =
@@ -631,7 +631,7 @@ internal static class ProviderChecks
         assert(tracker.Generation("alpha/metadata.yml") == generation,
             "the companion's own broadcast is not treated as a second invalidation");
 
-        using var lateFixture = new Fixture(compatibility: false);
+        using var lateFixture = new Fixture();
         var lateTracker = new MetadataInvalidationTracker();
         var lateCache = new CoordinatedSmartCache(lateFixture.Cache, lateFixture.Companion, lateTracker,
             new RemoteContentInvalidations(), NullLogger<CoordinatedSmartCache>.Instance);
@@ -640,8 +640,7 @@ internal static class ProviderChecks
         lateCache.AddExternalMiss(new CacheMissDescriptor("other-host", key, lateFixture.Clock.GetUtcNow(), "other-host",
             (typeof(MetadataSnapshotEnvelope), stale)));
         var lateProvider = NewProvider([new(space, lateFixture.Source, lateFixture.Source)], lateCache,
-            lateFixture.Parser, ShortFreshness(),
-            new SiteOptions { LegacyMetadataCompatibility = false }, lateTracker);
+            lateFixture.Parser, ShortFreshness(), lateTracker);
         result = await lateProvider.GetForSpaceAsync("alpha");
         assert(result.Document?.Access?.Grants("Reader").Contains("Read") == false && lateFixture.Source.Reads == 1,
             "an invalidation received before the first scope read rejects an older foreign snapshot");
@@ -649,14 +648,14 @@ internal static class ProviderChecks
 
     private static async Task MetadataTreeRefreshAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         var second = new CountingSource(StringComparer.Ordinal);
         SpaceOptions alpha = NewSpace("alpha", "/alpha");
         SpaceOptions beta = NewSpace("beta", "/beta");
         fixture.Source.Set("metadata.yml", Policy);
         fixture.Source.Set("guide/index.md", "# Guide");
         second.Set("metadata.yml", RevokedPolicy);
-        second.Set("guide/metadata.yml", "label: Other");
+        second.Set("guide/metadata.yml", "schema: smartdocs-metadata/v1\nlabel: Other");
         var entries = new SpaceContentAccess[]
         {
             new(alpha, fixture.Source, fixture.Source),
@@ -668,7 +667,7 @@ internal static class ProviderChecks
         var tracker = new MetadataInvalidationTracker();
         var freshness = ShortFreshness();
         ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser,
-            freshness, new SiteOptions { LegacyMetadataCompatibility = false }, tracker);
+            freshness, tracker);
         var fingerprints = new VisibleMetadataFingerprint(
             mounted, provider, registry, new SiteOptions(), tracker, freshness, fixture.Clock,
             NullLogger<VisibleMetadataFingerprint>.Instance);
@@ -687,7 +686,7 @@ internal static class ProviderChecks
             "the derived fingerprint expires no later than root access freshness");
 
         string betaBefore = await fingerprints.ForSpaceAsync(beta);
-        fixture.Source.Set("guide/metadata.yml", "label: Changed");
+        fixture.Source.Set("guide/metadata.yml", "schema: smartdocs-metadata/v1\nlabel: Changed");
         provider.Invalidate([string.Empty]);
         fixture.Cache.Invalidate(new ContentPathInvalidationRule(string.Empty));
         string alphaAfter = await fingerprints.ForSpaceAsync(alpha);
@@ -700,10 +699,10 @@ internal static class ProviderChecks
         RoleSet other = RoleSet.Anonymous;
         active.Add("reader", reader);
         active.Add("other", other);
-        active.RememberVisibility(reader, new Dictionary<string, string> { ["alpha"] = alphaBefore });
-        active.RememberVisibility(other, new Dictionary<string, string> { ["beta"] = betaBefore });
-        assert(active.NeedsRefresh(reader, new Dictionary<string, string> { ["alpha"] = alphaAfter }, null) &&
-            !active.NeedsRefresh(other, new Dictionary<string, string> { ["beta"] = betaAfter }, null),
+        active.RememberVisibility(reader, new Dictionary<string, MetadataBaseline> { ["alpha"] = new(alphaBefore, 1) });
+        active.RememberVisibility(other, new Dictionary<string, MetadataBaseline> { ["beta"] = new(betaBefore, 1) });
+        assert(active.NeedsRefresh(reader, new Dictionary<string, MetadataBaseline> { ["alpha"] = new(alphaAfter, 2) }, null) &&
+            !active.NeedsRefresh(other, new Dictionary<string, MetadataBaseline> { ["beta"] = new(betaAfter, 2) }, null),
             "a nested metadata change refreshes only groups that see the affected space");
 
         fixture.Source.Remove("guide/metadata.yml");
@@ -715,7 +714,7 @@ internal static class ProviderChecks
 
     private static async Task FingerprintWorkloadAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         SpaceOptions alpha = NewSpace("alpha", "/alpha");
         fixture.Source.Set("metadata.yml", Policy);
         for (int i = 0; i < 67; i++)
@@ -724,7 +723,7 @@ internal static class ProviderChecks
             fixture.Source.Set($"{folder}/index.md", "# Synthetic");
             if (i < 11)
             {
-                fixture.Source.Set($"{folder}/metadata.yml", $"label: Synthetic {i}");
+                fixture.Source.Set($"{folder}/metadata.yml", $"schema: smartdocs-metadata/v1\nlabel: Synthetic {i}");
             }
         }
 
@@ -734,8 +733,8 @@ internal static class ProviderChecks
             NullLogger<SpaceMountedContentSource>.Instance);
         var tracker = new MetadataInvalidationTracker();
         var freshness = ShortFreshness();
-        var site = new SiteOptions { LegacyMetadataCompatibility = false };
-        ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, site, tracker);
+        var site = new SiteOptions();
+        ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, tracker);
         var fingerprints = new VisibleMetadataFingerprint(mounted, provider, registry, site, tracker, freshness, fixture.Clock,
             NullLogger<VisibleMetadataFingerprint>.Instance);
 
@@ -753,7 +752,7 @@ internal static class ProviderChecks
 
     private static async Task FingerprintRecoveryAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         SpaceOptions alpha = NewSpace("alpha", "/alpha");
         fixture.Source.Set("metadata.yml", Policy);
         var entries = new[] { new SpaceContentAccess(alpha, fixture.Source, fixture.Source) };
@@ -762,8 +761,8 @@ internal static class ProviderChecks
             NullLogger<SpaceMountedContentSource>.Instance);
         var tracker = new MetadataInvalidationTracker();
         var freshness = ShortFreshness();
-        var site = new SiteOptions { LegacyMetadataCompatibility = false };
-        ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, site, tracker);
+        var site = new SiteOptions();
+        ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, tracker);
         var fingerprints = new VisibleMetadataFingerprint(mounted, provider, registry, site, tracker, freshness, fixture.Clock,
             NullLogger<VisibleMetadataFingerprint>.Instance);
 
@@ -802,7 +801,7 @@ internal static class ProviderChecks
 
     private static async Task FingerprintInvalidationRaceAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         SpaceOptions alpha = NewSpace("alpha", "/alpha");
         fixture.Source.Set("metadata.yml", Policy);
         fixture.Source.Set("guide/index.md", "# Guide");
@@ -812,15 +811,15 @@ internal static class ProviderChecks
             NullLogger<SpaceMountedContentSource>.Instance);
         var tracker = new MetadataInvalidationTracker();
         var freshness = ShortFreshness();
-        var site = new SiteOptions { LegacyMetadataCompatibility = false };
-        ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, site, tracker);
+        var site = new SiteOptions();
+        ContentMetadataProvider provider = NewProvider(entries, fixture.Cache, fixture.Parser, freshness, tracker);
         var fingerprints = new VisibleMetadataFingerprint(mounted, provider, registry, site, tracker, freshness, fixture.Clock,
             NullLogger<VisibleMetadataFingerprint>.Instance);
 
         fixture.Source.BlockListing("guide");
         Task<string> inFlight = fingerprints.ForSpaceAsync(alpha);
         await fixture.Source.ListingStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        fixture.Source.Set("guide/metadata.yml", "label: New");
+        fixture.Source.Set("guide/metadata.yml", "schema: smartdocs-metadata/v1\nlabel: New");
         provider.Invalidate(["alpha/guide/metadata.yml"]);
         fixture.Cache.Invalidate(new ContentPathInvalidationRule("alpha/guide/metadata.yml"));
         fixture.Source.ReleaseListing();
@@ -833,7 +832,7 @@ internal static class ProviderChecks
 
     private static async Task HubRefreshAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         fixture.Source.Set("metadata.yml", Policy);
         fixture.Source.Set("guide/index.md", "# Guide");
         SpaceOptions alpha = NewSpace("alpha", "/alpha");
@@ -843,10 +842,10 @@ internal static class ProviderChecks
         var tracker = new MetadataInvalidationTracker();
         var cache = new CoordinatedSmartCache(fixture.Cache, fixture.Companion, tracker, new RemoteContentInvalidations(),
             NullLogger<CoordinatedSmartCache>.Instance);
-        var site = new SiteOptions { LegacyMetadataCompatibility = false };
+        var site = new SiteOptions();
         var freshness = ShortFreshness();
         var metadata = new ContentMetadataProvider(content, registry, cache, tracker, fixture.Parser, freshness,
-            site, NullLogger<ContentMetadataProvider>.Instance);
+            NullLogger<ContentMetadataProvider>.Instance);
         var physical = new SpaceMountedContentSource(registry, content, NullLogger<SpaceMountedContentSource>.Instance);
         var cachedContent = new CachedContentSource(physical, physical, cache, tracker, freshness, metadata,
             new MarkdigMarkdownRenderer(), NullLogger<CachedContentSource>.Instance);
@@ -855,7 +854,7 @@ internal static class ProviderChecks
         using var metrics = new FolderMetricsIndex(navServices, registry, NullLogger<FolderMetricsIndex>.Instance);
         var nav = new CachedDynamicNavBuilder(inner, cache, fixture.Parallel, freshness,
             NullLogger<CachedDynamicNavBuilder>.Instance);
-        var folders = new FolderRecordProvider(nav, cachedContent, metrics, site,
+        var folders = new FolderRecordProvider(nav, cachedContent, metrics, site, registry,
             NullLogger<FolderRecordProvider>.Instance);
         var resolver = new AccessRequirementResolver(registry,
             new AccessFileProvider(content, metadata, NullLogger<AccessFileProvider>.Instance), site.Authorization,
@@ -867,7 +866,7 @@ internal static class ProviderChecks
             new ReaderCountComposer(metrics, registry), registry,
             new VisibleMetadataFingerprint(cachedContent, metadata, registry, site, tracker, freshness, fixture.Clock,
                 NullLogger<VisibleMetadataFingerprint>.Instance),
-            NullLogger<NavChangePublisher>.Instance);
+            new ForegroundRequestGate(), NullLogger<NavChangePublisher>.Instance);
         await publisher.PublishCountsReadyAsync();
         assert(inner.Reads.IsEmpty, "no active groups produce zero outbound record builds");
         publisher.Wire();
@@ -879,15 +878,15 @@ internal static class ProviderChecks
         active.Add("reader", reader);
         active.Add("anonymous", anonymous);
         fixture.Source.BlockListing("guide");
-        Task coldConnect = publisher.SendCurrentCountsAsync(hub.Client("revoked-during-connect"), reader);
-        await fixture.Source.ListingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         fixture.Source.Set("metadata.yml", RevokedPolicy);
         nav.Invalidate("alpha/metadata.yml");
-        fixture.Source.ReleaseListing();
-        await coldConnect;
+        int listingsBeforeConnect = fixture.Source.Listings;
+        await publisher.SendCurrentCountsAsync(hub.Client("revoked-during-connect"), reader).WaitAsync(TimeSpan.FromSeconds(5));
         assert(hub.Messages.Any(m => m.Target == "revoked-during-connect" &&
-            m.Method == NavHubContract.VisibleSpaces && m.Arguments[0] is string[] { Length: 0 }),
-            "a cold connect rechecks current visibility after a slow descendant traversal");
+            m.Method == NavHubContract.VisibleSpaces && m.Arguments[0] is string[] { Length: 0 }) &&
+            fixture.Source.Listings == listingsBeforeConnect,
+            "a connect after revocation reports current visibility without waiting for a descendant traversal");
+        fixture.Source.ReleaseListing();
         fixture.Source.Set("metadata.yml", Policy);
         nav.Invalidate("alpha/metadata.yml");
         await publisher.SendCurrentCountsAsync(hub.Client("reader"), reader);
@@ -916,7 +915,7 @@ internal static class ProviderChecks
         }
         hub.Messages.Clear();
 
-        fixture.Source.Set("guide/metadata.yml", "label: Updated");
+        fixture.Source.Set("guide/metadata.yml", "schema: smartdocs-metadata/v1\nlabel: Updated");
         nav.Invalidate();
         hub.FailRefresh = true;
         await publisher.PublishChangeAsync(string.Empty);
@@ -1171,12 +1170,12 @@ internal static class ProviderChecks
 
     private static async Task FolderDescriptionConsolidationAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
-        fixture.Source.Set("metadata.yml", "label: Documentation\nicon: book\ncustom: root-value");
-        fixture.Source.Set("guide/metadata.yml", "label: Guide\nshort: G\ncustom: value");
+        using var fixture = new Fixture();
+        fixture.Source.Set("metadata.yml", "schema: smartdocs-metadata/v1\nlabel: Documentation\nicon: book");
+        fixture.Source.Set("guide/metadata.yml", "schema: smartdocs-metadata/v1\nlabel: Guide\nshort: G");
         fixture.Source.Set("guide/one.md", "# One");
         fixture.Source.Set("guide/two.md", "# Two");
-        fixture.Source.Set("single/metadata.yml", "label: One-article folder");
+        fixture.Source.Set("single/metadata.yml", "schema: smartdocs-metadata/v1\nlabel: One-article folder");
         fixture.Source.Set("single/only.md", "# Only");
 
         SpaceOptions alpha = NewSpace("alpha", "/alpha");
@@ -1184,9 +1183,9 @@ internal static class ProviderChecks
         var contentRegistry = new SpaceContentRegistry([new(alpha, fixture.Source, fixture.Source)]);
         var invalidations = new MetadataInvalidationTracker();
         var freshness = ShortFreshness(fixture.Clock);
-        var site = new SiteOptions { LegacyMetadataCompatibility = false };
+        var site = new SiteOptions();
         var metadata = new ContentMetadataProvider(
-            contentRegistry, registry, fixture.Cache, invalidations, fixture.Parser, freshness, site,
+            contentRegistry, registry, fixture.Cache, invalidations, fixture.Parser, freshness,
             NullLogger<ContentMetadataProvider>.Instance);
         var mounted = new SpaceMountedContentSource(
             registry, contentRegistry, NullLogger<SpaceMountedContentSource>.Instance);
@@ -1201,7 +1200,7 @@ internal static class ProviderChecks
         var nav = new CachedDynamicNavBuilder(
             dynamic, fixture.Cache, fixture.Parallel, freshness, NullLogger<CachedDynamicNavBuilder>.Instance);
         var folders = new FolderRecordProvider(
-            nav, cached, metrics, site, NullLogger<FolderRecordProvider>.Instance);
+            nav, cached, metrics, site, registry, NullLogger<FolderRecordProvider>.Instance);
 
         NavChild mount = (await nav.GetChildrenAsync(string.Empty))
             .Single(child => child.Prefix == "alpha");
@@ -1210,7 +1209,7 @@ internal static class ProviderChecks
             standaloneMount.Icon == mount.Icon &&
             standaloneMount.Route == mount.Route &&
             standaloneMount.Classification == "section" &&
-            standaloneMount.Metadata.TryGetValue("custom", out string? rootValue) && rootValue == "root-value",
+            standaloneMount.Metadata.TryGetValue("icon", out string? rootValue) && rootValue == "book",
             "pushed mount folder records preserve configured identity over generic content-root metadata");
         var bootstrap = new NavigationBootstrapState();
         bootstrap.SetLevel(string.Empty, [mount]);
@@ -1229,7 +1228,7 @@ internal static class ProviderChecks
         bool oldFolderEntry = fixture.Cache.TryGetDirectFromMemory(
             new ContentPathCacheKey("folder", "alpha/guide"), out _, out _);
         assert(section.Metadata?.Label == "Guide" && record.Label == "Guide" &&
-            record.Metadata.TryGetValue("custom", out string? value) && value == "value" &&
+            record.Metadata.TryGetValue("short", out string? value) && value == "G" &&
             !oldFolderEntry,
             "folder metadata and its computed browser record share the cached navigation description");
 
@@ -1255,7 +1254,7 @@ internal static class ProviderChecks
 
     private static async Task ScopeIsolationAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         var rootSource = new CountingSource(StringComparer.Ordinal);
         var secondSource = new CountingSource(StringComparer.Ordinal);
         fixture.Source.Set("metadata.yml", Policy);
@@ -1269,7 +1268,7 @@ internal static class ProviderChecks
         SpaceOptions root = NewSpace("root", "/");
         var provider = NewProvider(
             [new(alpha, fixture.Source, fixture.Source), new(beta, secondSource, secondSource), new(root, rootSource, rootSource)],
-            fixture.Cache, fixture.Parser, ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = false });
+            fixture.Cache, fixture.Parser, ShortFreshness());
         MetadataOutcome a = await provider.GetForSpaceAsync("alpha");
         MetadataOutcome b = await provider.GetForSpaceAsync("beta");
         MetadataOutcome r = await provider.GetForMetadataKeyAsync("metadata.yml");
@@ -1291,76 +1290,20 @@ internal static class ProviderChecks
             "root-mounted metadata remains private");
     }
 
-    private static async Task CompatibilityAsync(bool blobShaped, Action<bool, string> assert)
+    private static async Task RetiredCarriersAsync(bool blobShaped, Action<bool, string> assert)
     {
         StringComparer comparer = blobShaped ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-        using (var fixture = new Fixture(compatibility: true, comparer))
-        {
-            fixture.Source.Set("metadata.yml", Policy);
-            fixture.Source.Set("access.metadata.yml", LegacyPolicy);
-            MetadataOutcome equal = await fixture.Provider.GetForSpaceAsync("alpha");
-            assert(equal.Status == MetadataStatus.Valid && equal.Document?.Warnings.Length == 1, "equal dual policies accepted with warning");
-            assert(fixture.Source.Reads == 2 && fixture.Parser.Count == 1 && fixture.Parser.LegacyCount == 1,
-                "compatibility overhead includes both parses");
-        }
-
-        using (var fixture = new Fixture(compatibility: true, comparer))
-        {
-            fixture.Source.Set("metadata.yml", RevokedPolicy);
-            fixture.Source.Set("access.metadata.yml", LegacyPolicy);
-            assert((await fixture.Provider.GetForSpaceAsync("alpha")).Status == MetadataStatus.Invalid, "conflicting dual policies denied");
-        }
-
-        using (var fixture = new Fixture(compatibility: true, comparer))
-        {
-            fixture.Source.Set("metadata.yml", Policy);
-            fixture.Source.Set("access.metadata.yml", "schema: 1\nrequires: [Unknown]");
-            assert((await fixture.Provider.GetForSpaceAsync("alpha")).Status == MetadataStatus.Invalid, "invalid legacy policy denied");
-        }
-
-        using (var fixture = new Fixture(compatibility: true, comparer))
-        {
-            fixture.Source.Set("metadata.yml", "schema: smartdocs-metadata/v1\naccess: null");
-            fixture.Source.Set("access.metadata.yml", LegacyPolicy);
-            assert((await fixture.Provider.GetForSpaceAsync("alpha")).Status == MetadataStatus.Invalid, "invalid canonical policy denied");
-        }
-
-        using (var fixture = new Fixture(compatibility: true, comparer))
-        {
-            fixture.Source.Set("access.metadata.yml", LegacyPolicy);
-            MetadataOutcome legacy = await fixture.Provider.GetForSpaceAsync("alpha");
-            assert(legacy.Document?.Access?.Grants("reader").Contains("Read") == true, "legacy-only policy preserved");
-            assert(fixture.Source.Listings == 1, "missing canonical file costs one listing");
-        }
-
-        using (var fixture = new Fixture(compatibility: true, comparer))
-        {
-            fixture.Source.Set("metadata.yml", Policy);
-            fixture.Source.FailKey = "access.metadata.yml";
-            assert((await fixture.Provider.GetForSpaceAsync("alpha")).Status == MetadataStatus.Unreadable, "unreadable legacy denied");
-            fixture.Source.FailKey = null;
-            MetadataOutcome recovered = await fixture.Provider.GetForSpaceAsync("alpha");
-            assert(recovered.Status == MetadataStatus.Valid && fixture.Source.Reads == 4, "unreadable outcome is not cached");
-        }
-
-        using (var fixture = new Fixture(compatibility: true, comparer))
-        {
-            fixture.Source.Set("access.metadata.yml", LegacyPolicy);
-            fixture.Source.FailKey = "metadata.yml";
-            assert((await fixture.Provider.GetForSpaceAsync("alpha")).Status == MetadataStatus.Unreadable, "unreadable canonical denied");
-        }
-
-        using (var fixture = new Fixture(compatibility: false, comparer))
+        using (var fixture = new Fixture(comparer))
         {
             fixture.Source.Set("access.metadata.yml", LegacyPolicy);
             MetadataOutcome missing = await fixture.Provider.GetForSpaceAsync("alpha");
-            assert(missing.Status == MetadataStatus.Missing && fixture.Source.Reads == 1 &&
-                fixture.Source.Listings == 1, "canonical-only mode does not read legacy policy");
+            assert(missing.Status == MetadataStatus.Invalid && missing.Document is null && fixture.Source.Reads == 1 &&
+                fixture.Source.Listings == 1, "a retired access file is rejected and never read as policy");
         }
 
         if (blobShaped)
         {
-            using var fixture = new Fixture(compatibility: false, comparer);
+            using var fixture = new Fixture(comparer);
             fixture.Source.Set("METADATA.YML", Policy);
             assert((await fixture.Provider.GetForSpaceAsync("alpha")).Status == MetadataStatus.Invalid &&
                 fixture.Source.Reads == 1 && fixture.Source.Listings == 1, "misnamed canonical file is rejected");
@@ -1369,7 +1312,7 @@ internal static class ProviderChecks
 
     private static async Task ScopedRoleEvaluationAsync(Action<bool, string> assert)
     {
-        using var fixture = new Fixture(compatibility: false);
+        using var fixture = new Fixture();
         fixture.Source.Set("metadata.yml", Policy + "\n    Contributor: [Read]\n");
         SpaceOptions[] spaces =
         [
@@ -1380,8 +1323,8 @@ internal static class ProviderChecks
         ];
         var registry = new SpaceRegistry(spaces);
         SpaceContentAccess[] entries = spaces.Select(space => new SpaceContentAccess(space, fixture.Source, fixture.Source)).ToArray();
-        var site = new SiteOptions { LegacyMetadataCompatibility = false };
-        ContentMetadataProvider metadata = NewProvider(entries, fixture.Cache, fixture.Parser, new(), site);
+        var site = new SiteOptions();
+        ContentMetadataProvider metadata = NewProvider(entries, fixture.Cache, fixture.Parser, new());
         var policies = new AccessFileProvider(new(entries), metadata, NullLogger<AccessFileProvider>.Instance);
         var resolver = new AccessRequirementResolver(registry, policies, site.Authorization, NullLogger<AccessRequirementResolver>.Instance);
         var evaluator = new SpaceVisibilityEvaluator(registry, resolver, NullLogger<SpaceVisibilityEvaluator>.Instance);
@@ -1494,7 +1437,8 @@ internal static class ProviderChecks
             var nav = new EmptyNavBuilder();
             using ServiceProvider navServices = new ServiceCollection().AddSingleton<INavBuilder>(nav).BuildServiceProvider();
             using var metrics = new FolderMetricsIndex(navServices, fixture.Spaces, NullLogger<FolderMetricsIndex>.Instance);
-            var folders = new FolderRecordProvider(nav, fixture.Cached, metrics, fixture.Site, NullLogger<FolderRecordProvider>.Instance);
+            var folders = new FolderRecordProvider(nav, fixture.Cached, metrics, fixture.Site, fixture.Spaces,
+                NullLogger<FolderRecordProvider>.Instance);
             var reader = new ReaderAccess(fixture.Spaces, fixture.Evaluator, fixture.Resolver, folders,
                 new ReaderCountComposer(metrics, fixture.Spaces), NullLogger<ReaderAccess>.Instance);
             var challenge = new CapturingAuthentication();
@@ -1585,16 +1529,16 @@ internal static class ProviderChecks
 
     private static ContentMetadataProvider NewProvider(
         SpaceContentAccess[] entries, ISmartCache cache, CountingParser parser,
-        ContentFreshnessOptions freshness, SiteOptions site, MetadataInvalidationTracker? invalidations = null) =>
+        ContentFreshnessOptions freshness, MetadataInvalidationTracker? invalidations = null) =>
         new(new SpaceContentRegistry(entries), new SpaceRegistry(entries.Select(static e => e.Space)),
-            cache, invalidations ?? new MetadataInvalidationTracker(), parser, freshness, site,
+            cache, invalidations ?? new MetadataInvalidationTracker(), parser, freshness,
             NullLogger<ContentMetadataProvider>.Instance);
 
     private sealed class Fixture : IDisposable
     {
         private readonly IHost host;
 
-        public Fixture(bool compatibility, StringComparer? comparer = null)
+        public Fixture(StringComparer? comparer = null)
         {
             Clock = new ManualClock();
             HostApplicationBuilder builder = Host.CreateApplicationBuilder();
@@ -1609,8 +1553,7 @@ internal static class ProviderChecks
             Source = new CountingSource(comparer ?? StringComparer.Ordinal);
             Parser = new CountingParser();
             SpaceOptions space = NewSpace("alpha", "/alpha");
-            Provider = NewProvider([new(space, Source, Source)], Cache, Parser,
-                ShortFreshness(), new SiteOptions { LegacyMetadataCompatibility = compatibility });
+            Provider = NewProvider([new(space, Source, Source)], Cache, Parser, ShortFreshness());
         }
 
         public ManualClock Clock { get; }
@@ -1628,11 +1571,11 @@ internal static class ProviderChecks
     {
             private readonly Fixture storage;
 
-            public ConsumerFixture(bool required, bool compatibility = false, string siteFloor = "", string spaceFloor = "",
+            public ConsumerFixture(bool required, string siteFloor = "", string spaceFloor = "",
                 StringComparer? comparer = null, ContentFreshnessOptions? freshness = null, bool publicSpace = false,
                 bool rootMounted = false)
             {
-                storage = new Fixture(compatibility, comparer);
+                storage = new Fixture(comparer);
                 var space = NewSpace("alpha", rootMounted ? "/" : "/alpha");
                 space.AccessFileRequired = required;
                 space.Access = spaceFloor;
@@ -1644,14 +1587,12 @@ internal static class ProviderChecks
                     : new SpaceContentAccess(entry, publicSource, publicSource)));
                 Site = new SiteOptions
                 {
-                    LegacyMetadataCompatibility = compatibility,
                     Authorization = new SiteAuthorizationOptions { DefaultRequirement = siteFloor },
                 };
                 freshness ??= ShortFreshness();
                 Tracker = new MetadataInvalidationTracker();
                 Provider = new ContentMetadataProvider(Content, Spaces, storage.Cache, Tracker,
-                    storage.Parser, freshness,
-                    Site, NullLogger<ContentMetadataProvider>.Instance);
+                    storage.Parser, freshness, NullLogger<ContentMetadataProvider>.Instance);
                 var policies = new AccessFileProvider(Content, Provider, NullLogger<AccessFileProvider>.Instance);
                 Resolver = new AccessRequirementResolver(Spaces, policies, Site.Authorization,
                     NullLogger<AccessRequirementResolver>.Instance);
@@ -1692,19 +1633,11 @@ internal static class ProviderChecks
     {
         private readonly MetadataParser inner = new();
         private int count;
-        private int legacyCount;
         public int Count => Volatile.Read(ref count);
-        public int LegacyCount => Volatile.Read(ref legacyCount);
         public MetadataOutcome Parse(byte[] bytes, bool isContentRoot)
         {
             Interlocked.Increment(ref count);
             return inner.Parse(bytes, isContentRoot);
-        }
-
-        public AccessFileOutcome ParseLegacyAccess(byte[] bytes)
-        {
-            Interlocked.Increment(ref legacyCount);
-            return inner.ParseLegacyAccess(bytes);
         }
     }
 

@@ -19,12 +19,13 @@ namespace Diginsight.SmartDocs.Web.ContentSources;
 /// space dimension.
 /// </para>
 /// </summary>
-public sealed class SpaceMountedContentSource : IContentSource, IConditionalContentSource, IContentLister
+public sealed class SpaceMountedContentSource : IContentSource, IConditionalContentSource, IContentLister,
+    IRenderedArtifactReader, IRenderedArtifactWriter
 {
     private readonly SpaceRegistry registry;
     private readonly IReadOnlyDictionary<string, SpaceContentAccess> bySpaceId;
     private readonly ILogger<SpaceMountedContentSource> logger;
-    private readonly ConcurrentDictionary<string, byte> warnedNestedAccessFiles = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> warnedRetiredFiles = new(StringComparer.Ordinal);
 
     public SpaceMountedContentSource(
         SpaceRegistry registry, SpaceContentRegistry spaces, ILogger<SpaceMountedContentSource> logger)
@@ -79,31 +80,65 @@ public sealed class SpaceMountedContentSource : IContentSource, IConditionalCont
         return result;
     }
 
-    public async Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default)
+    /// <summary>
+    /// Stored renderings are a capability of the space's physical source: a source without it answers
+    /// "none", and the article is read and rendered as usual. Metadata carriers have no rendering.
+    /// </summary>
+    public bool SupportsArtifacts(string contentKey) =>
+        !MetadataFiles.IsCarrierKey(contentKey) &&
+        TryMap(contentKey, out SpaceContentAccess? access, out _) &&
+        access.Source is IRenderedArtifactReader and IRenderedArtifactWriter;
+
+    public Task<ContentValidationResult> ReadArtifactAsync(
+        string contentKey, string pipelineId, string? ifNoneMatchETag, CancellationToken ct = default) =>
+        !MetadataFiles.IsCarrierKey(contentKey) &&
+        TryMap(contentKey, out SpaceContentAccess? access, out string inner) &&
+        access.Source is IRenderedArtifactReader reader
+            ? reader.ReadArtifactAsync(inner, pipelineId, ifNoneMatchETag, ct)
+            : Task.FromResult(ContentValidationResult.Missing);
+
+    public Task<bool> TryWriteArtifactAsync(
+        string contentKey, string pipelineId, byte[] artifact, string? replaceETag, CancellationToken ct = default) =>
+        !MetadataFiles.IsCarrierKey(contentKey) &&
+        TryMap(contentKey, out SpaceContentAccess? access, out string inner) &&
+        access.Source is IRenderedArtifactWriter writer
+            ? writer.TryWriteArtifactAsync(inner, pipelineId, artifact, replaceETag, ct)
+            : Task.FromResult(false);
+
+    public async Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default) =>
+        (await ListChildrenCoreAsync(prefix, null, ct)).Items;
+
+    public Task<ChildListing> ListForLookaheadAsync(
+        string prefix, Func<ChildEntry, LookaheadEvidence> classify, CancellationToken ct = default) =>
+        ListChildrenCoreAsync(prefix, classify, ct);
+
+    private async Task<ChildListing> ListChildrenCoreAsync(
+        string prefix, Func<ChildEntry, LookaheadEvidence>? classify, CancellationToken ct)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
         string rel = Normalize(prefix);
         if (rel.Length == 0)
         {
-            return await ListSiteRootAsync(ct);
+            return new(await ListSiteRootAsync(ct), Complete: true);
         }
 
         if (!TryMap(rel, out SpaceContentAccess? access, out string inner))
         {
-            return [];
-        }
-
-        IReadOnlyList<ChildEntry> children = WithoutPrivateCarriers(access.Space, await access.Lister.ListChildrenAsync(inner, ct) ?? []);
-        if (access.Space.IsRootMounted)
-        {
-            return children;
+            return new([], Complete: true);
         }
 
         string mount = Segment(access.Space);
-        return children
-            .Select(c => c with { Path = mount + "/" + c.Path.Replace('\\', '/').TrimStart('/') })
-            .ToList();
+        ChildListing listing = classify is null
+            ? new(await access.Lister.ListChildrenAsync(inner, ct) ?? [], Complete: true)
+            : await access.Lister.ListForLookaheadAsync(inner,
+                child => MetadataFiles.IsRetiredKey(child.Name) ? LookaheadEvidence.None : classify(Map(child)), ct);
+        IReadOnlyList<ChildEntry> children = WithoutPrivateCarriers(access.Space, listing.Items);
+        return new(access.Space.IsRootMounted ? children : children.Select(Map).ToList(), listing.Complete);
+
+        ChildEntry Map(ChildEntry child) => access.Space.IsRootMounted
+            ? child
+            : child with { Path = mount + "/" + child.Path.Replace('\\', '/').TrimStart('/') };
     }
 
     public Task<string?> ReadHeadAsync(string key, CancellationToken ct = default)
@@ -144,10 +179,7 @@ public sealed class SpaceMountedContentSource : IContentSource, IConditionalCont
     }
 
     /// <summary>
-    /// Drops access files from one level of a space's listing. A file below the space's content root
-    /// is logged once per path: version 1 reads only the root file, so a misplaced one must not look
-    /// as if it restricted its folder. Only listings warn — they report files that exist — so request
-    /// traffic for invented keys can't flood the log.
+    /// Excludes retired carriers and reports their presence once per path, never serving their bytes.
     /// </summary>
     private IReadOnlyList<ChildEntry> WithoutPrivateCarriers(SpaceOptions space, IReadOnlyList<ChildEntry> children)
     {
@@ -155,8 +187,7 @@ public sealed class SpaceMountedContentSource : IContentSource, IConditionalCont
         for (int i = 0; i < children.Count; i++)
         {
             ChildEntry child = children[i];
-            bool accessFile = AccessFile.IsAccessFileKey(child.Name);
-            if (!accessFile && !MetadataFiles.IsLegacyRepositoryKey(child.Name))
+            if (!MetadataFiles.IsRetiredKey(child.Name))
             {
                 kept?.Add(child);
                 continue;
@@ -164,13 +195,12 @@ public sealed class SpaceMountedContentSource : IContentSource, IConditionalCont
 
             kept ??= children.Take(i).ToList();
             string inner = Normalize(child.Path);
-            if (accessFile && AccessFile.IsNestedAccessFileKey(inner)
-                && warnedNestedAccessFiles.TryAdd($"{space.Id}/{inner}".ToLowerInvariant(), 0))
+            if (warnedRetiredFiles.TryAdd($"{space.Id}/{inner}".ToLowerInvariant(), 0))
             {
                 logger.LogWarning(
-                    "Space '{SpaceId}' has {FileName} at '{Path}', below its content root. Version 1 reads only the file at the content root, so this one restricts nothing. It is never served.",
+                    "Space '{SpaceId}' has retired metadata '{FileName}' at '{Path}'. Convert it to versioned metadata.yml; it is not read or served.",
                     space.Id,
-                    AccessFile.FileName,
+                    child.Name,
                     inner);
             }
         }

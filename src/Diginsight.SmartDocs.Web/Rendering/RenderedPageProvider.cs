@@ -27,7 +27,7 @@ public sealed class RenderedPageProvider(
         {
             CachedContentSource.CachedArticleRecord article =
                 await content.GetArticleRecordAsync(candidate, cancellationToken);
-            if (article.Content is null)
+            if (!article.Exists)
             {
                 continue;
             }

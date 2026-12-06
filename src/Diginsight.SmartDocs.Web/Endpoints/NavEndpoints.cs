@@ -64,12 +64,10 @@ public static class NavEndpoints
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
-        // Only the children the reader may see, and folder records only for those.
+        // Include the authorized space aggregate with its top level, even when there are no child folders.
         IReadOnlyList<NavChild> children = await reader.FilterLevelAsync(
             await nav.GetChildrenAsync(prefix ?? string.Empty, ct), ct);
-        FolderRecord[] records = await Task.WhenAll(children
-            .Where(static child => child.IsSection && child.Prefix is not null)
-            .Select(child => reader.ProjectFolderAsync(child, ct)));
+        FolderRecord[] records = await reader.ProjectLevelFoldersAsync(prefix ?? string.Empty, children, ct);
         var response = new NavLevelResponse(
             children.Select(static child => child.IsSection && child.Prefix is not null
                 ? NavLevelReference.Folder(child.Prefix)

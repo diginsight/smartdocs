@@ -13,8 +13,14 @@ namespace Diginsight.SmartDocs.Web.ContentSources;
 /// Reads content from the storage account container over HTTPS using a managed/CLI identity.
 /// Used in production; the browser never sees storage credentials.
 /// </summary>
-public sealed class BlobContentSource : IContentSource, IConditionalContentSource, IContentLister
+public sealed class BlobContentSource : IContentSource, IConditionalContentSource, IContentLister,
+    IRenderedArtifactReader, IRenderedArtifactWriter
 {
+    // After a refused write, further writes are skipped for a while instead of repeating a request
+    // that cannot succeed until a role is granted.
+    private static readonly TimeSpan WriteDeniedBackoff = TimeSpan.FromMinutes(10);
+    private long writeDeniedUntilTicks;
+
     internal BlobContainerClient Container => _container;
     private readonly BlobContainerClient _container;
     private readonly ILogger<BlobContentSource> logger;
@@ -68,6 +74,12 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
             return ContentValidationResult.Missing;
         }
 
+        return await DownloadAsync(blob, etag, ct);
+    }
+
+    private static async Task<ContentValidationResult> DownloadAsync(
+        BlobClient blob, string? etag, CancellationToken ct)
+    {
         Response<BlobDownloadResult> response;
         try
         {
@@ -98,14 +110,77 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
         return ContentValidationResult.Changed(result);
     }
 
-    public async Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default)
+    public async Task<ContentValidationResult> ReadArtifactAsync(
+        string contentKey, string pipelineId, string? ifNoneMatchETag, CancellationToken ct = default)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
+
+        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId);
+        if (name is null)
+        {
+            return ContentValidationResult.Missing;
+        }
+
+        ContentValidationResult result = await DownloadAsync(_container.GetBlobClient(name), ifNoneMatchETag, ct);
+        activity?.SetOutput(new { result.NotModified, found = result.NotModified || result.Content is not null });
+        return result;
+    }
+
+    public async Task<bool> TryWriteArtifactAsync(
+        string contentKey, string pipelineId, byte[] artifact, string? replaceETag, CancellationToken ct = default)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
+
+        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId);
+        if (name is null || Environment.TickCount64 < Interlocked.Read(ref writeDeniedUntilTicks))
+        {
+            return false;
+        }
+
+        var options = new BlobUploadOptions
+        {
+            HttpHeaders = new BlobHttpHeaders { ContentType = "application/octet-stream" },
+            Conditions = replaceETag is null
+                ? new BlobRequestConditions { IfNoneMatch = ETag.All }
+                : new BlobRequestConditions { IfMatch = new ETag(replaceETag) },
+        };
+        try
+        {
+            await _container.GetBlobClient(name).UploadAsync(BinaryData.FromBytes(artifact), options, ct);
+            return true;
+        }
+        catch (RequestFailedException ex) when (ex.Status is 409 or 412)
+        {
+            // Already stored, or replaced since it was read: another writer got there first.
+            return false;
+        }
+        catch (RequestFailedException ex) when (ex.Status == 403)
+        {
+            Interlocked.Exchange(ref writeDeniedUntilTicks, Environment.TickCount64 + (long)WriteDeniedBackoff.TotalMilliseconds);
+            logger.LogWarning(
+                "Writing rendered articles to container '{Container}' was refused ({Code}); further writes are skipped for {Minutes} minutes. Grant the host identity 'Storage Blob Data Contributor' or disable Site:Prerender:WriteBack.",
+                _container.Name,
+                ex.ErrorCode,
+                WriteDeniedBackoff.TotalMinutes);
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default) =>
+        (await ListChildrenCoreAsync(prefix, null, ct)).Items;
+
+    public Task<ChildListing> ListForLookaheadAsync(
+        string prefix, Func<ChildEntry, LookaheadEvidence> classify, CancellationToken ct = default) =>
+        ListChildrenCoreAsync(prefix, new FolderLookahead(classify), ct);
+
+    private async Task<ChildListing> ListChildrenCoreAsync(string prefix, FolderLookahead? probe, CancellationToken ct)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
         string p = (prefix ?? string.Empty).Replace('\\', '/').TrimStart('/');
         if (!ContentKeyGuard.IsSafe(p))
         {
-            return [];
+            return new([], Complete: true);
         }
 
         if (p.Length > 0 && !p.EndsWith('/'))
@@ -117,27 +192,24 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
         await foreach (BlobHierarchyItem item in _container.GetBlobsByHierarchyAsync(
                            BlobTraits.None, BlobStates.None, delimiter: "/", prefix: p, cancellationToken: ct))
         {
-            if ((item.IsPrefix ? item.Prefix : item.Blob.Name).StartsWith(
-                Caching.BlobPublication.ReservedFolder + "/", StringComparison.OrdinalIgnoreCase))
+            string entry = item.IsPrefix ? item.Prefix : item.Blob.Name;
+            if (entry.StartsWith(Caching.BlobPublication.ReservedFolder + "/", StringComparison.OrdinalIgnoreCase) ||
+                entry.StartsWith(RenderedArtifacts.RootFolder + "/", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
-            if (item.IsPrefix)
+            string full = item.IsPrefix ? entry.TrimEnd('/') : entry;
+            var child = new ChildEntry(full[(full.LastIndexOf('/') + 1)..], item.IsPrefix, full);
+            items.Add(child);
+            if (probe?.Observe(child) == true)
             {
-                string full = item.Prefix.TrimEnd('/');
-                string name = full.Contains('/') ? full[(full.LastIndexOf('/') + 1)..] : full;
-                items.Add(new ChildEntry(name, true, full));
-            }
-            else
-            {
-                string full = item.Blob.Name;
-                string name = full.Contains('/') ? full[(full.LastIndexOf('/') + 1)..] : full;
-                items.Add(new ChildEntry(name, false, full));
+                activity?.SetOutput(new { count = items.Count, complete = false });
+                return new(items, Complete: false);
             }
         }
 
         activity?.SetOutput(new { count = items.Count });
-        return items;
+        return new(items, Complete: true);
     }
 
     public async Task<string?> ReadHeadAsync(string key, CancellationToken ct = default)

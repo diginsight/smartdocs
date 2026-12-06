@@ -21,7 +21,7 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 /// </summary>
 public sealed class NavChangePublisher(
     FolderMetricsIndex metrics,
-    CachedDynamicNavBuilder nav,
+    INavBuilder nav,
     FolderRecordProvider folders,
     IHubContext<NavHub> hub,
     ActiveRoleSets activeRoleSets,
@@ -30,8 +30,10 @@ public sealed class NavChangePublisher(
     ReaderCountComposer counts,
     SpaceRegistry spaces,
     VisibleMetadataFingerprint fingerprints,
+    ForegroundRequestGate foreground,
     ILogger<NavChangePublisher> logger) : BackgroundService
 {
+    private static readonly TimeSpan MaximumForegroundPause = TimeSpan.FromSeconds(2);
     private int _wired;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly SemaphoreSlim _deliveryGate = new(1, 1);
@@ -41,6 +43,7 @@ public sealed class NavChangePublisher(
     {
         await foreach (bool _ in _reconcile.Reader.ReadAllAsync(stoppingToken))
         {
+            await foreground.WaitForBackgroundTurnAsync(MaximumForegroundPause, stoppingToken);
             await PublishMetadataRefreshAsync(string.Empty, stoppingToken);
         }
     }
@@ -110,6 +113,12 @@ public sealed class NavChangePublisher(
             changedSpace = space.Id;
         }
 
+        if (changedSpace is not null)
+        {
+            await PublishTargetedMetadataRefreshAsync(SpaceById(changedSpace), ct);
+            return;
+        }
+
         await _refreshGate.WaitAsync(ct);
         try
         {
@@ -119,16 +128,38 @@ public sealed class NavChangePublisher(
                 try
                 {
                     ReaderVisibility visibility = await evaluator.EvaluateAsync(roles, ct);
-                    IReadOnlyDictionary<string, string> current =
-                        await VisibleMetadataAsync(visibility, snapshots, changedSpace, ct);
+                    await VerifyVisibleMetadataAsync(visibility, snapshots, ct);
                     await _deliveryGate.WaitAsync(ct);
                     try
                     {
-                        if (activeRoleSets.NeedsRefresh(roles, current, changedSpace))
+                        ReaderVisibility latest = await evaluator.EvaluateAsync(roles, ct);
+                        var current = new Dictionary<string, MetadataBaseline>(StringComparer.OrdinalIgnoreCase);
+                        bool retry = false;
+                        foreach (string id in latest.VisibleSpaceIds)
+                        {
+                            SpaceOptions space = SpaceById(id);
+                            long generation = fingerprints.GenerationFor(space);
+                            MetadataBaseline baseline = fingerprints.BaselineFor(space, out _);
+                            if (!snapshots.ContainsKey(id) || baseline.Digest is null || baseline.Generation != generation)
+                            {
+                                retry = true;
+                                break;
+                            }
+                            current.Add(id, baseline);
+                        }
+
+                        if (retry)
+                        {
+                            _reconcile.Writer.TryWrite(true);
+                            continue;
+                        }
+
+                        bool refresh = activeRoleSets.NeedsRefresh(roles, current, null);
+                        if (refresh)
                         {
                             await hub.Clients.Group(ActiveRoleSets.GroupOf(roles)).SendAsync(NavHubContract.RefreshRequired, ct);
-                            activeRoleSets.Refreshed(roles, current, changedSpace);
                         }
+                        activeRoleSets.Refreshed(roles, current, null);
                     }
                     finally
                     {
@@ -148,28 +179,57 @@ public sealed class NavChangePublisher(
         }
     }
 
-    private async Task<IReadOnlyDictionary<string, string>> VisibleMetadataAsync(
-        ReaderVisibility visibility, Dictionary<string, Task<string>> snapshots, string? onlySpace, CancellationToken ct)
+    private async Task PublishTargetedMetadataRefreshAsync(SpaceOptions space, CancellationToken ct)
     {
-        var visible = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        await _deliveryGate.WaitAsync(ct);
+        try
+        {
+            foreach (RoleSet roles in activeRoleSets.Snapshot())
+            {
+                try
+                {
+                    var current = new Dictionary<string, MetadataBaseline>(StringComparer.OrdinalIgnoreCase);
+                    long generation = fingerprints.GenerationFor(space);
+                    if (await evaluator.IsSpaceVisibleAsync(space.Id, roles, ct))
+                    {
+                        current.Add(space.Id, new MetadataBaseline(null, generation));
+                    }
+                    if (activeRoleSets.NeedsRefresh(roles, current, space.Id))
+                    {
+                        await hub.Clients.Group(ActiveRoleSets.GroupOf(roles)).SendAsync(NavHubContract.RefreshRequired, ct);
+                        activeRoleSets.Refreshed(roles, current, space.Id);
+                        _reconcile.Writer.TryWrite(true);
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Targeted metadata refresh publish failed for a role set");
+                    _reconcile.Writer.TryWrite(true);
+                }
+            }
+        }
+        finally
+        {
+            _deliveryGate.Release();
+        }
+    }
+
+    private async Task VerifyVisibleMetadataAsync(
+        ReaderVisibility visibility, Dictionary<string, Task<string>> snapshots, CancellationToken ct)
+    {
         foreach (string id in visibility.VisibleSpaceIds)
         {
-            if (onlySpace is not null && !string.Equals(id, onlySpace, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
             if (!snapshots.TryGetValue(id, out Task<string>? snapshot))
             {
-                SpaceOptions space = spaces.ById(id)
-                    ?? throw new InvalidOperationException($"Visible space '{id}' is not registered.");
-                snapshots[id] = snapshot = fingerprints.VerifiedForSpaceAsync(space, ct);
+                snapshots[id] = snapshot = fingerprints.VerifiedForSpaceAsync(SpaceById(id), ct);
             }
-            visible[id] = await snapshot;
+            await snapshot;
         }
-
-        return visible;
     }
+
+    private SpaceOptions SpaceById(string id) =>
+        spaces.ById(id) ?? throw new InvalidOperationException($"Visible space '{id}' is not registered.");
 
     private void RediscoverInBackground()
     {
@@ -324,42 +384,40 @@ public sealed class NavChangePublisher(
 
         try
         {
-            FolderRecord[] records = await BuildRootRecordsAsync(ct);
-            while (true)
+            await _deliveryGate.WaitAsync(ct);
+            try
             {
-                SpaceOptions? missing = null;
-                await _deliveryGate.WaitAsync(ct);
-                try
+                ReaderVisibility visibility = await evaluator.EvaluateAsync(roles, ct);
+                var baseline = new Dictionary<string, MetadataBaseline>(StringComparer.OrdinalIgnoreCase);
+                bool reconcile = false;
+                foreach (string id in visibility.VisibleSpaceIds)
                 {
-                    ReaderVisibility visibility = await evaluator.EvaluateAsync(roles, ct);
-                    var baseline = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    bool reconcile = false;
-                    foreach (string id in visibility.VisibleSpaceIds)
+                    baseline.Add(id, fingerprints.BaselineFor(SpaceById(id), out bool stale));
+                    reconcile |= stale;
+                }
+
+                await caller.SendAsync(NavHubContract.VisibleSpaces, visibility.VisibleSpaceIds.ToArray(), ct);
+                reconcile |= activeRoleSets.RememberVisibility(roles, baseline);
+                if (reconcile) _reconcile.Writer.TryWrite(true);
+
+                var records = new List<FolderRecord>();
+                if (metrics.TryGet(string.Empty) is not null)
+                {
+                    records.Add(counts.ComposeRootRecord(await folders.GetAsync(string.Empty, ct), visibility));
+                }
+                foreach (string id in visibility.VisibleSpaceIds)
+                {
+                    string prefix = SpaceById(id).NormalizedRouteBase.Trim('/');
+                    if (prefix.Length > 0 && metrics.TryGet(prefix) is not null)
                     {
-                        SpaceOptions space = spaces.ById(id) ?? throw new InvalidOperationException($"Unknown visible space '{id}'.");
-                        if (!fingerprints.TryGetVerified(space, out string digest, out bool stale))
-                        {
-                            missing = space;
-                            break;
-                        }
-                        baseline.Add(id, digest);
-                        reconcile |= stale;
-                    }
-                    if (missing is null)
-                    {
-                        (FolderRecord[] visible, _) = await RecordsForAsync(visibility, records);
-                        await caller.SendAsync(NavHubContract.VisibleSpaces, visibility.VisibleSpaceIds.ToArray(), ct);
-                        if (visible.Length > 0) await caller.SendAsync(NavHubContract.CountsReady, visible, ct);
-                        activeRoleSets.RememberVisibility(roles, baseline);
-                        if (reconcile) _reconcile.Writer.TryWrite(true);
-                        return;
+                        records.Add(await folders.GetAsync(prefix, ct));
                     }
                 }
-                finally
-                {
-                    _deliveryGate.Release();
-                }
-                await fingerprints.VerifiedForSpaceAsync(missing, ct);
+                if (records.Count > 0) await caller.SendAsync(NavHubContract.CountsReady, records.ToArray(), ct);
+            }
+            finally
+            {
+                _deliveryGate.Release();
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -369,6 +427,7 @@ public sealed class NavChangePublisher(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Nav counts-ready send-on-connect failed");
+            throw;
         }
     }
 

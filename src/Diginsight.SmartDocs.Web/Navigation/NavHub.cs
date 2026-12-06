@@ -24,18 +24,28 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 public sealed class NavHub(
     NavChangePublisher publisher,
     ActiveRoleSets activeRoleSets,
+    ForegroundRequestGate foreground,
     ILogger<NavHub> logger) : Hub
 {
     public override async Task OnConnectedAsync()
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+        using IDisposable request = foreground.Enter();
 
         await base.OnConnectedAsync();
 
         RoleSet roles = RoleSet.FromPrincipal(Context.User);
         activeRoleSets.Add(Context.ConnectionId, roles);
-        await Groups.AddToGroupAsync(Context.ConnectionId, ActiveRoleSets.GroupOf(roles));
-        await publisher.SendCurrentCountsAsync(Clients.Caller, roles, Context.ConnectionAborted);
+        try
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, ActiveRoleSets.GroupOf(roles), Context.ConnectionAborted);
+            await publisher.SendCurrentCountsAsync(Clients.Caller, roles, Context.ConnectionAborted);
+        }
+        catch
+        {
+            activeRoleSets.Remove(Context.ConnectionId);
+            throw;
+        }
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

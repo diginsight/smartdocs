@@ -14,6 +14,7 @@ public partial class ContentView
 
     private RenderedPage? _page;
     private bool _loading = true;
+    private int _load;
     private IReadOnlyList<Crumb> _trail = Array.Empty<Crumb>();
     private NavLeaf? _prev;
     private NavLeaf? _next;
@@ -24,6 +25,7 @@ public partial class ContentView
 
     protected override async Task OnParametersSetAsync()
     {
+        int load = ++_load;
         _loading = true;
         _prev = _next = null;
         _trail = Array.Empty<Crumb>();
@@ -50,7 +52,9 @@ public partial class ContentView
         }
         else
         {
-            _page = await Loader.LoadAsync(Path);
+            var page = await Loader.LoadAsync(Path);
+            if (load != _load) return;
+            _page = page;
         }
 
         PersistedPageRoute = requestedRoute;
@@ -76,6 +80,7 @@ public partial class ContentView
         {
             string prefix = Path.Replace('\\', '/').Trim('/') + "/";
             var children = await NavProvider.GetChildrenAsync(prefix);
+            if (load != _load) return;
             if (children.Count > 0)
             {
                 _sectionChildren = children;
@@ -86,7 +91,9 @@ public partial class ContentView
         // plus the article title — no dependency on the whole-tree flat index, so first paint (and
         // prerender) is never blocked by a cold index walk.
         string route = Norm(Path);
-        _trail = route.Length == 0 ? Array.Empty<Crumb>() : await BuildTrailFromRouteAsync(route);
+        var trail = route.Length == 0 ? Array.Empty<Crumb>() : await BuildTrailFromRouteAsync(route);
+        if (load != _load) return;
+        _trail = trail;
 
         // Prev/next only for an article that exists — a route that rendered nothing has no place in
         // the reading order. It loads in the background so it never blocks the article.
@@ -107,6 +114,8 @@ public partial class ContentView
 
         try
         {
+            if (Navigation.Uri.Contains('#'))
+                await JS.InvokeVoidAsync("appUi.articleFragmentRendered");
             await global::Microsoft.JSInterop.JSRuntimeExtensions.InvokeVoidAsync(JS, "appUi.renderMermaid");
         }
         catch

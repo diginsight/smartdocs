@@ -14,6 +14,22 @@ public sealed class MetadataInvalidationTracker
 
     public long Generation(ContentPathCacheKey key) => Generation([key.Path]);
 
+    internal long GenerationForRootSpace(Func<string, bool> ownsPath)
+    {
+        lock (gate)
+        {
+            long result = 0;
+            foreach ((string path, long version) in changes)
+            {
+                if (version > result && (path.Length == 0 || ownsPath(path)))
+                {
+                    result = version;
+                }
+            }
+            return result;
+        }
+    }
+
     private long Generation(IEnumerable<string> paths)
     {
         string[] candidates = paths.ToArray();

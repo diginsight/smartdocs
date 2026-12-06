@@ -29,19 +29,24 @@ public sealed class VisibleMetadataFingerprint(
 
     private TimeSpan MaxAge => freshness.Access < freshness.Structure ? freshness.Access : freshness.Structure;
 
-    public bool TryGetVerified(SpaceOptions space, out string value, out bool needsReconciliation)
+    internal long GenerationFor(SpaceOptions space) =>
+        space.IsRootMounted
+            ? invalidations.GenerationForRootSpace(path =>
+                spaces.TryResolve(path, out SpaceOptions owner, out _) && ReferenceEquals(owner, space))
+            : invalidations.Generation(space.NormalizedRouteBase.Trim('/'));
+
+    internal MetadataBaseline BaselineFor(SpaceOptions space, out bool needsReconciliation)
     {
-        value = string.Empty;
-        needsReconciliation = false;
+        long generation = GenerationFor(space);
         if (!verified.TryGetValue(space.Id, out var previous))
         {
-            return false;
+            needsReconciliation = true;
+            return new MetadataBaseline(null, generation);
         }
 
-        value = previous.Result.Value;
-        needsReconciliation = previous.Generation != invalidations.Generation(space.NormalizedRouteBase.Trim('/')) ||
+        needsReconciliation = previous.Generation != generation ||
             clock.GetElapsedTime(previous.Result.CompletedAt) >= MaxAge;
-        return true;
+        return new MetadataBaseline(previous.Result.Value, previous.Generation);
     }
 
     public async Task<string> ForSpaceAsync(SpaceOptions space, CancellationToken ct = default) =>
@@ -62,7 +67,7 @@ public sealed class VisibleMetadataFingerprint(
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            long generation = invalidations.Generation(root);
+            long generation = GenerationFor(space);
             Entry entry = entries.AddOrUpdate(space.Id,
                 _ => NewEntry(),
                 (_, previous) => previous.Generation > generation ||
@@ -87,7 +92,7 @@ public sealed class VisibleMetadataFingerprint(
                 throw;
             }
 
-            if (entry.Generation != invalidations.Generation(root))
+            if (entry.Generation != GenerationFor(space))
             {
                 Remove(space.Id, entry);
                 continue;

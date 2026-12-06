@@ -19,3 +19,27 @@ X-Invalidate-Key: change-me
 ### Flush the entire cache
 POST {{Diginsight.SmartDocs.Web_HostAddress}}/_cache/invalidate
 X-Invalidate-Key: change-me
+
+### With search enabled: discover the current delivery mode for a visible space
+@spaceId = docs
+GET {{Diginsight.SmartDocs.Web_HostAddress}}/_search/manifest?space={{spaceId}}
+
+### Only when the manifest says "local": use its indexUrl unchanged
+@revision = replace-with-manifest-revision
+@digest = replace-with-manifest-sha256
+GET {{Diginsight.SmartDocs.Web_HostAddress}}/_search/index/{{spaceId}}/{{revision}}/{{digest}}
+
+### Search this space; phrases match passages
+POST {{Diginsight.SmartDocs.Web_HostAddress}}/_search/query
+Content-Type: application/json
+
+{"scope":"space","spaceId":"{{spaceId}}","text":"\"flattened article index\""}
+
+### Federate visible spaces; no client-supplied list of spaces
+POST {{Diginsight.SmartDocs.Web_HostAddress}}/_search/query
+Content-Type: application/json
+
+{"scope":"all-visible","text":"navigation"}
+
+### Unknown and inaccessible spaces return the same response
+GET {{Diginsight.SmartDocs.Web_HostAddress}}/_search/manifest?space=not-an-existing-space

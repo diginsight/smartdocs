@@ -46,11 +46,103 @@ public sealed class SiteOptions
 
     public IList<SpaceOptions> Spaces { get; set; } = new List<SpaceOptions>();
 
-    /// <summary>Temporarily read legacy access files alongside canonical metadata during migration.</summary>
-    public bool LegacyMetadataCompatibility { get; set; } = true;
-
     /// <summary>Site-wide reader authorization: the default requirement and the session lifetime.</summary>
     public SiteAuthorizationOptions Authorization { get; set; } = new();
+
+    /// <summary>Persisted, publish-time rendered articles. Off by default: the read path is then exactly the render-on-miss path.</summary>
+    public SitePrerenderOptions Prerender { get; set; } = new();
+
+    public SiteSearchOptions Search { get; set; } = new();
+
+    /// <summary>Rendering-pipeline start-up behavior.</summary>
+    public SiteRenderingOptions Rendering { get; set; } = new();
+}
+
+/// <summary>
+/// Rendered-article artifacts, bound from <c>Site:Prerender</c>. A publisher renders each article
+/// when it uploads it and stores the result under the reserved <c>.render</c> root folder of the same
+/// container; a reader then loads that artifact instead of fetching and rendering the source. Every
+/// setting can be overridden for one space through <see cref="SpaceOptions.Prerender"/>.
+/// </summary>
+public sealed class SitePrerenderOptions
+{
+    /// <summary>
+    /// Read artifacts. When false, nothing about the read path changes: no artifact is requested and
+    /// the article is fetched and rendered as before.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// After rendering an article whose artifact was missing or unusable, store the result so later
+    /// cold reads don't pay the render again. Needs data-write permission for the host's identity on
+    /// the container; a write that is refused is logged and never affects the response. Requires
+    /// <see cref="Enabled"/>.
+    /// </summary>
+    public bool WriteBack { get; set; }
+
+    /// <summary>
+    /// Smallest source size, in bytes, worth persisting a rendering for. Governs what lazy write-back
+    /// stores and is the value a publisher uses by default; smaller articles are rendered on demand.
+    /// 0 persists every article.
+    /// </summary>
+    public long MinSourceBytes { get; set; }
+
+    /// <summary>Stops the host at start-up on a threshold it cannot honor.</summary>
+    public void Validate(string scope)
+    {
+        if (MinSourceBytes < 0)
+        {
+            throw new InvalidOperationException($"{scope}:MinSourceBytes must not be negative.");
+        }
+    }
+}
+
+/// <summary>Per-space overrides of <see cref="SitePrerenderOptions"/>; a null value inherits the site's.</summary>
+public sealed class SpacePrerenderOptions
+{
+    public bool? Enabled { get; set; }
+    public bool? WriteBack { get; set; }
+    public long? MinSourceBytes { get; set; }
+
+    public void Validate(string scope)
+    {
+        if (MinSourceBytes < 0)
+        {
+            throw new InvalidOperationException($"{scope}:MinSourceBytes must not be negative.");
+        }
+    }
+}
+
+public sealed class SiteSearchOptions
+{
+    public bool Enabled { get; set; }
+    public bool ClientEnabled { get; set; }
+    public long MaxIndexBytes { get; set; } = 512L * 1024 * 1024;
+    public long CacheBudgetBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+
+    public void Validate()
+    {
+        if (MaxIndexBytes is < 4096 or > int.MaxValue || CacheBudgetBytes < 3 * MaxIndexBytes)
+            throw new InvalidOperationException("Site:Search requires MaxIndexBytes between 4096 and 2147483647 and CacheBudgetBytes of at least three times MaxIndexBytes.");
+    }
+}
+
+public sealed class SpaceSearchOptions
+{
+    public bool? Enabled { get; set; }
+    public bool? ClientEnabled { get; set; }
+    /// <summary>Operator guarantees this unwatched directory is immutable until restart or explicit invalidation.</summary>
+    public bool ImmutableFileSystem { get; set; }
+}
+
+/// <summary>Rendering-pipeline behavior at process start, bound from <c>Site:Rendering</c>.</summary>
+public sealed class SiteRenderingOptions
+{
+    /// <summary>
+    /// Render a small built-in document once in the background at start-up, so the first reader does not
+    /// pay the one-time cost of preparing the Markdown pipeline. Off by default.
+    /// </summary>
+    public bool WarmupOnStart { get; set; }
 }
 
 /// <summary>
@@ -156,7 +248,12 @@ public sealed class SiteShellOptions
         Title = site.Title,
         Branding = site.Branding,
         IndexIntro = site.IndexIntro,
-        Spaces = site.Spaces.Select(SpaceShellInfo.From).ToList(),
+        Spaces = site.Spaces.Select(space =>
+        {
+            SpaceShellInfo shell = SpaceShellInfo.From(space);
+            shell.SearchEnabled = space.Search?.Enabled ?? site.Search.Enabled;
+            return shell;
+        }).ToList(),
         LogoUrl = logoUrl,
         Themes = ThemeCatalog.Resolve(site.Themes).ToList(),
         SignInEnabled = signInEnabled,
@@ -166,6 +263,8 @@ public sealed class SiteShellOptions
 /// <summary>Public, display-only view of a <see cref="SpaceOptions"/>.</summary>
 public sealed class SpaceShellInfo
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SearchEnabled { get; set; }
     public string Id { get; set; } = string.Empty;
     public string RouteBase { get; set; } = "/";
     public string Title { get; set; } = string.Empty;
@@ -360,6 +459,11 @@ public sealed class SpaceOptions
     public SpaceBlobOptions Blob { get; set; } = new();
 
     public SpaceFileSystemOptions FileSystem { get; set; } = new();
+
+    /// <summary>Overrides of <c>Site:Prerender</c> for this space only. Null inherits the site's settings.</summary>
+    public SpacePrerenderOptions? Prerender { get; set; }
+
+    public SpaceSearchOptions? Search { get; set; }
 
     /// <summary>True when this space claims the site root.</summary>
     public bool IsRootMounted =>

@@ -2,7 +2,7 @@ using Diginsight.SmartDocs.Web.Authorization;
 
 namespace Diginsight.SmartDocs.Web.Metadata;
 
-/// <summary>Recognizes canonical and transitional metadata names, including filesystem aliases.</summary>
+/// <summary>Recognizes private metadata names, including retired names and filesystem aliases.</summary>
 public static class MetadataFiles
 {
     public const string LegacyRepositoryFileName = "repository.metadata.yml";
@@ -11,10 +11,12 @@ public static class MetadataFiles
 
     public static bool IsLegacyRepositoryKey(string? key) => AccessFile.IsKeyNamed(key, LegacyRepositoryFileName);
 
+    // Retired carriers remain private, but are never read as metadata.
+    public static bool IsRetiredKey(string? key) =>
+        AccessFile.IsAccessFileKey(key) || IsLegacyRepositoryKey(key);
+
     public static bool IsCarrierKey(string? key) =>
-        IsCanonicalKey(key) ||
-        AccessFile.IsAccessFileKey(key) ||
-        IsLegacyRepositoryKey(key);
+        IsCanonicalKey(key) || IsRetiredKey(key);
 
     public static string InvalidationScope(string? path)
     {

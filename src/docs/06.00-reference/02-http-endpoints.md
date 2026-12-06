@@ -21,7 +21,7 @@ verification_stamp:
       observed: "2026-11-02"
     - dossier: "_evidence/smartdocs-web/configuration.md"
       observed: "2026-10-28"
-  open_gaps: 4
+  open_gaps: 5
 -->
 
 # HTTP and hub endpoints
@@ -39,7 +39,7 @@ verification_stamp:
 
 - **Kind**: HTTP minimal-API endpoints and one SignalR hub
 - **Component**: `smartdocs-web`
-- **Declared in**: `Endpoints/ContentEndpoints.cs`, `Endpoints/NavEndpoints.cs`, `Endpoints/TestContentEndpoints.cs`, `Navigation/NavHub.cs`
+- **Declared in**: `Endpoints/ContentEndpoints.cs`, `Endpoints/NavEndpoints.cs`, `Endpoints/SearchEndpoints.cs`, `Endpoints/TestContentEndpoints.cs`, `Navigation/NavHub.cs`
 
 ## 📋 Operations
 
@@ -60,6 +60,20 @@ verification_stamp:
 | `/_nav/index` | GET | Reader-filtered flattened article index ^[code-14] |
 | `/_nav/folder?prefix=` | GET | Visible folder record, or the unknown-folder representation when hidden ^[security-26] |
 | `/_nav/invalidate?path=` | POST | Discards cached navigation for a path ^[code-15] |
+
+### Full-text search
+
+These same-origin routes are mapped when search is enabled for at least one mounted space.
+
+> **Not established**: this section was written from `Endpoints/SearchEndpoints.cs` after the last evidence capture, so it has no dossier records yet. Re-run the repository-documentation update to anchor it. ^[gap]
+
+| Route | Method | Returns |
+|---|---|---|
+| `/_search/manifest?space=<id>` | GET | Current verified revision and `mode` (`server` or `local`). Only `local` includes the index URL, schema, digest and lengths. |
+| `/_search/index/{spaceId}/{revision}/{digest}` | GET | Gzip-encoded SQLite file for the **current**, public, budget-eligible generation. The digest covers its **decoded** bytes. Both GETs authorize before handling ETags and return `private, no-cache` on success. |
+| `/_search/query` | POST | JSON `{scope:"space",spaceId,text}` or `{scope:"all-visible",text}`. Returns `{complete,articles}`. Each article has its space, breadcrumb, title, page link and up to two plain-text passages linking directly to the rendered heading. `private, no-store`. |
+
+An empty `articles` array is a verified no-match result. A federation can instead be partial (`complete:false`), or return `204` when there are no visible searchable spaces. An unknown or inaccessible point scope returns `404` without validators; a visible scope with no verified index returns `503` with `Retry-After`. Settled queries are limited to 128 characters, eight tokens and 20 article groups. The endpoints apply a per-address token bucket (`429` when exhausted).
 
 ### Test-only
 
@@ -122,7 +136,7 @@ Front-matter parsing is capped at 64 KB per document, which bounds the cost of s
 
 > **Not established**: whether either deployed environment supplies `Site:InvalidateApiKey`. The pipeline writes the setting only when the corresponding optional secret exists, and secret presence is a repository-settings fact this repository does not carry. ^[gap]
 
-> **Not established**: no rate limiting or request throttling was found. The composition root and endpoint definitions were searched for `AddRateLimiter`, `UseRateLimiter`, `RequestSizeLimit` and equivalents on the anonymous read surface; none is present. ^[gap]
+> The full-text search endpoints are rate limited. This does not establish equivalent limits on the other anonymous read surfaces. ^[gap]
 
 > **Not established**: no security headers beyond HSTS were found. A content security policy, frame options, referrer policy and MIME-sniffing header were sought in the composition root and `wwwroot`, and in a `web.config`; only HSTS and HTTPS redirection appear, both applied outside `Development` only. ^[gap]
 

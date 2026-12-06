@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using Diginsight.Diagnostics;
 using Diginsight.SmartCache;
-using Diginsight.SmartDocs.Web.Authorization;
 using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Shared;
@@ -11,7 +9,7 @@ using Diginsight.SmartDocs.Web.Shared.Sites;
 
 namespace Diginsight.SmartDocs.Web.Metadata;
 
-/// <summary>Reads and caches one complete metadata snapshot per mounted directory and mode.</summary>
+/// <summary>Reads and caches one strictly versioned metadata snapshot per mounted directory.</summary>
 public sealed class ContentMetadataProvider(
     SpaceContentRegistry content,
     SpaceRegistry spaces,
@@ -19,11 +17,9 @@ public sealed class ContentMetadataProvider(
     MetadataInvalidationTracker invalidations,
     IMetadataDocumentParser parser,
     ContentFreshnessOptions freshness,
-    SiteOptions site,
     ILogger<ContentMetadataProvider> logger)
 {
-    public const string CanonicalCacheKind = "metadata-v2";
-    public const string CompatibleCacheKind = "metadata-v2-legacy";
+    public const string CanonicalCacheKind = "metadata-v3";
 
     private readonly string origin = Guid.NewGuid().ToString("N");
     private readonly ConcurrentDictionary<string, string> reported = new(StringComparer.OrdinalIgnoreCase);
@@ -59,8 +55,7 @@ public sealed class ContentMetadataProvider(
         string innerKey = root ? MetadataParser.FileName : folder + "/" + MetadataParser.FileName;
         string mount = access.Space.NormalizedRouteBase.Trim('/');
         string mountedKey = mount.Length == 0 ? innerKey : mount + "/" + innerKey;
-        string kind = site.LegacyMetadataCompatibility ? CompatibleCacheKind : CanonicalCacheKind;
-        var key = new ContentPathCacheKey(kind, mountedKey);
+        var key = new ContentPathCacheKey(CanonicalCacheKind, mountedKey);
         bool forceOrigin = false;
 
         try
@@ -122,66 +117,24 @@ public sealed class ContentMetadataProvider(
         string canonicalKey = root ? MetadataParser.FileName : folder + "/" + MetadataParser.FileName;
         ContentResult? canonical = await access.Source.GetAsync(canonicalKey, ct);
         MetadataOutcome result = canonical is null ? MetadataOutcome.Missing : parser.Parse(canonical.Bytes, root);
-        if (result.Status == MetadataStatus.Invalid)
-        {
-            return result;
-        }
-
-        ContentResult? legacy = null;
-        bool compatibility = root && site.LegacyMetadataCompatibility;
-        if (compatibility)
-        {
-            legacy = await access.Source.GetAsync(AccessFile.FileName, ct);
-        }
-
-        if (canonical is null || (compatibility && legacy is null))
+        if (canonical is null)
         {
             IReadOnlyList<ChildEntry> children = await access.Lister.ListChildrenAsync(folder, ct);
             bool misnamed = children.Any(child => !child.IsFolder &&
-                ((canonical is null && MetadataFiles.IsCanonicalKey(child.Name) &&
-                  !child.Name.Equals(MetadataParser.FileName, StringComparison.Ordinal)) ||
-                 (compatibility && legacy is null && AccessFile.IsAccessFileKey(child.Name) &&
-                  !child.Name.Equals(AccessFile.FileName, StringComparison.Ordinal))));
+                (MetadataFiles.IsCanonicalKey(child.Name) ||
+                 MetadataFiles.IsRetiredKey(child.Name)));
             if (misnamed)
             {
-                return MetadataOutcome.Invalid("A metadata carrier has noncanonical casing or spelling.");
+                return MetadataOutcome.Invalid("Metadata uses a retired or noncanonical filename. Convert it to versioned metadata.yml.");
             }
         }
 
-        if (legacy is null)
-        {
-            return result;
-        }
-
-        AccessFileOutcome legacyOutcome = parser.ParseLegacyAccess(legacy.Bytes);
-        if (legacyOutcome.Status != AccessFileStatus.Valid)
-        {
-            return MetadataOutcome.Invalid(
-                $"The legacy access file is invalid: {legacyOutcome.Problem}", legacyOutcome.Fingerprint);
-        }
-
-        AccessFile policy = legacyOutcome.File!;
-        if (result.Document is { Access: { } canonicalPolicy } &&
-            !MetadataPolicyComparer.Equivalent(canonicalPolicy, policy))
-        {
-            return MetadataOutcome.Invalid("The canonical and legacy access policies conflict.", result.Fingerprint);
-        }
-
-        MetadataDocument document = result.Document ?? new MetadataDocument(
-            false, FolderMeta.None, null, null, policy.Fingerprint, ImmutableArray<string>.Empty);
-        string warning = document.Access is null
-            ? "A legacy access file supplies this scope's policy; migrate it to metadata.yml."
-            : "Equivalent canonical and legacy access policies coexist; remove the legacy file after migration.";
-        return MetadataOutcome.Valid(document with
-        {
-            Access = document.Access ?? policy,
-            Warnings = document.Warnings.Add(warning),
-        });
+        return result;
     }
 
     private void Report(string key, MetadataOutcome outcome, Exception? exception)
     {
-        string signature = $"{outcome.Status}|{outcome.Fingerprint}|{outcome.Problem}|{string.Join('|', outcome.Document?.Warnings ?? [])}";
+        string signature = $"{outcome.Status}|{outcome.Fingerprint}|{outcome.Problem}";
         if (reported.TryGetValue(key, out string? previous) && previous == signature)
         {
             return;
@@ -191,13 +144,6 @@ public sealed class ContentMetadataProvider(
         if (outcome.Status is MetadataStatus.Invalid or MetadataStatus.Unreadable)
         {
             logger.LogError(exception, "Metadata at '{Key}' is {Status}: {Problem}", key, outcome.Status, outcome.Problem);
-        }
-        else if (outcome.Document is { } document)
-        {
-            foreach (string warning in document.Warnings)
-            {
-                logger.LogWarning("Metadata at '{Key}': {Warning}", key, warning);
-            }
         }
     }
 

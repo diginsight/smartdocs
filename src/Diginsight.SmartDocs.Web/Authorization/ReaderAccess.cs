@@ -139,6 +139,19 @@ public sealed class ReaderAccess(
             : folders.Unknown(prefix);
     }
 
+    internal async Task<FolderRecord[]> ProjectLevelFoldersAsync(string prefix, IReadOnlyList<NavChild> children, CancellationToken ct)
+    {
+        IEnumerable<Task<FolderRecord>> records = children
+            .Where(static child => child.IsSection && child.Prefix is not null)
+            .Select(child => ProjectFolderAsync(child, ct));
+        if (spaces.MountedAt(prefix.Replace('\\', '/').Trim('/')) is { } mount
+            && await IsPathVisibleAsync(mount.NormalizedRouteBase, ct))
+        {
+            records = records.Append(folders.GetAsync(mount.NormalizedRouteBase, ct));
+        }
+        return await Task.WhenAll(records);
+    }
+
     /// <summary>The site-wide counts this reader may see, or null while the index has no root cell.</summary>
     public async Task<FolderMetrics?> GetTotalAsync(CancellationToken cancellationToken = default) =>
         counts.ComposeRoot(await GetAllVisibilityAsync(cancellationToken));

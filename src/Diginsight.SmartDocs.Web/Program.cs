@@ -99,6 +99,17 @@ public class Program
             // A site default or session lifetime the host can't enforce stops it here, like a
             // misconfigured space; space floors are checked by SpaceRegistry below.
             siteOptions.Authorization.Validate();
+            siteOptions.Prerender.Validate("Site:Prerender");
+            siteOptions.Search.Validate();
+            bool searchEnabled = siteOptions.Spaces.Any(s => s.Search?.Enabled ?? siteOptions.Search.Enabled);
+            if (searchEnabled) services.AddSearch();
+            foreach (SpaceOptions space in siteOptions.Spaces)
+            {
+                space.Prerender?.Validate($"Site:Spaces:{space.Id}:Prerender");
+                if ((space.Search?.Enabled ?? siteOptions.Search.Enabled) && space.Source.Equals("FileSystem", StringComparison.OrdinalIgnoreCase)
+                    && !space.FileSystem.WatchForChanges && space.Search?.ImmutableFileSystem != true)
+                    logger.LogWarning("Search for {SpaceId} is unavailable: configure a content watcher or declare an immutable snapshot", space.Id);
+            }
 
             IReadOnlyList<ThemeOption> themes = ThemeCatalog.Resolve(siteOptions.Themes);
             foreach (SpaceOptions space in siteOptions.Spaces)
@@ -239,12 +250,29 @@ public class Program
                 sp.GetRequiredService<MetadataInvalidationTracker>(),
                 sp.GetRequiredService<IMetadataDocumentParser>(),
                 freshness,
-                siteOptions,
                 sp.GetRequiredService<ILogger<ContentMetadataProvider>>()));
             services.AddSingleton(sp => new SpaceMountedContentSource(
                 spaceRegistry,
                 sp.GetRequiredService<SpaceContentRegistry>(),
                 sp.GetRequiredService<ILogger<SpaceMountedContentSource>>()));
+            // Stored renderings are opt-in: with Site:Prerender off (the default) the policy answers
+            // "off" for every key and the read path is the one without them. The write-back queue is
+            // only registered when some space can use it.
+            services.AddSingleton(new PrerenderPolicy(siteOptions, spaceRegistry));
+            if ((siteOptions.Prerender.Enabled && siteOptions.Prerender.WriteBack) ||
+                siteOptions.Spaces.Any(static s => s.Prerender?.WriteBack == true))
+            {
+                services.AddSingleton<ArtifactWriteBackService>();
+                services.AddSingleton<IArtifactWriteBackScheduler>(
+                    sp => sp.GetRequiredService<ArtifactWriteBackService>());
+                services.AddHostedService(sp => sp.GetRequiredService<ArtifactWriteBackService>());
+            }
+
+            if (siteOptions.Rendering.WarmupOnStart)
+            {
+                services.AddHostedService<RenderingWarmupService>();
+            }
+
             services.AddSingleton(sp =>
             {
                 SpaceMountedContentSource mounted = sp.GetRequiredService<SpaceMountedContentSource>();
@@ -256,7 +284,9 @@ public class Program
                     freshness,
                     sp.GetRequiredService<ContentMetadataProvider>(),
                     sp.GetRequiredService<IMarkdownRenderer>(),
-                    sp.GetRequiredService<ILogger<CachedContentSource>>());
+                    sp.GetRequiredService<ILogger<CachedContentSource>>(),
+                    sp.GetRequiredService<PrerenderPolicy>(),
+                    sp.GetService<IArtifactWriteBackScheduler>());
             });
             services.AddSingleton<IContentSource>(sp => sp.GetRequiredService<CachedContentSource>());
             services.AddSingleton<IContentLister>(sp => sp.GetRequiredService<CachedContentSource>());
@@ -309,7 +339,8 @@ public class Program
                 new Lazy<INavBuilder>(() => sp.GetRequiredService<CachedDynamicNavBuilder>()),
                 sp.GetRequiredService<ILogger<DynamicNavBuilder>>(),
                 spaceRegistry,
-                siteOptions.AssetFolders));
+                siteOptions.AssetFolders,
+                configuration.GetValue<bool>("Site:NavigationListingProbeEnabled")));
             services.AddSingleton<CachedDynamicNavBuilder>(sp => new CachedDynamicNavBuilder(
                 sp.GetRequiredService<DynamicNavBuilder>(),
                 sp.GetRequiredService<ISmartCache>(),
@@ -322,6 +353,7 @@ public class Program
                 sp.GetRequiredService<IContentLister>(),
                 sp.GetRequiredService<FolderMetricsIndex>(),
                 siteOptions,
+                spaceRegistry,
                 sp.GetRequiredService<ILogger<FolderRecordProvider>>()));
             services.AddScoped<INavProvider, ServerNavProvider>();
 
@@ -355,6 +387,7 @@ public class Program
             }
 
             app.UseResponseCompression();
+            if (searchEnabled) app.UseSearch();
 
             app.Use(async (context, next) =>
             {
@@ -388,7 +421,10 @@ public class Program
 
             app.Use(async (context, next) =>
             {
-                using IDisposable request = app.Services.GetRequiredService<ForegroundRequestGate>().Enter();
+                // The hub tracks its short connection setup, not the lifetime of a transport.
+                using IDisposable? request = context.Request.Path.StartsWithSegments(NavHubContract.Route)
+                    ? null
+                    : app.Services.GetRequiredService<ForegroundRequestGate>().Enter();
                 await next(context);
             });
 
@@ -407,6 +443,7 @@ public class Program
             // Content passthrough + dynamic navigation APIs (see the *Endpoints classes).
             app.MapContentEndpoints();
             app.MapNavEndpoints();
+            if (searchEnabled) app.MapSearch();
             app.MapSiteEndpoints();
             app.MapAuthEndpoints(signIn);
             app.MapTestContentEndpoints(app.Configuration);

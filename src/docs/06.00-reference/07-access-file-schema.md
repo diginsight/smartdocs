@@ -2,7 +2,7 @@
 title: "Access-file schema"
 author: "Dario Airoldi"
 date: "2026-10-28"
-description: "Whole-space access policy in the unified metadata file, including compatibility and failure behavior."
+description: "Whole-space access policy in the canonical versioned metadata file and its failure behavior."
 source_sets:
   - authn-authz-surface
   - domain-model
@@ -87,9 +87,9 @@ Permission and role names use the supported name pattern and are matched case-in
 | Invalid or unreadable selected metadata | Hide the space; unreadable outcomes aren't cached. ^[smartdocs-web/security-25] |
 | Valid policy | Evaluate its requirements against the reader's space-specific grants. ^[smartdocs-web/security-24] |
 
-`Site:LegacyMetadataCompatibility` defaults to true. A legacy-only `access.metadata.yml` or an equivalent canonical and legacy pair is accepted with a warning; invalid or conflicting selected policies fail closed. Disabling compatibility prevents legacy access-file reads. Follow the [migration and rollback steps](08-unified-metadata-contract.md#-migration-and-rollback) before disabling it. ^[smartdocs-web/security-47,smartdocs-web/code-85,smartdocs-web/code-87]
+Only the versioned canonical `metadata.yml` access section is supported. Separate legacy access files and the compatibility option have been retired. Convert them using the [appendix](../11.00-appendix/02-legacy-metadata-conversion.md) before deploying the strict host.
 
-Root metadata snapshots default to 30-second freshness. Missing, valid, and invalid outcomes can be cached; unreadable outcomes are retried. The same shared snapshot supplies policy and navigation facts, not a shared cache of effective reader permissions. ^[smartdocs-web/code-83,smartdocs-web/code-84,smartdocs-web/code-48,smartdocs-web/security-27]
+Root metadata snapshots default to a 31-day read tolerance; invalidation is authoritative. Missing, valid, and invalid outcomes can be cached; unreadable outcomes are retried. The shared `metadata-v3` snapshot supplies policy and navigation facts, not effective reader permissions.
 
 Mounted raw and content-head delivery reject canonical and legacy metadata carriers. Those host guards don't establish protection for copies independently exposed by a public repository or storage endpoint. ^[smartdocs-web/security-29]
 
@@ -100,7 +100,7 @@ Mounted raw and content-head delivery reject canonical and legacy metadata carri
 | `ContentMetadataProvider` | Reads and caches the root metadata snapshot. ^[smartdocs-web/code-83] |
 | `AccessFileProvider` | Adapts the shared snapshot for the authorization resolver. ^[smartdocs-web/code-48] |
 | `AccessRequirementResolver` and `SpaceVisibilityEvaluator` | Combine requirements and evaluate mapped grants. ^[smartdocs-web/security-24,smartdocs-web/security-25] |
-| Metadata regression harness | Exercises required-policy, role-union, and compatibility cases. ^[smartdocs-web/code-98] |
+| Metadata regression harness | Exercises strict schema, required-policy, grants, retired-input rejection and acquisition boundaries. |
 
 ## 🕳️ Open questions
 

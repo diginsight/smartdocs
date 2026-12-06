@@ -19,7 +19,7 @@ verification_stamp:
       observed: "2026-10-28"
     - dossier: "_evidence/smartdocs-web/code.md"
       observed: "2026-11-02"
-  open_gaps: 1
+  open_gaps: 2
 -->
 
 # Navigation rules
@@ -65,6 +65,31 @@ Pure functions in a Razor Class Library referenced by both the host and the clie
 The group comes from the name alone — the function is given no folder or depth context — so a date-prefixed name is ordered newest-first wherever in the tree it sits. ^[smartdocs-web-shared/code-28]
 
 At the root, and only at the root, a Home entry is inserted at index 0. ^[smartdocs-web/code-31]
+
+### Space mount identity and live updates
+
+> **Not established**: this section describes behaviour added after the last evidence capture and has no dossier records yet. The focused regression checks named below are the only verification. ^[gap]
+
+At the generated site index, each prefixed space is a section whose label comes from
+`Site:Spaces[].Title` (or its route segment when the title is blank). Its route and default
+icon also come from the mount projection, not the content root's metadata.
+
+The same mount projection is used for individual folder records and navigation-level
+responses. It does not depend on finding a matching node in a cached parent level.
+Ordinary folders still use their authored metadata; inaccessible-folder responses remain
+indistinguishable from missing folders.
+
+The browser caches complete folder records, not just counts. A `CountsReady` or
+`MetadataChanged` push can replace labels and icons as well as aggregates. The sidebar
+materializes these records again on an update or a return to Home, so a generic content
+label such as "Documentation" must never replace a configured mount title.
+
+Regression checks covering unavailable/stale parent nodes, metadata fallback and the
+client return-to-Home path run with:
+
+```powershell
+dotnet run --project eng\metadata-checks\MetadataChecks.csproj -- test
+```
 
 ### Exclusions
 
@@ -129,7 +154,7 @@ A name excluded at step 1 is never read, so neither its metadata nor its front m
 
 ## 🕳️ Open questions
 
-> **Not established**: these rules have no test coverage. Unit tests for `NavRules`, `FrontMatter`, `PageLoader` and `SpaceRegistry` were sought across the solution and none was found, so the label, ordering and classification behaviours above are established from source rather than from executed cases. ^[gap]
+> **Coverage gap**: the focused regression checks above cover space mount identity, ordinary-folder metadata fallback and client record updates when returning Home. They do not establish comprehensive coverage for `NavRules`, `FrontMatter`, `PageLoader` or `SpaceRegistry`; the other label, ordering and classification behaviours above remain documented primarily from source. ^[gap]
 
 ## 🔗 Related
 

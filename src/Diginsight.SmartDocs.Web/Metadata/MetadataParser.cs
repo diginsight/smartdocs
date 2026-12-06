@@ -53,8 +53,6 @@ public sealed class MetadataParser : IMetadataDocumentParser
 
     public static bool IsReservedNavigationKey(string key) => ReservedNavigationKeys.Contains(key);
 
-    public AccessFileOutcome ParseLegacyAccess(byte[] bytes) => AccessFile.Parse(bytes);
-
     public MetadataOutcome Parse(byte[] bytes, bool isContentRoot)
     {
         ArgumentNullException.ThrowIfNull(bytes);
@@ -68,33 +66,24 @@ public sealed class MetadataParser : IMetadataDocumentParser
         {
             string text = new UTF8Encoding(false, true).GetString(bytes);
             var yaml = new YamlStream();
-            string normalized = NormalizeLegacyFlatDocument(text, out bool legacyFlat);
-            yaml.Load(new StringReader(normalized));
-            if (yaml.Documents.Count == 0 ||
-                (yaml.Documents.Count == 1 && IsNull(yaml.Documents[0].RootNode)))
-            {
-                return MetadataOutcome.Valid(new MetadataDocument(
-                    false, FolderMeta.None, null, null, fingerprint, []));
-            }
-
+            yaml.Load(new StringReader(text));
             if (yaml.Documents.Count != 1 || yaml.Documents[0].RootNode is not YamlMappingNode rootNode)
             {
                 throw new MetadataFormatException("Metadata must contain one YAML mapping document.");
             }
 
             Dictionary<string, YamlNode> root = Mapping(rootNode, "metadata", StringComparer.OrdinalIgnoreCase);
-            bool versioned = root.TryGetValue("schema", out YamlNode? schemaNode);
-            if (versioned && Scalar(schemaNode!, "schema") != Schema)
+            if (!root.TryGetValue("schema", out YamlNode? schemaNode) ||
+                Scalar(schemaNode, "schema") != Schema)
             {
                 throw new MetadataFormatException($"The supported metadata schema is '{Schema}'.");
             }
 
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var warnings = ImmutableArray.CreateBuilder<string>();
             foreach ((string key, YamlNode node) in root)
             {
-                if (versioned && !key.Equals(key.ToLowerInvariant(), StringComparison.Ordinal))
+                if (!key.Equals(key.ToLowerInvariant(), StringComparison.Ordinal))
                 {
                     throw new MetadataFormatException("Versioned metadata keys must use their documented lowercase spelling.");
                 }
@@ -107,49 +96,20 @@ public sealed class MetadataParser : IMetadataDocumentParser
                 if (key.Equals("access", StringComparison.OrdinalIgnoreCase) ||
                     key.Equals("repository", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!versioned)
-                    {
-                        if (node is not YamlScalarNode)
-                        {
-                            throw new MetadataFormatException($"'{key}' requires the unified schema.");
-                        }
-
-                        warnings.Add($"Unversioned '{key}' has no policy or repository effect.");
-                    }
-
-                    continue;
-                }
-
-                if (!versioned && IsReservedNavigationKey(key))
-                {
-                    if (node is not YamlScalarNode)
-                    {
-                        throw new MetadataFormatException($"'{key}' requires the unified schema.");
-                    }
-
-                    warnings.Add($"Unversioned '{key}' has no policy or repository effect.");
                     continue;
                 }
 
                 if (!NavigationKeys.TryGetValue(key, out string? canonical))
                 {
-                    if (versioned)
-                    {
-                        throw new MetadataFormatException($"Unknown metadata key '{Safe(key)}'.");
-                    }
-
-                    if (node is not YamlScalarNode)
-                    {
-                        throw new MetadataFormatException($"Legacy custom key '{Safe(key)}' must be scalar.");
-                    }
+                    throw new MetadataFormatException($"Unknown metadata key '{Safe(key)}'.");
                 }
-                else if (versioned && !aliases.Add(canonical))
+                if (!aliases.Add(canonical))
                 {
                     throw new MetadataFormatException($"Multiple aliases specify '{canonical}'.");
                 }
 
                 string? value = Scalar(node, key);
-                if (versioned && canonical is not null && value is not null)
+                if (value is not null)
                 {
                     ValidateNavigation(canonical, value);
                 }
@@ -159,7 +119,7 @@ public sealed class MetadataParser : IMetadataDocumentParser
 
             RepositoryMetadata? repository = null;
             AccessFile? access = null;
-            if (versioned && root.TryGetValue("repository", out YamlNode? repositoryNode))
+            if (root.TryGetValue("repository", out YamlNode? repositoryNode))
             {
                 if (!isContentRoot)
                 {
@@ -169,7 +129,7 @@ public sealed class MetadataParser : IMetadataDocumentParser
                 repository = ParseRepository(repositoryNode);
             }
 
-            if (versioned && root.TryGetValue("access", out YamlNode? accessNode))
+            if (root.TryGetValue("access", out YamlNode? accessNode))
             {
                 if (!isContentRoot)
                 {
@@ -179,27 +139,13 @@ public sealed class MetadataParser : IMetadataDocumentParser
                 access = ParseAccess(accessNode, fingerprint);
             }
 
-            FolderMeta navigation;
-            if (legacyFlat && !versioned)
+            FolderMeta navigation = FolderMeta.FromValues(values) with
             {
-                FolderMeta legacyNavigation = FolderMeta.Parse(text);
-                navigation = legacyNavigation with
-                {
-                    Values = legacyNavigation.Values?
-                        .Where(static pair => !IsReservedNavigationKey(pair.Key))
-                        .ToImmutableDictionary(StringComparer.OrdinalIgnoreCase),
-                };
-            }
-            else
-            {
-                navigation = FolderMeta.FromValues(values) with
-                {
-                    Values = values.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase),
-                };
-            }
+                Values = values.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase),
+            };
 
             return MetadataOutcome.Valid(new MetadataDocument(
-                versioned, navigation, repository, access, fingerprint, warnings.ToImmutable()));
+                Schema, navigation, repository, access, fingerprint));
         }
         catch (MetadataFormatException ex)
         {
@@ -219,105 +165,6 @@ public sealed class MetadataParser : IMetadataDocumentParser
             return MetadataOutcome.Invalid($"Invalid YAML mapping: {Safe(ex.Message)}", fingerprint);
         }
     }
-
-    private static string NormalizeLegacyFlatDocument(string text, out bool legacyFlat)
-    {
-        legacyFlat = false;
-        string[] lines = text.Split('\n');
-        var last = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        string? indentation = null;
-        int trailingFence = -1;
-        bool documentEnded = false;
-        bool changed = false;
-        for (int i = 0; i < lines.Length; i++)
-        {
-            string line = lines[i].TrimEnd('\r');
-            string trimmed = line.Trim();
-            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
-            {
-                continue;
-            }
-
-            if (IsDocumentMarker(trimmed, "---"))
-            {
-                if (documentEnded || trailingFence >= 0)
-                {
-                    return text;
-                }
-
-                if (last.Count > 0)
-                {
-                    trailingFence = i;
-                }
-
-                continue;
-            }
-
-            if (documentEnded || trailingFence >= 0)
-            {
-                return text;
-            }
-
-            if (IsDocumentMarker(trimmed, "..."))
-            {
-                documentEnded = true;
-                continue;
-            }
-
-            int indent = line.Length - line.TrimStart(' ').Length;
-            if (indent < line.Length && char.IsWhiteSpace(line[indent]))
-            {
-                return text;
-            }
-
-            string currentIndentation = line[..indent];
-            indentation ??= currentIndentation;
-            int colon = line.IndexOf(':', indent);
-            if (currentIndentation != indentation || colon <= indent)
-            {
-                return text;
-            }
-
-            string key = line[indent..colon].TrimEnd();
-            if (key.Length == 0 || key.Any(static c =>
-                    !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_') ||
-                key.Equals("schema", StringComparison.OrdinalIgnoreCase))
-            {
-                return text;
-            }
-
-            string value = line[(colon + 1)..].TrimStart();
-            if (value.Length > 0 && value[0] is '[' or '{' or '|' or '>' or '!' or '&' or '*')
-            {
-                return text;
-            }
-
-            if (last.TryGetValue(key, out int previous))
-            {
-                lines[previous] = string.Empty;
-                changed = true;
-            }
-
-            last[key] = i;
-        }
-
-        // Legacy folder metadata allowed a closing --- fence, which YAML treats as a new document.
-        if (trailingFence >= 0 && last.Count > 0)
-        {
-            lines[trailingFence] = string.Empty;
-            changed = true;
-        }
-
-        legacyFlat = true;
-        return changed ? string.Join('\n', lines) : text;
-    }
-
-    private static bool IsDocumentMarker(string line, string marker) =>
-        line == marker ||
-        (line.StartsWith(marker, StringComparison.Ordinal) &&
-         line.Length > marker.Length &&
-         char.IsWhiteSpace(line[marker.Length]) &&
-         line[marker.Length..].TrimStart().StartsWith('#'));
 
     private static RepositoryMetadata ParseRepository(YamlNode node)
     {

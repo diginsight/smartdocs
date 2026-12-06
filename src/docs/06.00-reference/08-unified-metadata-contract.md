@@ -58,9 +58,9 @@ access:
 
 When the repository and content roots differ, put `repository` only at the repository root and put the `access` mapping at the content root. A subfolder can have its own navigation-only `metadata.yml`; the parent file's navigation values aren't inherited.
 
-Structured documents declare `schema: smartdocs-metadata/v1`. The supported version is exact; unknown versions, unknown versioned keys, duplicate mapping keys, and multiple aliases for the same navigation field are invalid. Versioned keys use their documented lowercase spellings. All files must be UTF-8 and no more than 65,536 bytes. A versioned file must contain one YAML mapping; even a trailing empty YAML document is invalid. Empty unversioned content means no overrides.
+Every metadata document must declare `schema: smartdocs-metadata/v1`. The supported version is exact; missing/unknown versions, unknown keys, duplicate mapping keys, and multiple aliases for the same navigation field are invalid. Keys use their documented lowercase spellings. All files must be UTF-8 and no more than 65,536 bytes. A file must contain one YAML mapping; even a trailing empty YAML document is invalid. Omit a file instead of supplying an empty or schema-less document.
 
-Unversioned flat navigation files remain supported, including the former optional surrounding `---` fences. Multiple nonempty YAML documents remain invalid. Simple flat files retain the old parser's ordering, invalid-value behavior, and literal scalar interpretation: for example, `label: Example # note` includes `# note` in the label, and `short: null` supplies the text `null`. They may carry scalar custom keys, except reserved access and repository names, which are excluded from the navigation projection and produce a warning. A structured `access` or `repository` section requires the versioned envelope. Review legacy scalar values and custom fields deliberately before switching to the strict versioned form.
+Unversioned flat navigation and separate access/repository carriers are retired. They are not read through a fallback parser. Recognition and conversion examples live in the [legacy conversion appendix](../11.00-appendix/02-legacy-metadata-conversion.md); article frontmatter is unaffected.
 
 ## 🧭 Navigation fields
 
@@ -107,7 +107,7 @@ The optional `internal_peer` mapping accepts the scalar or null fields below. Om
 
 The classification procedure resolves the configured environment variable first and then the relative path. Unknown mapping keys are invalid.
 
-The canonical root declaration takes precedence over the transitional `repository.metadata.yml` fallback. If both declare repository information, normalized values must agree; a conflict or read failure stops authoring. A nested directory cannot override classification.
+Only the canonical repository-root declaration is supported. There is no separate-carrier fallback. A nested directory cannot override classification. Preserve tool-specific authoring settings outside the SmartDocs metadata schema.
 
 ## 🔐 Space access policy
 
@@ -154,7 +154,7 @@ See [provider configuration](01-configuration-settings.md#siteauthorizationrolep
 |---|---|
 | Policy missing and `AccessFileRequired: false` | Apply the site and space floors |
 | Policy missing and `AccessFileRequired: true` | Hide the space |
-| Invalid or unreadable canonical root metadata, or selected invalid/unreadable legacy policy | Hide the space and log a diagnostic |
+| Invalid or unreadable canonical root metadata | Hide the space and log a diagnostic |
 | Valid policy | Evaluate its requirements together with the configured floors |
 | Unreadable source | Don't cache the failure as a successful absence; retry on a subsequent request |
 
@@ -164,27 +164,26 @@ The following configuration controls how the host selects and evaluates policies
 
 | Setting | Default | Effect |
 |---|---|---|
-| `Site:LegacyMetadataCompatibility` | `true` | Allows the legacy access carrier during migration; `false` avoids legacy access reads |
 | `Site:Spaces[]:AccessFileRequired` | `false` | Requires a valid logical access policy when `true`, not merely a navigation file |
 | `Site:Authorization:DefaultRequirement` | Empty | Adds a site-wide floor; only empty or `authenticated` is accepted |
 | `Site:Spaces[]:Access` | Empty | Adds a space-specific floor; only empty or `authenticated` is accepted |
 | `Site:Spaces[]:RoleScope` | Null | Selects matching scoped roles in addition to global roles; doesn't itself grant a permission or require a role |
-| `Diginsight:SmartCache:SmartDocs:Access` | `00:00:30` | Sets root metadata freshness for subsequent reads |
+| `Diginsight:SmartCache:SmartDocs:Access` | `31.00:00:00` | Sets the root metadata read tolerance; invalidation is authoritative |
 
 Run the same parser and publication checks from the repository root:
 
 ```powershell
-dotnet run --project eng\metadata-checks\MetadataChecks.csproj -c Debug -- test
+dotnet run --project eng\metadata-checks\MetadataChecks.csproj -c Debug -- test-metadata
 dotnet run --project eng\metadata-checks\MetadataChecks.csproj -c Debug -- validate-tree src\docs
 ```
 
-`validate-tree` rejects invalid canonical metadata, misplaced or invalid legacy access files, and conflicting root policies. It doesn't know each deployment's `AccessFileRequired` setting or prove that every external source has been migrated. Before validating and uploading the staged tree, the publish workflow checks the runner's .NET SDK and prepares the pinned upstream package releases used by the validator.
+`validate-tree` rejects invalid canonical metadata, retired carriers, noncanonical names, and nested access/repository declarations. Add `--require-access` for spaces configured with `AccessFileRequired`. The tool references this checkout's application projects. It does not prove that remote content has been migrated. The publisher runs this validation before uploading and validates downloaded metadata before adopting existing Blob content.
 
 ## ⚡ Loading and caching
 
-The host reads and parses a complete canonical file once into a shared snapshot per mounted scope and compatibility mode. Navigation receives a safe projection; authorization evaluates the policy from the same snapshot. A simple unversioned flat file also takes an in-memory legacy navigation pass to preserve its old behavior; it doesn't trigger another file read, YAML parse, or cache. A warm snapshot adds no physical read or YAML parse. One hundred concurrent cold callers on one host are coalesced in the regression harness. This isn't a global single-flight guarantee across hosts.
+The host reads and parses a complete canonical file once into a shared snapshot per mounted scope. Navigation receives a safe projection; authorization evaluates the policy from the same snapshot. There is one parser and no compatibility mode. The document and snapshot retain the explicit schema identifier for future versioning; unsupported versions are rejected. The strict snapshot namespace is `metadata-v3`, so old lenient snapshots cannot bypass validation. A warm snapshot adds no physical read or YAML parse. Cold fills are coalesced on one host, not globally across hosts.
 
-Content-root snapshots use `Diginsight:SmartCache:SmartDocs:Access`, 30 seconds by default, even when no access section exists. Ordinary folder snapshots use the structural freshness setting, five minutes by default. These are cache freshness bounds on subsequent reads, not a promise that an existing sign-in cookie receives newly assigned roles.
+Content-root snapshots use `Diginsight:SmartCache:SmartDocs:Access`, even when no access section exists. Ordinary folder snapshots use the structural freshness setting. Both default to a 31-day read tolerance, with invalidation providing the authoritative change signal. These are read tolerances, not a promise that an existing sign-in cookie receives newly assigned roles.
 
 Publish invalidation evicts affected content, navigation, and metadata branches. It also triggers role-filtered browser refreshes. The host doesn't watch content-store changes automatically, and a remote host can react only after it receives a companion event. After a relevant remote invalidation, a foreign-origin metadata snapshot is revalidated at the physical source to avoid accepting an older policy; this can reduce cross-host cache reuse.
 
@@ -192,34 +191,15 @@ For hub refresh filtering, a host computes a derived fingerprint of each visible
 
 ## 🔄 Migration and rollback
 
-1. Inventory every participating content root, including optional legacy policies and required-policy settings. Keep compatibility enabled for unknown sources.
-2. Move each root policy's `permissions`, `requires`, and `roles` under `access` in a versioned canonical file. Preserve existing navigation fields and validate the tree. Move repository classification only to the repository root.
-3. With `Site:LegacyMetadataCompatibility: true`—the default—the provider can read both carriers. A legacy-only policy is used with a warning; equivalent dual policies are accepted with a warning; conflicting, invalid, or unreadable selected sources fail closed. Compatibility may need an additional read and parse.
-4. Remove legacy files only after all participating policies have been converted and checked. Set `Site:LegacyMetadataCompatibility: false`, invalidate caches, and repeat behavior and acquisition checks. Canonical-only mode doesn't read legacy access files.
-5. To roll back to an old host, first restore both the legacy access and repository carriers **and the original navigation-only metadata**, along with matching configuration and cache state. An old host doesn't understand the unified policy or the new raw-metadata guard.
+Use the [legacy conversion appendix](../11.00-appendix/02-legacy-metadata-conversion.md) for all retired file shapes, literal-value pitfalls, policy/classification conversion, validation and rollback instructions.
 
-For example, migrate a sign-in-only legacy policy from an `access.metadata.yml`:
+Convert every participating source before deploying the strict host. Preserve effective policy and navigation, update authoring consumers, validate each physical content root, and publish with pruning to remove retired remote carriers. The former `Site:LegacyMetadataCompatibility` option has been removed; setting it cannot restore fallback behavior.
 
-```yaml
-schema: 1
-requires: [authenticated]
-```
-
-Place the equivalent policy under `access` in the same root's `metadata.yml`, retaining any navigation fields already there:
-
-```yaml
-schema: smartdocs-metadata/v1
-access:
-  requires: [authenticated]
-```
-
-Both files may coexist temporarily in compatibility mode when their normalized policies agree. A disagreement, invalid selected policy, or failed read closes the space; don't treat it as a migration success.
-
-Folder-level authorization and fleet-wide legacy-reader removal are separate future work. The original metadata-migration run covered anonymous behavior and one genuine signed-in session on the current parser. Later [provider validation](../90.00-issues/202611/20261110.01-authorization-support-custom/_validation/20261113.04-validation-sequence.md) exercised sequential Admin, Contributor, Reader, removal, and restoration on isolated role-protected fixtures; it didn't modify the real authenticated-only policies. Additional accounts, simultaneous different-role combinations, hosted application-token acceptance, and live distributed-service behavior aren't established by those local runs.
+Rollback means restoring a matched host/content/configuration revision, not placing old carriers beside a strict host. Local migration and automated checks do not establish hosted authentication or live distributed-service acceptance.
 
 ## 💡 Conclusion
 
-The canonical filename reduces authored carriers and the shared snapshot removes duplicate runtime acquisition. Scope boundaries, strict policy validation, and an explicit compatibility period keep the consolidation from silently expanding authorization semantics.
+The canonical filename and mandatory versioned format provide one metadata acquisition path. Scope boundaries, strict validation and pre-publication conversion preserve the separation between navigation, classification and authorization.
 
 ## 📚 References
 

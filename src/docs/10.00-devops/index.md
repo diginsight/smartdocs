@@ -45,6 +45,7 @@ Four GitHub Actions workflow definitions exist, numbered `00` to `03`. ^[devops-
 | [Learn Hub deployment](02-learn-hub-deployment.md) | The caller targeting the Learn environment |
 | [Docs site deployment](03-docs-site-deployment.md) | The caller targeting the docs environment |
 | [Publish content pipeline](04-publish-content-pipeline.md) | The workflow that uploads content and invalidates navigation |
+| [Keeping a private downstream in step](05-downstream-sync.md) | The tool that reports on and merges public changes into a private copy |
 
 ## 🧭 How the four workflows relate
 
