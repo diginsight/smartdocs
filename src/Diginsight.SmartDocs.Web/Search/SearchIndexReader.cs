@@ -5,13 +5,18 @@ namespace Diginsight.SmartDocs.Web.Search;
 
 public static class SearchIndexReader
 {
-    public static SearchHit[] Query(string path, SearchExpression expression, CancellationToken ct) =>
+    public static SearchHit[] Query(string path, SearchExpression expression, CancellationToken ct,
+        SearchContinuation? after = null, string spaceId = "", int limit = SearchResults.Limit) =>
         Read(path, ct, db =>
         {
             using var cmd = db.CreateCommand();
             cmd.CommandText = SearchSql.CommandText;
             cmd.Parameters.AddWithValue("$match", expression.Match);
             cmd.Parameters.AddWithValue("$exact", expression.Exact);
+            cmd.Parameters.AddWithValue("$afterTier", after?.Tier ?? -1);
+            cmd.Parameters.AddWithValue("$afterRank", after?.Rank ?? 0);
+            cmd.Parameters.AddWithValue("$afterInclusive", after is not null && string.CompareOrdinal(spaceId, after.SpaceId) > 0 ? 1 : 0);
+            cmd.Parameters.AddWithValue("$limit", limit);
             using var rows = cmd.ExecuteReader();
             var hits = new List<SearchHit>();
             while (rows.Read())
@@ -19,7 +24,7 @@ public static class SearchIndexReader
                 ct.ThrowIfCancellationRequested();
                 hits.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2),
                     rows.IsDBNull(3) ? null : rows.GetString(3), rows.IsDBNull(4) ? null : rows.GetString(4),
-                    rows.GetString(5), rows.GetInt32(6), rows.GetInt32(7), rows.GetDouble(8)));
+                    rows.GetString(5), rows.GetInt32(6), rows.GetInt32(7), rows.GetDouble(8), rows.GetInt32(9)));
             }
             return hits.ToArray();
         });

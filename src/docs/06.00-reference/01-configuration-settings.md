@@ -201,6 +201,9 @@ Concurrency tiers used by the parallel service. ^[configuration-12]
 | `ConsoleEnabled` | `true` ^[configuration-15] |
 | `DebugEnabled` | `false` ^[configuration-15] |
 | `Log4NetEnabled` | `true` ^[configuration-15] |
+| `DocumentRetrievalEnabled` | not declared (off by default); requires `OpenTelemetry:EnableTraces` |
+
+`Observability:DocumentRetrievalEnabled` switches on the `Smartdocs.Document.Retrieve` activity of the `Diginsight.SmartDocs.Documents` source, which records one trace per document retrieval with the failure codes `SOURCE_READ_FAILED`, `RENDER_FAILED`, `SERIALIZE_FAILED` and `DOCUMENT_RETRIEVAL_FAILED`. Host startup fails with an `InvalidOperationException` when the switch is on and traces are off. The Azure Monitor connection string falls back to `APPLICATIONINSIGHTS_CONNECTION_STRING`, and a warning is logged when neither is set. The deployed overlay of an operating repository decides whether to enable it.
 
 The log4net sink writes to `%USERPROFILE%\LogFiles\Diginsight\Diginsight.SmartDocs.Web.<date>.log`. ^[environment-13]
 
@@ -249,7 +252,7 @@ The composition root, for every service registration decision it makes. ^[code-0
 
 ## 🕳️ Open questions
 
-> **Not established**: the navigation warm-up, listing-probe and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
+> **Not established**: the navigation warm-up, listing-probe and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`, `Observability:DocumentRetrievalEnabled`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
 
 > **Not established**: no consumer of `AzureKeyVault:Uri` was found in this repository. The key is declared, empty, in the settings file; the source tree was searched for `AzureKeyVault`, `SecretClient` and key-vault configuration extensions and none appeared. It may be consumed by the external Diginsight configuration extension, which was not read. ^[gap]
 

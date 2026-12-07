@@ -50,7 +50,15 @@ public sealed class BlobRevisionCoordinator(
     }
 
     internal bool IsCurrent(string spaceId, string revision) =>
-        states.TryGetValue(spaceId, out State? state) && Volatile.Read(ref state.VerifiedRevision) == revision;
+        states.TryGetValue(spaceId, out State? state) && Volatile.Read(ref state.Verified)?.Revision == revision;
+
+    /// <summary>
+    /// The storage layout the verified <paramref name="revision"/> was published in, or null when that
+    /// revision is no longer the verified one. Reserved objects of a revision are never read across layouts.
+    /// </summary>
+    internal StorageLayout? LayoutOf(string spaceId, string revision) =>
+        states.TryGetValue(spaceId, out State? state) && Volatile.Read(ref state.Verified) is { } verified &&
+        verified.Revision == revision ? verified.Layout : null;
 
     public string? CurrentVersion(string path)
     {
@@ -93,16 +101,23 @@ public sealed class BlobRevisionCoordinator(
         try
         {
             var source = (BlobContentSource)content.Get(space.Id).Source;
-            (BlobPublication publication, ETag etag) =
-                await BlobPublication.ReadAsync(source.Container, state.ETag, state.LastRead, ct);
+            (BlobPublication publication, ETag etag, StorageLayout layout) =
+                await BlobPublication.ReadAsync(source.Container, state.Layout, state.ETag, state.LastRead, ct);
+            if (layout != state.Layout && state.Layout is not null)
+            {
+                logger.LogInformation("Space {SpaceId} publication moved from the {From} to the {To} storage layout",
+                    space.Id, state.Layout.Name, layout.Name);
+            }
             state.ETag = etag;
             state.LastRead = publication;
+            state.Layout = layout;
             if (publication.State != "ready")
             {
-                Volatile.Write(ref state.VerifiedRevision, null);
+                Volatile.Write(ref state.Verified, null);
                 throw new BlobPublicationUnavailableException("A Blob publication is incomplete.");
             }
-            Volatile.Write(ref state.VerifiedRevision, publication.Revision);
+            source.Layout = layout;
+            Volatile.Write(ref state.Verified, new Verified(publication.Revision, layout));
             if (publication.Revision == state.AppliedRevision) return publication.Revision;
 
             string mount = space.NormalizedRouteBase.Trim('/');
@@ -141,7 +156,7 @@ public sealed class BlobRevisionCoordinator(
         }
         catch (Exception ex) when (ex is RequestFailedException or JsonException or IOException)
         {
-            Volatile.Write(ref state.VerifiedRevision, null);
+            Volatile.Write(ref state.Verified, null);
             logger.LogWarning(ex, "Cannot verify Blob publication for space {SpaceId}; cached answers are unavailable", space.Id);
             throw new BlobPublicationUnavailableException("Content publication could not be verified.", ex);
         }
@@ -158,8 +173,11 @@ public sealed class BlobRevisionCoordinator(
         public long Sequence;
         public string? BaseRevision;
         public string? AppliedRevision;
-        public string? VerifiedRevision;
+        public Verified? Verified;
         public ETag? ETag;
         public BlobPublication? LastRead;
+        public StorageLayout? Layout;
     }
+
+    private sealed record Verified(string Revision, StorageLayout Layout);
 }

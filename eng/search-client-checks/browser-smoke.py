@@ -71,6 +71,19 @@ def check_browser(base, work):
         box.fill("oscillator")
         expect(link).to_be_visible()
         assert before == traffic(), "Warm scoped input made a server request."
+        box.fill("paginationprobe")
+        expect(status).to_have_text("Showing 20 matching articles.")
+        more = dialog.get_by_role("button", name="Show more", exact=True)
+        more.click()
+        expect(status).to_have_text("Showing 40 matching articles.")
+        more.click()
+        expect(status).to_have_text("45 matching articles.")
+        expect(more).not_to_be_visible()
+        routes = dialog.locator(".search-title").evaluate_all("(links) => links.map(a=>a.getAttribute('href'))")
+        assert len(routes) == len(set(routes)) == 45, routes
+        assert before == traffic(), "Local paging made a server request."
+        box.fill("oscillator")
+        expect(link).to_be_visible()
         entries = page.evaluate("performance.getEntriesByType('resource').map(e=>[e.name,e.encodedBodySize])")
         entries += page.workers[0].evaluate("performance.getEntriesByType('resource').map(e=>[e.name,e.encodedBodySize])")
         cold = {u: size for u, size in entries if any(k in u for k in ("/js/search-", "/sqlite3.", "/_search/index/"))}
@@ -111,6 +124,21 @@ def check_browser(base, work):
         expect(status).to_contain_text("Searched on the server.", timeout=15000)
         assert traffic()[before:] == ["/_search/manifest", "/_search/query"], traffic()[before:]
         assert len(page.workers) == 0
+        box.fill("paginationprobe")
+        expect(status).to_have_text("Showing 20 matching articles. Searched on the server.")
+        page.route("**/_search/query", lambda route: route.fulfill(status=409), times=1)
+        before = len(traffic())
+        more.click()
+        expect(more).to_be_enabled()
+        expect(status).to_have_text("Showing 20 matching articles. Searched on the server.")
+        assert traffic()[before:].count("/_search/query") == 2, "A stale continuation must restart the search once."
+        more.click()
+        expect(status).to_have_text("Showing 40 matching articles. Searched on the server.")
+        more.click()
+        expect(status).to_have_text("45 matching articles. Searched on the server.")
+        expect(more).not_to_be_visible()
+        routes = dialog.locator(".search-title").evaluate_all("(links) => links.map(a=>a.getAttribute('href'))")
+        assert len(routes) == len(set(routes)) == 45, routes
         box.press("Escape")
         expect(dialog).not_to_be_visible()
         page.evaluate("delete navigator.connection")
@@ -124,7 +152,8 @@ def check_browser(base, work):
             {cache:'no-store'})).status === 404""", timeout=12000, polling=400)
         expect(link).not_to_be_visible(timeout=12000)
         print("PASS: no startup/empty search traffic, real worker, warm local input, section links/history, "
-              "one federated request, slow-connection server fallback, focus restoration and public-to-private revocation.")
+              "one federated request, three-page local/server search, stale-cursor restart, slow-connection server fallback, "
+              "focus restoration and public-to-private revocation.")
 
 
 def check_disabled(base):
@@ -312,6 +341,7 @@ def main():
             "manual/instrument.md": "# Instrument specifications\n\n## Calibrate the sensor {#calibration-port}\n\nAttach the lavender oscillator.",
             "guide/index.md": "# Operator guide\n\n## Troubleshooting\n\nCheck the oscillator.",
         }
+        inputs.update({f"manual/page-{i:02d}.md": f"# Paging example {i}\n\npaginationprobe." for i in range(45)})
         for name, text in inputs.items():
             file = work / name
             file.parent.mkdir(exist_ok=True)

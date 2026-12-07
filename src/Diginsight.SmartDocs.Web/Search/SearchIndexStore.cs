@@ -19,7 +19,7 @@ namespace Diginsight.SmartDocs.Web.Search;
 public interface ISearchIndexStore
 {
     Task<SearchIndexLease?> OpenAsync(SpaceOptions space, CancellationToken ct);
-    Task<SearchHit[]> QueryAsync(SearchIndexLease lease, SearchExpression expression, CancellationToken ct);
+    Task<SearchHit[]> QueryAsync(SearchIndexLease lease, SearchExpression expression, CancellationToken ct, SearchContinuation? after = null);
     string? FileStamp(SpaceOptions space);
     bool IsCurrent(SpaceOptions space, string revision);
 }
@@ -42,7 +42,6 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
     IHostApplicationLifetime lifetime, TimeProvider clock, ILogger<SearchIndexStore> logger,
     FileSystemWatchState watchers) : ISearchIndexStore, IAsyncDisposable
 {
-    private const string Prefix = "_smartdocs/search/v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, Slot> slots = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim writer = new(1);
@@ -87,10 +86,10 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
 
     public bool IsCurrent(SpaceOptions space, string revision) => Current(space, revision);
 
-    public async Task<SearchHit[]> QueryAsync(SearchIndexLease lease, SearchExpression expression, CancellationToken ct)
+    public async Task<SearchHit[]> QueryAsync(SearchIndexLease lease, SearchExpression expression, CancellationToken ct, SearchContinuation? after = null)
     {
         await readers.WaitAsync(ct);
-        try { return SearchIndexReader.Query(lease.DatabasePath, expression, ct); }
+        try { return SearchIndexReader.Query(lease.DatabasePath, expression, ct, after, lease.Space.Id, SearchResults.Limit + 1); }
         finally { readers.Release(); }
     }
 
@@ -118,7 +117,10 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
                 spaces.Prefixed.Select(s => s.NormalizedRouteBase).ToArray(), site.AssetFolders.ToArray());
             long limit = site.Search.MaxIndexBytes;
             BlobContentSource? blob = content.Get(space.Id).Source as BlobContentSource;
-            SearchArtifact? artifact = blob is null ? null : await ReadManifestAsync(blob.Container, revision, settings, limit, ct);
+            // The search objects of a revision live in the layout its marker was read from.
+            StorageLayout? layout = blob is null ? null : revisions.LayoutOf(space.Id, revision);
+            if (blob is not null && layout is null) return;
+            SearchArtifact? artifact = blob is null ? null : await ReadManifestAsync(blob.Container, layout!, revision, settings, limit, ct);
             // Reserve peak scratch space (SQLite compaction / compressed + decoded file). Only one fill owns it.
             long scratch = artifact is null ? limit * 3 : artifact.DecodedBytes + artifact.EncodedBytes;
             lock (gate)
@@ -145,7 +147,7 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
             }
             else
             {
-                await MaterializeAsync(blob.Container, artifact!, stage, ct);
+                await MaterializeAsync(blob.Container, layout!, artifact!, stage, ct);
             }
             Validate(artifact!, settings, limit);
             ct.ThrowIfCancellationRequested();
@@ -173,10 +175,10 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
         }
     }
 
-    private static async Task<SearchArtifact> ReadManifestAsync(BlobContainerClient container, string revision,
-        SearchBuildSettings settings, long limit, CancellationToken ct)
+    private static async Task<SearchArtifact> ReadManifestAsync(BlobContainerClient container, StorageLayout layout,
+        string revision, SearchBuildSettings settings, long limit, CancellationToken ct)
     {
-        BlobDownloadStreamingResult download = (await container.GetBlobClient($"{Prefix}/revisions/{revision}/manifest.json")
+        BlobDownloadStreamingResult download = (await container.GetBlobClient($"{layout.SearchPrefix}/revisions/{revision}/manifest.json")
             .DownloadStreamingAsync(cancellationToken: ct)).Value;
         await using Stream input = download.Content;
         if (download.Details.ContentLength is <= 0 or > 16384) throw new InvalidDataException("Invalid search manifest length.");
@@ -197,10 +199,11 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
             throw new InvalidDataException("Incompatible search artifact.");
     }
 
-    private static async Task MaterializeAsync(BlobContainerClient container, SearchArtifact artifact, string stage, CancellationToken ct)
+    private static async Task MaterializeAsync(BlobContainerClient container, StorageLayout layout, SearchArtifact artifact,
+        string stage, CancellationToken ct)
     {
         string database = Path.Combine(stage, "index.sqlite");
-        BlobDownloadStreamingResult download = (await container.GetBlobClient($"{Prefix}/objects/{artifact.Sha256}.sqlite.gz")
+        BlobDownloadStreamingResult download = (await container.GetBlobClient($"{layout.SearchPrefix}/objects/{artifact.Sha256}.sqlite.gz")
             .DownloadStreamingAsync(cancellationToken: ct)).Value;
         await using Stream input = download.Content;
         if (download.Details.ContentLength != artifact.EncodedBytes) throw new InvalidDataException("Search object length mismatch.");

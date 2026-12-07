@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
@@ -11,6 +12,7 @@ using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Endpoints;
 using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Navigation;
+using Diginsight.SmartDocs.Web.Search;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Search;
 using Diginsight.SmartDocs.Web.Shared.Sites;
@@ -18,6 +20,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -43,6 +46,9 @@ internal static class SearchHostChecks
             string folder = Directory.CreateDirectory(Path.Combine(root, id)).FullName;
             File.WriteAllText(Path.Combine(folder, "metadata.yml"), policy);
             File.WriteAllText(Path.Combine(folder, "start.md"), $"# {id} manual\n\n## Ports\n\nCommissioning {id}needle.");
+            if (id is "open" or "alpha" or "beta")
+                for (int i = 0; i < 12; i++)
+                    File.WriteAllText(Path.Combine(folder, $"page-{i:D2}.md"), $"# Pagingfixture\n\nEntry {i}.");
             var space = new SpaceOptions { Id = id, RouteBase = "/" + id, Source = "FileSystem",
                 FileSystem = new() { RootPath = folder }, Search = new() { ImmutableFileSystem = immutable } };
             site.Spaces.Add(space);
@@ -50,7 +56,7 @@ internal static class SearchHostChecks
         }
         SpaceOptions open = Space("open", publicPolicy);
         Space("alpha", Policy("Blue"));
-        Space("beta", Policy("Green"));
+        SpaceOptions beta = Space("beta", Policy("Green"));
         SpaceOptions cold = Space("cold", Policy("Blue"), immutable: false);
         var registry = new SpaceRegistry(site.Spaces);
         var physical = new SpaceContentRegistry(site.Spaces.Select(s =>
@@ -65,6 +71,10 @@ internal static class SearchHostChecks
         b.WebHost.UseUrls("http://127.0.0.1:0");
         b.Logging.ClearProviders();
         b.Services.AddSearch();
+        b.Services.AddSingleton<SearchIndexStore>();
+        b.Services.AddSingleton<ObservedSearchIndexStore>();
+        b.Services.Replace(ServiceDescriptor.Singleton<ISearchIndexStore>(
+            services => services.GetRequiredService<ObservedSearchIndexStore>()));
         b.Services.AddHttpContextAccessor();
         b.Services.AddSingleton(TimeProvider.System);
         b.Services.AddSingleton(site);
@@ -104,8 +114,9 @@ internal static class SearchHostChecks
         client.DefaultRequestHeaders.Add("Fixture-Key", fixtureKey);
         client.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip");
         var tracker = app.Services.GetRequiredService<MetadataInvalidationTracker>();
-        Task<HttpResponseMessage> Query(string? id, string text) => client.PostAsJsonAsync("/_search/query",
-            new SearchQueryRequest(id is null ? "all-visible" : "space", id, text));
+        var observed = app.Services.GetRequiredService<ObservedSearchIndexStore>();
+        Task<HttpResponseMessage> Query(string? id, string text, SearchContinuation? after = null) => client.PostAsJsonAsync("/_search/query",
+            new SearchQueryRequest(id is null ? "all-visible" : "space", id, text, after));
         static async Task<T> Json<T>(HttpResponseMessage res) =>
             (await res.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<T>()) ?? throw new IOException("Missing response.");
         async Task<HttpResponseMessage> Ready(string id)
@@ -145,6 +156,7 @@ internal static class SearchHostChecks
         var guest = await Json<SearchQueryResponse>(await Query(null, "commissioning"));
         Assert(guest.Complete && guest.Articles.Select(a => a.SpaceId).SequenceEqual(["open"]) &&
             guest.Articles[0].Matches[0].Href == "/open/start#ports", "Anonymous federation reveals only the matching public section.");
+        observed.AssertAccess(["open"], ["open"]);
         foreach (var (role, allowed, denied) in new[] { ("Blue", "alpha", "beta"), ("Green", "beta", "alpha") })
         {
             Role(role);
@@ -153,17 +165,55 @@ internal static class SearchHostChecks
             var results = await Json<SearchQueryResponse>(await Query(null, "commissioning"));
             Assert(results.Complete == (role == "Green") && results.Articles.Select(a => a.SpaceId).ToHashSet().SetEquals(["open", allowed]),
                 "A reader sees only their role's space, plus public. Only authorized unready spaces affect completeness.");
+            observed.AssertAccess(role == "Blue" ? ["open", allowed, "cold"] : ["open", allowed], ["open", allowed]);
             var missing = await Query("missing", "commissioning");
             var hidden = await Query(denied, "commissioning");
             Assert(hidden.StatusCode == HttpStatusCode.NotFound && hidden.StatusCode == missing.StatusCode &&
                 await hidden.Content.ReadAsStringAsync() == await missing.Content.ReadAsStringAsync() &&
                 hidden.Headers.CacheControl?.NoStore == true && hidden.Headers.ETag is null, "Hidden and unknown responses are identical.");
+            foreach (string path in new[] { "/_search/manifest?space=" + denied,
+                $"/_search/index/{denied}/{privateManifest.Revision}/{local.Sha256}" })
+            {
+                using var forbidden = new HttpRequestMessage(HttpMethod.Get, path);
+                forbidden.Headers.TryAddWithoutValidation("If-None-Match", "*");
+                using var response = await client.SendAsync(forbidden);
+                Assert(response.StatusCode == HttpStatusCode.NotFound && response.Headers.ETag is null &&
+                    response.Headers.CacheControl?.NoStore == true,
+                    "Forbidden manifest and index requests cannot disclose validators or download bytes.");
+            }
+            observed.AssertAccess([], []);
         }
+        var pageOne = await Json<SearchQueryResponse>(await Query(null, "pagingfixture"));
+        Assert(pageOne.Complete && pageOne.Articles.Length == 20 && pageOne.Continuation is not null,
+            "Federated search advertises a continuation when authorized matches exceed one page.");
+        observed.AssertAccess(["open", "beta"], ["open", "beta"]);
+        var pageTwo = await Json<SearchQueryResponse>(await Query(null, "pagingfixture", pageOne.Continuation));
+        var allPages = pageOne.Articles.Concat(pageTwo.Articles).ToArray();
+        Assert(pageTwo.Complete && pageTwo.Articles.Length == 4 && pageTwo.Continuation is null &&
+            allPages.Select(a => a.Href).Distinct().Count() == 24 &&
+            allPages.Select(a => a.SpaceId).ToHashSet().SetEquals(["open", "beta"]),
+            "Federated continuations preserve tied ranks across spaces without duplicates, omissions or forbidden hits.");
+        observed.AssertAccess(["open", "beta"], ["open", "beta"]);
+        Assert((await Query(null, "commissioning", pageOne.Continuation)).StatusCode == HttpStatusCode.Conflict,
+            "A continuation is bound to the original search expression.");
+        observed.AssertAccess(["open", "beta"], ["open", "beta"]);
+        Assert((await Query(null, "pagingfixture", pageOne.Continuation! with { Rank = 0 })).StatusCode == HttpStatusCode.BadRequest,
+            "Invalid continuation positions are rejected before opening any index.");
+        observed.AssertAccess([], []);
+        await Task.Delay(TimeSpan.FromSeconds(5)); // Refill the production token bucket before independent lifecycle checks.
         Role("Blue");
         var unavailable = await Query(cold.Id, "commissioning");
         Assert(unavailable.StatusCode == HttpStatusCode.ServiceUnavailable && unavailable.Headers.RetryAfter is not null,
             "A visible unverified space is not an empty search.");
+        observed.AssertAccess(["cold"], []);
         Role(null);
+        Assert((await Query(null, "pagingfixture", pageOne.Continuation)).StatusCode == HttpStatusCode.Conflict,
+            "A continuation from a different reader cannot append to the old authorized result set.");
+        observed.AssertAccess(["open"], ["open"]);
+        var signedOut = await Json<SearchQueryResponse>(await Query(null, "commissioning"));
+        Assert(signedOut.Complete && signedOut.Articles.Select(a => a.SpaceId).SequenceEqual(["open"]),
+            "Signing out cannot reuse another reader's warm private indexes or results.");
+        observed.AssertAccess(["open"], ["open"]);
         File.WriteAllText(Path.Combine(open.FileSystem.RootPath, "metadata.yml"), Policy("Green"));
         tracker.Invalidate(new("open/metadata.yml"));
         using var oldFile = new HttpRequestMessage(HttpMethod.Get, local.IndexUrl);
@@ -171,6 +221,7 @@ internal static class SearchHostChecks
         var revoked = await client.SendAsync(oldFile);
         Assert(revoked.StatusCode == HttpStatusCode.NotFound && revoked.Headers.ETag is null &&
             (await Query(null, "commissioning")).StatusCode == HttpStatusCode.NoContent, "Revoked guest gets neither bytes, 304 nor hidden counts.");
+        observed.AssertAccess([], []);
         Role("Green");
         Assert((await client.GetAsync(local.IndexUrl)).StatusCode == HttpStatusCode.NotFound, "A permitted private reader cannot reuse a public download.");
         string article = Path.Combine(open.FileSystem.RootPath, "start.md");
@@ -178,6 +229,9 @@ internal static class SearchHostChecks
         File.WriteAllText(Path.Combine(open.FileSystem.RootPath, "moved.md"), "# New\n\n## Safety\n\nreplacementword");
         tracker.Invalidate(new ContentPathInvalidationRule(["open/start.md", "open/moved.md"]));
         await Ready("open");
+        Assert((await Query(null, "pagingfixture", pageOne.Continuation)).StatusCode == HttpStatusCode.Conflict,
+            "A changed content generation cannot reuse the old continuation.");
+        observed.AssertAccess(["open", "beta"], ["open", "beta"]);
         var moved = await Json<SearchQueryResponse>(await Query("open", "replacementword"));
         Assert(moved.Articles.Single().Matches.Single().Href == "/open/moved#safety" &&
             (await Json<SearchQueryResponse>(await Query("open", "openneedle"))).Articles.Length == 0,
@@ -196,6 +250,16 @@ internal static class SearchHostChecks
         Assert((await Json<SearchQueryResponse>(await Query("open", "addedword"))).Articles.Length == 0,
             "A deleted article cannot survive in a previous generation.");
         Assert((await Query("open", new string('z', 129))).StatusCode == HttpStatusCode.BadRequest, "Oversized queries are rejected.");
+        observed.AssertAccess(["open"], ["open"]);
+        File.WriteAllText(Path.Combine(beta.FileSystem.RootPath, "metadata.yml"), "schema: unsupported\naccess: {}");
+        tracker.Invalidate(new("beta/metadata.yml"));
+        Assert((await Query("beta", "commissioning")).StatusCode == HttpStatusCode.NotFound,
+            "An invalid access policy denies a reader who could previously search the cached space.");
+        observed.AssertAccess([], []);
+        var unresolved = await Json<SearchQueryResponse>(await Query(null, "commissioning"));
+        Assert(unresolved.Complete && unresolved.Articles.Length == 0,
+            "An unresolvable policy contributes neither matches nor a partial-results signal.");
+        observed.AssertAccess(["open"], ["open"]);
         var spec = await client.GetStringAsync("/_search/openapi/search.json");
         Assert(spec.Contains("/_search/query") && spec.Contains("/_search/index/"), "Search OpenAPI documents the implemented API.");
         bool limited = false;
@@ -208,6 +272,38 @@ internal static class SearchHostChecks
         Assert(limited, "Burst traffic is throttled with a private retryable response.");
         await SearchStorageChecks.RunAsync(app.Services, root);
         await app.StopAsync();
+        Console.WriteLine("PASS: authorization precedes index opens and queries for anonymous/disjoint readers, forbidden requests, sign-out and invalid policies.");
         Console.WriteLine("PASS: guarded search HTTP, two disjoint readers, revocation, generation updates, federation and OpenAPI.");
+    }
+
+    private sealed class ObservedSearchIndexStore(SearchIndexStore inner) : ISearchIndexStore
+    {
+        private readonly ConcurrentQueue<string> opened = new();
+        private readonly ConcurrentQueue<string> queried = new();
+
+        public Task<SearchIndexLease?> OpenAsync(SpaceOptions space, CancellationToken ct)
+        {
+            opened.Enqueue(space.Id);
+            return inner.OpenAsync(space, ct);
+        }
+
+        public Task<SearchHit[]> QueryAsync(SearchIndexLease lease, SearchExpression expression, CancellationToken ct, SearchContinuation? after = null)
+        {
+            queried.Enqueue(lease.Space.Id);
+            return inner.QueryAsync(lease, expression, ct, after);
+        }
+
+        public string? FileStamp(SpaceOptions space) => inner.FileStamp(space);
+        public bool IsCurrent(SpaceOptions space, string revision) => inner.IsCurrent(space, revision);
+
+        public void AssertAccess(string[] expectedOpened, string[] expectedQueried)
+        {
+            Assert(opened.ToHashSet(StringComparer.Ordinal).SetEquals(expectedOpened),
+                $"Only authorized indexes may be opened. Expected [{string.Join(", ", expectedOpened)}]; observed [{string.Join(", ", opened)}].");
+            Assert(queried.ToHashSet(StringComparer.Ordinal).SetEquals(expectedQueried),
+                $"Only authorized indexes may be queried, before ranking and merging. Expected [{string.Join(", ", expectedQueried)}]; observed [{string.Join(", ", queried)}].");
+            opened.Clear();
+            queried.Clear();
+        }
     }
 }

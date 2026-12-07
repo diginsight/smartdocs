@@ -52,6 +52,12 @@
                         </li>
                     }
                 </ol>
+                @if (_continuation is not null)
+                {
+                    <button class="search-retry" type="button" disabled="@_loadingMore" @onclick="LoadMore">
+                        @(_loadingMore ? "Loading more…" : "Show more")
+                    </button>
+                }
             }
         </div>
     </dialog>

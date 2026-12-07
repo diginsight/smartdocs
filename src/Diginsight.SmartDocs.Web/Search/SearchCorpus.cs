@@ -171,7 +171,7 @@ internal sealed class SearchCorpus
         }
     }
 
-    internal IEnumerable<(string Key, string Mounted, string Full, string Route, string Breadcrumb, string Fallback)> Articles(Action<string> warn, CancellationToken ct)
+    internal IEnumerable<(string Key, string Mounted, string Full, string Route, string Breadcrumb, string Fallback, SortTuple[] NavPath)> Articles(Action<string> warn, CancellationToken ct)
     {
         foreach (string key in keys.Order(StringComparer.Ordinal))
         {
@@ -179,6 +179,7 @@ internal sealed class SearchCorpus
             if (NavRules.IsExcludedName(Path.GetFileName(key))) continue;
             string folder = Folder(key);
             var crumbs = new List<string>();
+            var navPath = new List<SortTuple>();
             bool hidden = folders.GetValueOrDefault("")?.Hidden == true;
             string prefix = "";
             foreach (string segment in folder.Split('/', StringSplitOptions.RemoveEmptyEntries))
@@ -187,7 +188,13 @@ internal sealed class SearchCorpus
                 FolderMeta? meta = folders.GetValueOrDefault(prefix);
                 hidden |= meta?.Hidden == true;
                 crumbs.Add(meta?.Label ?? NavRules.Label(segment));
+                // The same sibling key the menu sorts by: a folder's metadata order, else its name.
+                navPath.Add(meta?.Order is double order
+                    ? new SortTuple(0, order, segment.ToLowerInvariant())
+                    : NavRules.SortKey(segment));
             }
+            // An index/readme page is its folder's own link, ahead of the folder's children.
+            navPath.Add(NavRules.IsIndexName(key) ? new SortTuple(-1, 0, string.Empty) : NavRules.SortKey(Path.GetFileName(key)));
             if (hidden) continue;
             if (key.EndsWith(".qmd", StringComparison.OrdinalIgnoreCase))
             {
@@ -204,8 +211,21 @@ internal sealed class SearchCorpus
             bool collapsed = normalChildren.GetValueOrDefault(folder) == 1 && !hasSubfolder.Contains(folder);
             string fallback = (NavRules.IsIndexName(key) || collapsed) && crumbs.Count != 0
                 ? crumbs[^1] : NavRules.Label(Path.GetFileNameWithoutExtension(key));
-            yield return (key, SpaceRegistry.ToRoute(current, key).Trim('/'), full, route, string.Join(" › ", crumbs), fallback);
+            yield return (key, SpaceRegistry.ToRoute(current, key).Trim('/'), full, route, string.Join(" › ", crumbs), fallback, navPath.ToArray());
         }
+    }
+
+    /// <summary>Depth-first menu order: compare sibling keys level by level, as the menu sorts each level.</summary>
+    internal static int CompareNavPaths(SortTuple[] x, SortTuple[] y)
+    {
+        for (int i = 0; i < Math.Min(x.Length, y.Length); i++)
+        {
+            int c = x[i].Group.CompareTo(y[i].Group);
+            if (c == 0) c = x[i].Num.CompareTo(y[i].Num);
+            if (c == 0) c = string.CompareOrdinal(x[i].Text, y[i].Text);
+            if (c != 0) return c;
+        }
+        return x.Length.CompareTo(y.Length);
     }
 
     private static IEnumerable<string> Routes(string key)

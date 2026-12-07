@@ -90,20 +90,24 @@ internal static class PrerenderChecks
                !RenderedArtifacts.IsValidPipelineId("") && !RenderedArtifacts.IsValidPipelineId(null) &&
                !RenderedArtifacts.IsValidPipelineId("a/b") && !RenderedArtifacts.IsValidPipelineId(".hidden"),
             "A pipeline id must be usable as a single folder name.");
-        Assert(RenderedArtifacts.PathFor("sub/a.md", "p1") == ".render/p1/sub/a.md.render", "Stored renderings mirror source paths.");
+        Assert(RenderedArtifacts.PathFor("sub/a.md", "p1") == ".smartdocs/render/p1/sub/a.md.render" &&
+               RenderedArtifacts.PathFor("sub/a.md", "p1", StorageLayout.Legacy) == ".render/p1/sub/a.md.render", "Stored renderings mirror source paths.");
         Assert(RenderedArtifacts.PathFor("../a.md", "p1") is null && RenderedArtifacts.PathFor(".render/p1/a.md", "p1") is null &&
+               RenderedArtifacts.PathFor(".smartdocs/render/p1/a.md", "p1") is null &&
                RenderedArtifacts.PathFor("a.md", "../p1") is null && RenderedArtifacts.PathFor("", "p1") is null,
             "Keys that could escape or address the reserved folder have no stored rendering.");
 
         foreach (string key in new[]
         {
             ".render/p1/a.md.render", "docs/.render/p1/a.md.render", "docs/.RENDER/x.md", ".render./x.md", ".render /x.md",
-            "docs/_smartdocs/x.md",
+            "docs/_smartdocs/x.md", ".smartdocs/revision.json", ".smartdocs/render/p1/a.md.render", "docs/.smartdocs/x.md",
+            ".SMARTDOCS/x.md", ".smartdocs./x.md", ".smartdocs /x.md", "_smartdocs/search/v1/x.md",
         })
         {
             Assert(!ContentKeyGuard.IsSafe(key), $"The reserved folders are never content: {key}");
         }
-        Assert(ContentKeyGuard.IsSafe("docs/rendering/a.md") && ContentKeyGuard.IsSafe("docs/.render-notes/a.md"),
+        Assert(ContentKeyGuard.IsSafe("docs/rendering/a.md") && ContentKeyGuard.IsSafe("docs/.render-notes/a.md") &&
+               ContentKeyGuard.IsSafe("docs/smartdocs/a.md") && ContentKeyGuard.IsSafe("docs/.smartdocs-notes/a.md"),
             "Ordinary names stay readable.");
 
         var header = new RenderedArtifactHeader(
@@ -367,17 +371,17 @@ internal static class PrerenderChecks
             Assert(await source.TryWriteArtifactAsync("a.md", "p1", artifact, null), "A rendering is stored create-only.");
             Assert(!await source.TryWriteArtifactAsync("a.md", "p1", "other"u8.ToArray(), null), "A create-only write never overwrites.");
             ContentValidationResult read = await source.ReadArtifactAsync("a.md", "p1", null);
-            Assert(read.Content!.Bytes.SequenceEqual(artifact) && File.Exists(Path.Combine(root, ".render", "p1", "a.md.render")),
+            Assert(read.Content!.Bytes.SequenceEqual(artifact) && File.Exists(Path.Combine(root, ".smartdocs", "render", "p1", "a.md.render")),
                 "The rendering lives under the reserved root folder, mirroring the source path.");
             Assert((await source.ReadArtifactAsync("a.md", "p1", read.Content.ETag)).NotModified, "A matching version reads as unchanged.");
             Assert(!await source.TryWriteArtifactAsync("a.md", "p1", "x"u8.ToArray(), "\"WRONG\""), "A replacement of another version is rejected.");
             Assert(await source.TryWriteArtifactAsync("a.md", "p1", "artifact-2"u8.ToArray(), read.Content.ETag), "The held version is replaced.");
             Assert(!await source.TryWriteArtifactAsync("sub/none.md", "p1", "x"u8.ToArray(), "\"E\""), "A replacement needs something to replace.");
             Assert(await source.TryWriteArtifactAsync("sub/b.md", "p1", artifact, null) &&
-                   File.Exists(Path.Combine(root, ".render", "p1", "sub", "b.md.render")), "Nested folders are created.");
+                   File.Exists(Path.Combine(root, ".smartdocs", "render", "p1", "sub", "b.md.render")), "Nested folders are created.");
             Assert(!Directory.EnumerateFiles(root, "*.tmp", SearchOption.AllDirectories).Any(), "No temporary file is left behind.");
 
-            foreach (string key in new[] { "../a.md", "sub/../../a.md", ".render/p1/a.md", "sub/.render/x.md" })
+            foreach (string key in new[] { "../a.md", "sub/../../a.md", ".render/p1/a.md", "sub/.render/x.md", ".smartdocs/render/p1/a.md", "sub/.smartdocs/x.md" })
             {
                 Assert(await source.ReadArtifactAsync(key, "p1", null) is { Content: null } &&
                        !await source.TryWriteArtifactAsync(key, "p1", artifact, null), $"Unsafe key {key} has no rendering.");
@@ -385,7 +389,7 @@ internal static class PrerenderChecks
             Assert(await source.ReadArtifactAsync("a.md", "../p1", null) is { Content: null } &&
                    !await source.TryWriteArtifactAsync("a.md", "../p1", artifact, null), "An unsafe pipeline id has no rendering.");
 
-            Assert((await source.ListChildrenAsync("")).All(static c => c.Name != ".render") &&
+            Assert((await source.ListChildrenAsync("")).All(static c => !StorageLayout.IsReservedSegment(c.Name)) &&
                    (await source.ListChildrenAsync("")).Any(static c => c.Name == "a.md"), "Listings do not show the reserved folder.");
         }
         finally
@@ -470,18 +474,18 @@ internal static class PrerenderChecks
                    result.BelowThreshold.SequenceEqual(["a.md"]) && result.Failed.Count == 1 && result.Failed[0].StartsWith("missing.md"),
                 "Articles below the threshold are left to render on demand; other files are ignored; an unreadable article is reported.");
 
-            string stored = Path.Combine(output, ".render", result.PipelineId, "sub", "big.md.render");
+            string stored = Path.Combine(output, ".smartdocs", "render", result.PipelineId, "sub", "big.md.render");
             byte[] bytes = await File.ReadAllBytesAsync(stored);
             RenderedArticle direct = await RenderedArtifacts.RenderAsync(renderer, "docs/sub/big.md", Encoding.UTF8.GetBytes(big));
             Assert(bytes.SequenceEqual(RenderedArtifacts.BuildFor(direct, result.PipelineId, "docs/sub/big.md", Encoding.UTF8.GetBytes(big))),
                 "The generator writes exactly what a host would store, for the mounted key.");
             Assert(result.Generated[0].SourceMd5 == Convert.ToBase64String(MD5.HashData(Encoding.UTF8.GetBytes(big))) &&
-                   result.Generated[0].Artifact == $".render/{result.PipelineId}/sub/big.md.render", "The index carries the source's MD5 and the artifact name.");
+                   result.Generated[0].Artifact == $".smartdocs/render/{result.PipelineId}/sub/big.md.render", "The index carries the source's MD5 and the artifact name.");
 
             ArtifactGeneration all = await RenderedArtifactGenerator.GenerateAsync(src, ["a.md", "sub/big.md"], null, output, 0, renderer);
             Assert(all.Generated.Count == 2 && all.BelowThreshold.Count == 0, "A zero threshold renders every article.");
             RenderedArtifact rootMounted = RenderedArtifacts.TryParse(
-                await File.ReadAllBytesAsync(Path.Combine(output, ".render", all.PipelineId, "a.md.render")))!;
+                await File.ReadAllBytesAsync(Path.Combine(output, ".smartdocs", "render", all.PipelineId, "a.md.render")))!;
             Assert(rootMounted.Header.Key == "a.md" && rootMounted.Header.ContentDir.Length == 0, "A root-mounted space renders under its own keys.");
 
             string index = Path.Combine(root, "generated.json");
@@ -672,7 +676,7 @@ internal static class PrerenderChecks
         }
     }
 
-    private sealed class Cache : ISmartCache
+    internal sealed class Cache : ISmartCache
     {
         private readonly Dictionary<object, object> entries = [];
         public async Task<T> GetAsync<T>(object key, Func<CancellationToken, Task<T>> fetchAsync,

@@ -67,9 +67,9 @@ public static class SearchEndpoints
             .Produces(200, contentType: "application/octet-stream").Produces(304).ProducesProblem(404).ProducesProblem(429).ProducesProblem(503);
         group.MapPost("/query", QueryAsync).WithName("SearchQuery")
             .WithSummary("Search a space or federate the spaces visible to this reader.")
-            .WithDescription("Returns up to twenty article groups; complete is false if a visible space is unavailable.")
+            .WithDescription("Returns up to twenty article groups and a continuation when more match. Every page authorizes before querying. Complete is false if a visible space is unavailable.")
             .Produces<SearchQueryResponse>().Produces(204).ProducesProblem(400).ProducesProblem(404)
-            .ProducesProblem(429).ProducesProblem(503);
+            .ProducesProblem(409).ProducesProblem(429).ProducesProblem(503);
         if (app.Environment.IsDevelopment()) app.MapOpenApi("/_search/openapi/{documentName}.json");
     }
 
@@ -113,6 +113,10 @@ public static class SearchEndpoints
         if ((!global && (request.Scope != "space" || string.IsNullOrWhiteSpace(request.SpaceId))) ||
             (global && request.SpaceId is not null) || !SearchExpression.TryParse(request.Text, out var expression))
             return Results.Problem(statusCode: 400, title: "Invalid search scope or query.");
+        SearchContinuation? after = request.Continuation;
+        if (after is not null && (after.Tier is < 0 or > 3 || after.Rank < 1 ||
+            string.IsNullOrWhiteSpace(after.SpaceId) || string.IsNullOrWhiteSpace(after.Version) || after.Version.Length > 128))
+            return Results.Problem(statusCode: 400, title: "Invalid search continuation.");
         SpaceOptions? point = global ? null : registry.ById(request.SpaceId!);
         if (!global && point is null) return NotFound();
         SiteSearchOptions site = options.Value.Search;
@@ -146,10 +150,10 @@ public static class SearchEndpoints
                 if (lease is null) return;
                 try
                 {
-                    SearchHit[] hits = await store.QueryAsync(lease, expression!, token);
-                    var ranked = hits.GroupBy(h => h.Route, StringComparer.Ordinal).Select(g => g.First().Tier);
-                    var articles = SearchResults.FromHits(space.Id, space.NormalizedRouteBase, hits)
-                        .Zip(ranked, (article, tier) => (article, tier)).ToArray();
+                    SearchHit[] hits = await store.QueryAsync(lease, expression!, token, after);
+                    var ranked = hits.GroupBy(h => h.Route, StringComparer.Ordinal).Select(g => g.First());
+                    var articles = SearchResults.FromHits(space.Id, space.NormalizedRouteBase, hits, SearchResults.Limit + 1)
+                        .Zip(ranked, (article, hit) => (article, hit.Tier, hit.Rank)).ToArray();
                     groups[i] = new(space, lease.Revision, articles);
                 }
                 catch (SqliteException ex) when (!token.IsCancellationRequested)
@@ -163,15 +167,26 @@ public static class SearchEndpoints
             logger.LogDebug("Search deadline reached; only completed, still-current authorized results can be returned");
         }
         var visible = groups.OfType<SpaceResult>().ToArray();
+        string version = HttpValidators.Tag(request.Scope, request.SpaceId, expression!.Match, expression.Exact, access.Roles.Id,
+            string.Join('\n', visible.OrderBy(s => s.Space.Id, StringComparer.Ordinal)
+                .Select(s => $"{s.Space.Id}:{s.Revision}:{store.IsCurrent(s.Space, s.Revision ?? "")}")));
+        if (after is not null && after.Version != version)
+            return Results.Problem(statusCode: 409, title: "Search scope or content changed. Restart the search.");
         if (visible.Length == 0) return global ? TypedResults.NoContent() : NotFound();
         var ready = visible.Where(s => s.Revision is { } rev && store.IsCurrent(s.Space, rev)).ToArray();
         if (ready.Length == 0) return Unavailable(http);
-        var results = ready.SelectMany(s => s.Articles.Select((pair, rank) => (pair.Article, pair.Tier, rank)))
-            .OrderBy(x => x.Tier).ThenBy(x => x.rank).ThenBy(x => x.Article.SpaceId, StringComparer.Ordinal)
-            .ThenBy(x => x.Article.Href, StringComparer.Ordinal).Take(SearchResults.Limit).Select(x => x.Article).ToArray();
+        var page = ready.SelectMany(s => s.Articles)
+            .OrderBy(x => x.Tier).ThenBy(x => x.Rank).ThenBy(x => x.Article.SpaceId, StringComparer.Ordinal)
+            .ThenBy(x => x.Article.Href, StringComparer.Ordinal).Take(SearchResults.Limit + 1).ToArray();
+        bool complete = ready.Length == visible.Length;
+        SearchContinuation? next = complete && page.Length > SearchResults.Limit
+            ? new(page[SearchResults.Limit - 1].Tier, page[SearchResults.Limit - 1].Rank,
+                page[SearchResults.Limit - 1].Article.SpaceId, version)
+            : null;
+        var results = page.Take(SearchResults.Limit).Select(x => x.Article).ToArray();
         logger.LogDebug("Search {Scope}: {Ready} available spaces, {Count} article groups in {Elapsed} ms",
             global ? "all-visible" : "space", ready.Length, results.Length, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-        return TypedResults.Ok(new SearchQueryResponse(ready.Length == visible.Length, results));
+        return TypedResults.Ok(new SearchQueryResponse(complete, results, next));
     }
 
     private static async Task<Located> LocateAsync(string id, SpaceRegistry registry, SiteSearchOptions site,
@@ -218,5 +233,5 @@ public static class SearchEndpoints
 
     private sealed record Located(bool Visible, bool Local, SearchIndexLease? Lease);
     private sealed record Authorized(SpaceOptions Space, string? FileStamp, bool Local);
-    private sealed record SpaceResult(SpaceOptions Space, string? Revision, (SearchArticle Article, int Tier)[] Articles);
+    private sealed record SpaceResult(SpaceOptions Space, string? Revision, (SearchArticle Article, int Tier, int Rank)[] Articles);
 }

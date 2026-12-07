@@ -186,6 +186,8 @@ Decided: one reserved root folder, `.render`, per storage root (the reviewer's c
 
 The earlier recommendation of `_smartdocs/render/...` was replaced by `.render` at the reviewer's request; both are reserved and unreachable as content.
 
+> **Superseded (December 2026).** Renderings now live at `.smartdocs/render/<pipelineId>/<mirrored source key>.render`, beside the publication marker and the search index in the single reserved root folder `.smartdocs/`. The guard, listing and prune rules above apply to that folder. The host still reads containers in the old `.render/` layout until their next publication. See the [search plan](../20261205.01-search-support/01-smartdocs-search.plan.md) for the migration.
+
 ### 6.6 Who generates renderings
 
 | Approach | Status |

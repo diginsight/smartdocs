@@ -46,14 +46,15 @@ internal static class SearchStorageChecks
         string output = Directory.CreateDirectory(Path.Combine(root, "built")).FullName;
         var artifact = await SearchIndexBuilder.BuildAsync(source, ["setup.md"], settings, output,
             m => throw new InvalidOperationException(m), default);
-        string objectName = $"_smartdocs/search/v1/objects/{artifact.Sha256}.sqlite.gz";
+        string objectName = $"{StorageLayout.Current.SearchPrefix}/objects/{artifact.Sha256}.sqlite.gz";
         transport.Put(objectName, await File.ReadAllBytesAsync(Path.Combine(output, "index.sqlite.gz")));
-        string Publish(SearchArtifact value, string state = "ready")
+        string Publish(SearchArtifact value, string state = "ready", StorageLayout? layout = null)
         {
+            layout ??= StorageLayout.Current;
             string revision = Guid.NewGuid().ToString("N");
-            transport.Put(BlobPublication.BlobName, JsonSerializer.SerializeToUtf8Bytes(
+            transport.Put(layout.MarkerBlob, JsonSerializer.SerializeToUtf8Bytes(
                 new BlobPublication(1, revision, null, state, [], "fixture"), Json));
-            transport.Put($"_smartdocs/search/v1/revisions/{revision}/manifest.json",
+            transport.Put($"{layout.SearchPrefix}/revisions/{revision}/manifest.json",
                 JsonSerializer.SerializeToUtf8Bytes(new { revision, artifact = value }, Json));
             requests.HttpContext = new DefaultHttpContext();
             return revision;
@@ -66,7 +67,7 @@ internal static class SearchStorageChecks
             try
             {
                 using var held = await Open();
-                Assert(held?.Revision == good && transport.Reads[BlobPublication.BlobName] == 1 && transport.Reads[objectName] == 1,
+                Assert(held?.Revision == good && transport.Reads[StorageLayout.Current.MarkerBlob] == 1 && transport.Reads[objectName] == 1,
                     "Racing loads share one object, with one ready marker per request.");
                 string pinned = held!.DatabasePath;
                 Publish(artifact with { ConfigHash = "wrong" });
@@ -95,11 +96,31 @@ internal static class SearchStorageChecks
                 try { using var unexpected = await Open(); throw new InvalidOperationException("Incomplete marker accepted."); }
                 catch (BlobPublicationUnavailableException) { }
                 Assert(!store.IsCurrent(space, next), "An incomplete publication cannot use the previously active object.");
+
+                // A container not republished since the .smartdocs/ layout is still served from its legacy layout.
+                transport.Delete(StorageLayout.Current.MarkerBlob);
+                string legacyObject = $"{StorageLayout.Legacy.SearchPrefix}/objects/{artifact.Sha256}.sqlite.gz";
+                transport.Put(legacyObject, gzip);
+                int currentReads = transport.Reads[objectName];
+                string legacy = Publish(artifact, layout: StorageLayout.Legacy);
+                using var legacyLease = await Open();
+                Assert(legacyLease?.Revision == legacy &&
+                       transport.Reads[legacyObject] == 1 && transport.Reads[objectName] == currentReads,
+                    "A legacy-only container serves its revision from the legacy marker and search objects.");
+                // Once a publisher creates the current marker it decides, even while legacy blobs remain.
+                Publish(artifact, "publishing");
+                try { using var unexpected = await Open(); throw new InvalidOperationException("Legacy marker outranked the current one."); }
+                catch (BlobPublicationUnavailableException) { }
+                string migrated = Publish(artifact);
+                using var migratedLease = await Open();
+                Assert(migratedLease?.Revision == migrated &&
+                       transport.Reads[objectName] == currentReads + 1 && transport.Reads[legacyObject] == 1,
+                    "After migration every reserved object is read from .smartdocs/ only.");
             }
             finally { foreach (var reader in readers) reader?.Dispose(); }
         }
         finally { requests.HttpContext = null; }
-        Console.WriteLine("PASS: Azure SDK ready checks, coalesced search loads, corrupt/oversized bindings, drained generations and recovery.");
+        Console.WriteLine("PASS: Azure SDK ready checks, coalesced search loads, corrupt/oversized bindings, drained generations, recovery and legacy layout fallback.");
     }
 
     private sealed class BlobFixture : HttpMessageHandler
@@ -107,6 +128,7 @@ internal static class SearchStorageChecks
         public ConcurrentDictionary<string, (byte[] Bytes, string ETag)> Files { get; } = new();
         public ConcurrentDictionary<string, int> Reads { get; } = new();
         public void Put(string name, byte[] bytes) => Files[name] = (bytes, $"\"{Guid.NewGuid():N}\"");
+        public void Delete(string name) => Files.TryRemove(name, out _);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.Method != HttpMethod.Get || request.RequestUri!.Host != "fixture.invalid")

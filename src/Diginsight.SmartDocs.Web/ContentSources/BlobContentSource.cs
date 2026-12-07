@@ -24,6 +24,17 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     internal BlobContainerClient Container => _container;
     private readonly BlobContainerClient _container;
     private readonly ILogger<BlobContentSource> logger;
+    private StorageLayout layout = StorageLayout.Current;
+
+    /// <summary>
+    /// The layout of this container's reserved objects, as last verified from its publication marker.
+    /// Stored renderings are read from and written to this layout only.
+    /// </summary>
+    internal StorageLayout Layout
+    {
+        get => Volatile.Read(ref layout);
+        set => Volatile.Write(ref layout, value);
+    }
 
     public BlobContentSource(BlobContainerClient container, ILogger<BlobContentSource> logger)
     {
@@ -115,7 +126,7 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
 
-        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId);
+        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId, Layout);
         if (name is null)
         {
             return ContentValidationResult.Missing;
@@ -131,7 +142,7 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
 
-        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId);
+        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId, Layout);
         if (name is null || Environment.TickCount64 < Interlocked.Read(ref writeDeniedUntilTicks))
         {
             return false;
@@ -193,8 +204,7 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
                            BlobTraits.None, BlobStates.None, delimiter: "/", prefix: p, cancellationToken: ct))
         {
             string entry = item.IsPrefix ? item.Prefix : item.Blob.Name;
-            if (entry.StartsWith(Caching.BlobPublication.ReservedFolder + "/", StringComparison.OrdinalIgnoreCase) ||
-                entry.StartsWith(RenderedArtifacts.RootFolder + "/", StringComparison.OrdinalIgnoreCase))
+            if (StorageLayout.IsReservedPath(entry))
             {
                 continue;
             }

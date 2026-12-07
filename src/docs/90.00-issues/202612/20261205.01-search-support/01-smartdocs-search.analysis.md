@@ -61,6 +61,35 @@ The unit of **delivery** is a space; the unit of **matching** is a section; the 
 
 **A route is not a filename with its extension removed.** Generate candidates from the served inventory with the [navigation rules](../../../../Diginsight.SmartDocs.Web/Navigation/DynamicNavBuilder.cs), [front matter](../../../../Diginsight.SmartDocs.Web.Shared/Navigation/FrontMatter.cs), and [page precedence](../../../../Diginsight.SmartDocs.Web.Shared/Services/PageLoader.cs). Omit drafts, `publish: false`, hidden folder subtrees, sidecars, asset/infrastructure trees and generated output. Respect folder collapse, `index`/`overview`/`readme` precedence and root vs. prefixed mounts. Emit one link per winning source; if a short route could render another space's file, use an unambiguous supported article route or omit it with a diagnostic. Do not fall through a hidden winner. Navigation recognizes `.qmd`, but `PageLoader.Candidates` does not probe `.qmd` as a source. Report those files as unsupported rather than advertising broken hits; adding route support is a separate, testable decision.
 
+## How results are ranked
+
+Search ranks **articles**, each represented by its best passage. The order is set by [SearchSql](../../../../Diginsight.SmartDocs.Web.Shared/Search/SearchSql.cs), shared by the host, the browser worker and the precomputed answers for frequent queries.
+
+1. **Tier.** Each tier always precedes the next, whatever the scores:
+   - 0: the article title equals the query.
+   - 1: a heading equals the query.
+   - 2: the article title contains every query term.
+   - 3: any other match.
+2. **Relevance within a tier.** FTS5 BM25 with weights 12 for the title, 6 for headings and 1 for the body.
+3. **Menu position.** That score is multiplied by `1 + 15 / (10 + navOrder)`. `navOrder` is the article's 0-based position in the space's depth-first menu, so the space home is 0. The multiplier is ×2.5 for the first page, ×1.75 at position 10, ×1.375 at 30, ×1.14 at 100, approaching ×1. An earlier page therefore wins between comparable matches, but a later page whose match is more than about 2.5 times stronger still comes first.
+4. **Tie-break.** Route, then passage order.
+
+The menu position mirrors [DynamicNavBuilder](../../../../Diginsight.SmartDocs.Web/Navigation/DynamicNavBuilder.cs):
+- A folder's `order` (or `nav-order`) metadata comes first, then numeric prefixes, date prefixes (newest first) and alphabetical names.
+- A folder's `index`/`readme` comes before its children.
+- The navigation ignores a page's front-matter `order`, so search ignores it too.
+
+The position is computed when the index is built, so changing the order requires republishing the space.
+
+**Why both the title tier and the boost?** Measured on a private 322-article product documentation snapshot (2,370 passages), using the placeholder product name `Product Name`:
+- **Without either**, `Product Name` ranks Getting Started → Overview **51st of 66**. About 30 security articles have the heading "How Product Name implements it", whose heading weight beats Overview's body mention.
+- **A linear menu weight** (positions 40–42) did not help: those security articles sit mid-menu and receive almost the same weight.
+- **A decaying boost alone** lifts Overview to **3rd**, but it lets early overview pages outrank articles that are actually about a specific query: System architecture came before Firmware update for `firmware`, and first for `settings`.
+- **The title tier** keeps those articles first: `firmware`, `settings`, `security`, `device`, `plugin`, `Host Shell` and `build` each list their title-matching articles first.
+- **With the title tier and the boost**, Overview is 3rd for `Product Name`.
+
+The calibration compared shapes and strengths (α 1–3, k = 10). α = 1.5, k = 10 was chosen because α = 1 put Overview only 6th.
+
 ## Loading, request frequency, and freshness
 
 Proposed defaults below count **browser-to-host search calls**, not normal page navigation, authentication, or download of the worker's static JS/WASM assets:
@@ -70,12 +99,13 @@ Proposed defaults below count **browser-to-host search calls**, not normal page 
 | Login, first page, hydration, article hover, open an empty box, or type fewer than two characters | **0** requests, **0** search bytes. No background index poll. |
 | First settled query in one space | After **250 ms** without input: one small authorized manifest GET. For a small public space, one versioned index GET on a cold cache; start the worker only then. For server mode, one query POST instead of downloading an index. |
 | Continue typing | Local mode: **0** query requests while the verified generation is current. Server mode: at most **one POST per distinct settled query**, not one per character; cancel superseded work and ignore late responses. Emptying the box cancels immediately. |
+| Show more | Return 20 article groups per page with one internal lookahead article, not a hard cap on all matches. Warm local paging makes **0** query requests; server/global paging makes **one POST per click**, reauthorizing the selected spaces. A changed query, reader or generation restarts the search instead of appending incompatible pages. Display a shown count until exhausted, not a misleading total of twenty. |
 | All visible spaces (also the default on the generated site home) | **One POST per settled query**. The host determines visible spaces, queries them with bounded parallelism, and merges article groups. No browser fan-out or download of all spaces. In a root-mounted article space, default to that space, not all spaces. |
 | Reopen, resume, change reader/space, receive a relevant change, or lose the hub connection | Revalidate on the **next eligible search**, once per scope/open; coalesce concurrent requests. Same verified representation can return `304`. While a dialog stays active, expire local verification after **60 s** and check on next use, not on a timer. Drop stale hits immediately on identity/policy change. No idle polling. |
 
 Start with these **pilot limits**, not article-count cutoffs: local mode only for a currently public space, at most **1 MiB compressed cold transfer including the engine**, **8 MiB decoded index**, and **32 MiB incremental worker memory** on the reference device. Otherwise use the host. Restricted spaces use server search even if small: sending someone every article in one reusable file is a different disclosure than returning twenty hits. Never use a public immutable URL for a space whose policy can change; bytes already delivered cannot be recalled.
 
-For managed Blob, generate from the verified publication, serve only the **exact ready revision**, and let publication/invalidation retire it. A warm server query may still need a conditional **marker/policy** check per participating space; `304` saves bytes, not a round trip. Cache the verified read-only database per space/generation locally at each replica with a disk budget, not per reader or per query. No article-list, body, or snippet fetch from storage per match. For FileSystem, use the same generator with a local snapshot and rebuild on coalesced changes, not on startup or each keypress. The plan covers incomplete publications, missed notifications and watcher-disabled sources.
+For managed Blob, generate from the verified publication, serve only the **exact ready revision**, and let publication/invalidation retire it. All service files of a space live under one reserved root folder, `.smartdocs/` (`revision.json`, `search/v1/`, `render/`), defined in [StorageLayout](../../../../Diginsight.SmartDocs.Web/ContentSources/StorageLayout.cs). The [plan](01-smartdocs-search.plan.md) covers the migration from the earlier `_smartdocs/` and `.render/` folders. A warm server query may still need a conditional **marker/policy** check per participating space; `304` saves bytes, not a round trip. Cache the verified read-only database per space/generation locally at each replica with a disk budget, not per reader or per query. No article-list, body, or snippet fetch from storage per match. For FileSystem, use the same generator with a local snapshot and rebuild on coalesced changes, not on startup or each keypress. The plan covers incomplete publications, missed notifications and watcher-disabled sources.
 
 **Review decision:** approve the per-space boundary, section links, public-only client delivery, and server-side federation first. Treat the engine choice and client cutoff as measurable: ship the server path first, enable local querying when the browser pilot passes, and keep chunked static search as the alternative for a demonstrably large public workload.
 

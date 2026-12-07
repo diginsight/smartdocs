@@ -10,12 +10,34 @@ namespace Diginsight.SmartDocs.Web.Caching;
 public sealed record BlobPublication(
     int Schema, string Revision, string? PreviousRevision, string State, string[] Paths, string Publisher)
 {
-    public const string BlobName = "_smartdocs/revision.json";
-    public const string ReservedFolder = "_smartdocs";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public static async Task<(BlobPublication Publication, ETag ETag)> ReadAsync(
-        BlobContainerClient container, ETag? etag, BlobPublication? previous, CancellationToken ct)
+    /// <summary>
+    /// Reads the marker of the current layout, or of the legacy layout when the container has not been
+    /// republished since. A publisher creates the current marker before it changes any content, so
+    /// whenever it exists it decides. The layout returned is the one every reserved object of this
+    /// revision is read from. <paramref name="etag"/> and <paramref name="previous"/> are only reused
+    /// for the same <paramref name="layout"/>.
+    /// </summary>
+    public static async Task<(BlobPublication Publication, ETag ETag, StorageLayout Layout)> ReadAsync(
+        BlobContainerClient container, StorageLayout? layout, ETag? etag, BlobPublication? previous, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadLayoutAsync(container, StorageLayout.Current,
+                layout == StorageLayout.Current ? etag : null, layout == StorageLayout.Current ? previous : null, ct);
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            // Not republished yet: the legacy marker, if any, still decides. Its absence is reported as before.
+        }
+
+        return await ReadLayoutAsync(container, StorageLayout.Legacy,
+            layout == StorageLayout.Legacy ? etag : null, layout == StorageLayout.Legacy ? previous : null, ct);
+    }
+
+    private static async Task<(BlobPublication Publication, ETag ETag, StorageLayout Layout)> ReadLayoutAsync(
+        BlobContainerClient container, StorageLayout layout, ETag? etag, BlobPublication? previous, CancellationToken ct)
     {
         try
         {
@@ -23,10 +45,11 @@ public sealed record BlobPublication(
             {
                 Conditions = etag is { } tag ? new BlobRequestConditions { IfNoneMatch = tag } : null,
             };
-            Response<BlobDownloadResult> response = await container.GetBlobClient(BlobName).DownloadContentAsync(options, ct);
+            Response<BlobDownloadResult> response =
+                await container.GetBlobClient(layout.MarkerBlob).DownloadContentAsync(options, ct);
             if (response.GetRawResponse().Status == 304 && previous is not null && etag is not null)
             {
-                return (previous, etag.Value);
+                return (previous, etag.Value, layout);
             }
             BlobPublication? value = response.Value.Content.ToObjectFromJson<BlobPublication>(JsonOptions);
             if (value is null || value.Schema != 1 || !Guid.TryParseExact(value.Revision, "N", out _) ||
@@ -37,11 +60,11 @@ public sealed record BlobPublication(
             {
                 throw new JsonException("Invalid Blob publication marker.");
             }
-            return (value, response.Value.Details.ETag);
+            return (value, response.Value.Details.ETag, layout);
         }
         catch (RequestFailedException ex) when (ex.Status == 304 && previous is not null && etag is not null)
         {
-            return (previous, etag.Value);
+            return (previous, etag.Value, layout);
         }
     }
 }
