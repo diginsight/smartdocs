@@ -127,6 +127,10 @@ The order matters, because an older host reads only `_smartdocs/revision.json`:
 
 Do not republish a space before the new host is live: the old host would then find no marker and stop serving that space. A host that rejects indexes built with earlier ranking rules keeps search unavailable for a space until that space is republished.
 
+The same constraint applies to a rollback. Once a space is republished, only a host that reads `.smartdocs/` can serve it: an archived build from before the migration finds no `_smartdocs/` marker and answers publication requests with `503`. Restore a layout-aware build instead.
+
+After a host restart, each replica fills its local search indexes on demand. A cold request waits at most 200 ms, so the first searches can return unavailable or partial results. Retrying once the downloads finish returns complete results; no republish, access change or timeout change is needed.
+
 Deployment-specific rollout records belong to the operating repository, not here.
 
 **Operator gates (not implementation tasks):**
