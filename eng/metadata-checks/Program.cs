@@ -58,6 +58,7 @@ internal static class MetadataChecks
             {
                 await NavigationChecks.RunAsync(Assert);
                 Console.WriteLine($"PASS: {assertions} navigation assertions.");
+                await NavigationRegressionChecks.RunAsync();
                 return 0;
             }
 

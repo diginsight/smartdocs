@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using static MetadataRegressionChecks;
 
@@ -82,7 +83,126 @@ internal static class NavigationRegressionChecks
         await CheckColdConnectionAsync();
         await CheckVisibleLevelAsync();
         await CheckStorageLookaheadAsync();
-        Console.WriteLine("PASS: navigation identity, cold hub delivery, refresh races, and visible-level regression checks.");
+        await CheckDisabledWarmupAsync();
+        Console.WriteLine("PASS: navigation identity, cold hub delivery, refresh races, visible levels, and disabled warmup.");
+    }
+
+    private static async Task CheckDisabledWarmupAsync()
+    {
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Site:NavigationWarmupEnabled"] = "false",
+            ["Site:NavigationPrefetch"] = "true",
+        }).Build();
+        var space = new SpaceOptions { Id = "docs", RouteBase = "/docs", Source = "FileSystem" };
+        var spaces = new SpaceRegistry([space]);
+        var site = new SiteOptions { Spaces = [space] };
+        var nav = new Navigation();
+        var registrations = new ServiceCollection();
+        registrations.AddLogging();
+        registrations.AddParallelService(configuration);
+        registrations.AddSingleton<INavBuilder>(nav);
+        using var services = registrations.BuildServiceProvider();
+        using var metrics = new FolderMetricsIndex(services, spaces, NullLogger<FolderMetricsIndex>.Instance, configuration);
+        var source = new BlockingContent();
+        var registry = new SpaceContentRegistry([new(space, source, source)]);
+        var cache = new MetadataProviderChecks.Cache();
+        var invalidations = new MetadataInvalidationTracker();
+        var freshness = new ContentFreshnessOptions();
+        var metadata = new ContentMetadataProvider(registry, spaces, cache, invalidations, new MetadataParser(),
+            freshness, NullLogger<ContentMetadataProvider>.Instance);
+        var requirements = new AccessRequirementResolver(spaces,
+            new AccessFileProvider(registry, metadata, NullLogger<AccessFileProvider>.Instance),
+            site.Authorization, NullLogger<AccessRequirementResolver>.Instance);
+        var evaluator = new SpaceVisibilityEvaluator(spaces, requirements, NullLogger<SpaceVisibilityEvaluator>.Instance);
+        var records = new FolderRecordProvider(nav, source, metrics, site, spaces, NullLogger<FolderRecordProvider>.Instance);
+        var fingerprints = new VisibleMetadataFingerprint(source, metadata, spaces, site, invalidations, freshness,
+            TimeProvider.System, NullLogger<VisibleMetadataFingerprint>.Instance);
+        var active = new ActiveRoleSets();
+        var groups = new TestHub();
+        var foreground = new ForegroundRequestGate();
+        using var publisher = new NavChangePublisher(metrics, nav, records, groups, active, evaluator, requirements,
+            new ReaderCountComposer(metrics, spaces), spaces, fingerprints, foreground, NullLogger<NavChangePublisher>.Instance);
+        var cachedNav = new CachedDynamicNavBuilder(nav, cache, services.GetRequiredService<IParallelService>(),
+            freshness, NullLogger<CachedDynamicNavBuilder>.Instance);
+        using var warmup = new NavigationWarmupService(cachedNav, metrics, publisher, foreground, configuration,
+            new StartedLifetime(), TimeProvider.System, NullLogger<NavigationWarmupService>.Instance);
+        var notifier = new ContentChangeNotifier(cachedNav, publisher, warmup, NullLogger<ContentChangeNotifier>.Instance);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await publisher.StartAsync(deadline.Token);
+        await warmup.StartAsync(deadline.Token);
+        try
+        {
+            warmup.SuggestChildren([new NavChild("Docs", "docs", "docs", null, true, true)]);
+            warmup.SuggestChangedParent("docs/article.md");
+            await warmup.ExecuteTask!.WaitAsync(deadline.Token);
+            await publisher.ExecuteTask!.WaitAsync(deadline.Token);
+            RoleSet anonymous = RoleSet.FromPrincipal(new ClaimsPrincipal());
+            active.Add("lean", anonymous);
+            var inbox = new Inbox();
+            await publisher.SendCurrentCountsAsync(inbox, anonymous, deadline.Token);
+            Assert(inbox.Visibility?.SequenceEqual(["docs"]) == true,
+                "Lean mode must still authorize and deliver visible spaces.");
+
+            await cachedNav.GetChildrenAsync("docs", deadline.Token);
+            await cachedNav.GetChildrenAsync("docs", deadline.Token);
+            Assert(nav.Reads == 1, "Lean mode must still cache requested navigation levels.");
+            int pushes = groups.Pushes;
+            await notifier.NotifyAsync(["docs/article.md"]);
+            await cachedNav.GetChildrenAsync("docs", deadline.Token);
+            Assert(nav.Reads == 2 && groups.Pushes == pushes + 1,
+                "A content edit must evict the cache and refresh readers without eagerly rebuilding it.");
+            pushes = groups.Pushes;
+            await notifier.NotifyAsync(null);
+            Assert(groups.Pushes == pushes + 1, "Whole-site invalidation must still notify visible readers.");
+
+            source.Policy = "schema: smartdocs-metadata/v1\naccess: {requires: [authenticated]}";
+            metadata.Invalidate(["docs/metadata.yml"]);
+            pushes = groups.Pushes;
+            await notifier.NotifyAsync(["docs/metadata.yml"]);
+            var revoked = new Inbox();
+            await publisher.SendCurrentCountsAsync(revoked, anonymous, deadline.Token);
+            Assert(groups.Pushes == pushes + 1 && revoked.Visibility is { Length: 0 },
+                "Lean mode must preserve access revocation and its reader refresh.");
+
+            string snapshot = Path.GetTempFileName();
+            try
+            {
+                await File.WriteAllTextAsync(snapshot, $$$"""
+                    {"$format":2,"cells":{"":{"Count":3,"Coverage":{{{(int)Coverage.Complete}}}}},
+                    "rootOwn":{"Count":3,"Coverage":{{{(int)Coverage.Complete}}}}}
+                    """, deadline.Token);
+                Assert(await metrics.LoadSnapshotAsync(snapshot, deadline.Token) == 1,
+                    "The fixture must seed a previously computed count.");
+                metrics.Invalidate("docs");
+                Assert(metrics.TryGet("") is null && metrics.TryGetRootOwn() is null && metrics.Dump().Count == 0,
+                    "Lean invalidation must discard stale metrics, not leave old complete counts or dirty rebuilds.");
+                await metrics.LoadSnapshotAsync(snapshot, deadline.Token);
+                metrics.InvalidateAll();
+                metrics.ScheduleDrain();
+                await Task.Delay(TimeSpan.FromMilliseconds(650), deadline.Token);
+                Assert(metrics.Dump().Count == 0 && nav.Reads == 2 && !source.Started.Task.IsCompleted,
+                    "Disabled warmup must not prefetch, fold metrics, rediscover, or crawl metadata after connection or invalidation.");
+            }
+            finally
+            {
+                File.Delete(snapshot);
+            }
+        }
+        finally
+        {
+            source.Release.TrySetResult();
+            await warmup.StopAsync(CancellationToken.None);
+            await publisher.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private sealed class StartedLifetime : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => new(canceled: true);
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
     }
 
     private static async Task CheckSpaceCountsAsync()

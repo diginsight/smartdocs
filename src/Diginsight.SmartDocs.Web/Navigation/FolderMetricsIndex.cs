@@ -34,8 +34,11 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 public sealed class FolderMetricsIndex(
    IServiceProvider services,
    SpaceRegistry spaces,
-   ILogger<FolderMetricsIndex> logger) : IDisposable
+   ILogger<FolderMetricsIndex> logger,
+   IConfiguration? configuration = null) : IDisposable
 {
+   internal bool WarmupEnabled { get; } = configuration?.GetValue("Site:NavigationWarmupEnabled", true) ?? true;
+
    private static readonly TimeSpan DebounceWindow = TimeSpan.FromMilliseconds(400);
 
    // Bumped whenever the snapshot's shape changes; a snapshot in another format is ignored.
@@ -105,9 +108,16 @@ public sealed class FolderMetricsIndex(
     /// <summary>
     /// Marks <paramref name="prefix"/> and every ancestor up to the root as needing a refold.
     /// Synchronous, lock-free, no I/O — safe to call from a request path or a file-watcher callback.
+    /// With warmup disabled, discards derived metrics instead of scheduling a rebuild.
     /// </summary>
     public void Invalidate(string prefix)
     {
+        if (!WarmupEnabled)
+        {
+            ForgetMetrics();
+            return;
+        }
+
         long stamp = NextStamp();
         string p = Normalize(prefix);
 
@@ -128,9 +138,15 @@ public sealed class FolderMetricsIndex(
         ScheduleDrain();
     }
 
-    /// <summary>Marks every tracked folder dirty (startup after loading a seed, or a manual rebuild).</summary>
+    /// <summary>Marks every tracked folder dirty, or discards metrics when warmup is disabled.</summary>
     public void InvalidateAll()
     {
+        if (!WarmupEnabled)
+        {
+            ForgetMetrics();
+            return;
+        }
+
         long stamp = NextStamp();
         foreach (Cell cell in _cells.Values)
         {
@@ -138,6 +154,13 @@ public sealed class FolderMetricsIndex(
         }
 
         ScheduleDrain();
+    }
+
+    private void ForgetMetrics()
+    {
+        _cells.Clear();
+        _rootOwn = new(0, null, Coverage.None);
+        Version = NextStamp();
     }
 
     // Stamps the strict ancestors of a prefix (not the prefix itself).
@@ -154,6 +177,7 @@ public sealed class FolderMetricsIndex(
     /// <summary>Queues a debounced drain. Coalesces any number of invalidations into one pass.</summary>
     public void ScheduleDrain()
     {
+        if (!WarmupEnabled) return;
         lock (_timerGate)
         {
             _timer ??= new Timer(static state => _ = ((FolderMetricsIndex)state!).DrainAsync(), this, Timeout.Infinite, Timeout.Infinite);

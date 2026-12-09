@@ -19,7 +19,7 @@ verification_stamp:
       observed: "2026-10-28"
     - dossier: "_evidence/smartdocs-web/code.md"
       observed: "2026-11-02"
-  open_gaps: 2
+  open_gaps: 3
 -->
 
 # Navigation rules
@@ -89,6 +89,36 @@ client return-to-Home path run with:
 
 ```powershell
 dotnet run --project eng\metadata-checks\MetadataChecks.csproj -- test
+```
+
+### Optional startup work and lean debugging
+
+> **Not established**: this subsection describes behaviour added after the last evidence capture and has no dossier records yet. The disabled-warmup regression check named below is the only verification. ^[gap]
+
+The sample renderer warmup renders one small built-in Markdown document and round-trips
+its JSON once, so the first reader does not pay pipeline/serializer initialization.
+It is not a content crawl and is optional (`Site:Rendering:WarmupOnStart`, off by default).
+Speculative navigation prefetch (`Site:NavigationPrefetch`, off by default) caches child
+section levels before the reader expands them. Neither is required for correctness.
+
+Setting `Site__NavigationWarmupEnabled=false` for lean debugging disables the full startup
+navigation/metrics crawl, queued navigation refresh and prefetch, automatic metrics folding,
+whole-site rediscovery and background metadata fingerprint reconciliation. It does not turn
+off the sample renderer warmup; set `Site__Rendering__WarmupOnStart=false` as well when that
+is wanted. Cache invalidation and access checks remain active: edits evict stale entries and
+notify affected readers rather than eagerly rebuilding the tree. Derived counts are discarded
+on change and may remain unavailable in this mode.
+
+The host still loads configuration, prepares services and resolves the branding asset.
+Filesystem change watching still establishes file stamps to distinguish real edits.
+Requested pages, visible menu levels and active branches still load normally.
+Sidebar search and Expand All can still traverse the tree when explicitly used;
+content search retains its existing on-demand behavior.
+
+Focused checks for normal navigation and disabled-warmup behavior:
+
+```powershell
+dotnet run --project eng\metadata-checks\MetadataChecks.csproj -- test-navigation
 ```
 
 ### Exclusions
