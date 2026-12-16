@@ -88,6 +88,17 @@
         "ExternalConfigurationFolder": "..\\..\\..\\smartdocs.internal"
       }
     },
+    "https - TestmcSca": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": true,
+      "applicationUrl": "https://localhost:7280;http://localhost:5280",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "AppsettingsEnvironmentName": "TestmcSca",
+        "ExternalConfigurationFolder": "..\\..\\..\\smartdocs.internal"
+      }
+    },
     // Serves the access fixture under eng/fixtures/access-tree: four prefixed spaces whose access
     // files, floors and AccessFileRequired settings exercise reader authorization. The overlay lives
     // in smartdocs.internal\src\Diginsight.SmartDocs.Web\appsettings.access.local.json. Comments stay
