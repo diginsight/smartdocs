@@ -96,6 +96,7 @@ internal static class SearchIndexChecks
             ["sample/obj/a.md"] = "# ExcludedSentinel",
             [".internal/x.md"] = "# ExcludedSentinel",
             ["_smartdocs/search/x.md"] = "# ExcludedSentinel",
+            [".smartdocs/render/x.md"] = "# ExcludedSentinel",
             ["notes.changelog.md"] = "# ExcludedSentinel",
             ["notes.changelog/index.md"] = "# Visible sidecar sibling\n\nSidecarCollisionLanding",
             ["unsupported.qmd"] = "# ExcludedSentinel",
@@ -163,6 +164,24 @@ internal static class SearchIndexChecks
             var groups = Query("RankCorpus").GroupBy(h => h.Route).ToArray();
             Assert(groups.Length == 20 && groups.All(g => g.Count() <= 2 && g.Select(h => h.Anchor).Distinct().Count() == g.Count()),
                 "An article with forty matching sections cannot crowd other articles off the first page.");
+            Assert(SearchExpression.TryParse("RankCorpus", out var pagedExpression), "Paging fixture parses.");
+            var firstPage = SearchIndexReader.Query(db, pagedExpression!, default, limit: SearchResults.Limit + 1);
+            var firstArticles = firstPage.GroupBy(h => h.Route).ToArray();
+            SearchHit boundary = firstArticles[SearchResults.Limit - 1].First();
+            var continuation = new SearchContinuation(boundary.Tier, boundary.Rank, "docs", "fixture");
+            var remaining = SearchIndexReader.Query(db, pagedExpression!, default, continuation, "docs", SearchResults.Limit + 1);
+            var pagedRoutes = firstArticles.Take(SearchResults.Limit).Select(g => g.Key)
+                .Concat(remaining.Select(h => h.Route).Distinct()).ToArray();
+            Assert(firstArticles.Length == 21 && remaining.Select(h => h.Route).Distinct().Count() == 3 &&
+                pagedRoutes.Length == 23 && pagedRoutes.Distinct().Count() == 23,
+                "Later pages return every matching article beyond twenty, without repeating articles or splitting their passages.");
+            var exhaustive = SearchIndexReader.Query(db, pagedExpression!, default, limit: 100).GroupBy(h => h.Route).ToArray();
+            Assert(pagedRoutes.SequenceEqual(exhaustive.Select(g => g.Key)), "Pagination preserves exhaustive relevance order.");
+            SearchHit third = exhaustive[2].First();
+            var exactlyTwenty = SearchIndexReader.Query(db, pagedExpression!, default,
+                new(third.Tier, third.Rank, "docs", "fixture"), "docs", SearchResults.Limit + 1);
+            Assert(exactlyTwenty.Select(h => h.Route).Distinct().Count() == 20,
+                "Exactly twenty remaining articles do not advertise a nonexistent next page.");
 
             using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
             {
@@ -215,6 +234,7 @@ internal static class SearchIndexChecks
             try { SearchIndexReader.Verify(db, 0, 0, default); } catch (InvalidDataException) { rejected = true; }
             Assert(rejected, "A valid SQLite file with incorrect manifest counts must be rejected.");
             await FrequentQueryParityAsync(check);
+            await NavigationOrderRankingAsync(check);
             Console.WriteLine("PASS: search corpus, section anchors, portable FTS ranking, deterministic generation and source proof.");
         }
         finally
@@ -250,10 +270,10 @@ internal static class SearchIndexChecks
         foreach (string input in new[] { "common heading", "\"common heading\"", "controller", "\"controller\"", "contr" })
         {
             if (!SearchExpression.TryParse(input, out var expression)) throw new InvalidOperationException("Invalid fixture expression.");
-            cases.Add(expression, SearchIndexReader.Query(db, expression, default));
+            cases.Add(expression, SearchIndexReader.Query(db, expression, default, limit: SearchResults.Limit + 1));
         }
         Assert(cases.First().Value.First() is { Title: "Common Heading", Tier: 0 } &&
-            cases.Values.All(h => h.Select(r => r.Route).Distinct().Count() == 20), "Common hits still rank and cut at article granularity.");
+            cases.Values.All(h => h.Select(r => r.Route).Distinct().Count() == 21), "Common hits include one lookahead article for paging.");
         using (var mutable = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Pooling = false }.ToString()))
         {
             mutable.Open();
@@ -266,13 +286,72 @@ internal static class SearchIndexChecks
                 cmd.Parameters.AddWithValue("$exact", expression.Exact);
                 Assert(Convert.ToInt32(cmd.ExecuteScalar()) == hits.Length, "Both forms have complete rankings, never a truncated posting list.");
             }
+            foreach (var (expression, expected) in cases)
+            {
+                cmd.CommandText = "DELETE FROM rankedTerms WHERE expression=$match AND exact=$exact AND position>$last";
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("$match", expression.Match);
+                cmd.Parameters.AddWithValue("$exact", expression.Exact);
+                cmd.Parameters.AddWithValue("$last", expected.GroupBy(h => h.Route).Take(SearchResults.Limit).Sum(g => g.Count()));
+                cmd.ExecuteNonQuery();
+                Assert(expected.SequenceEqual(SearchIndexReader.Query(db, expression, default, limit: SearchResults.Limit + 1)),
+                    "Older top-twenty precomputed rankings cannot hide the lookahead article.");
+            }
             cmd.CommandText = "DELETE FROM rankedTerms";
+            cmd.Parameters.Clear();
             cmd.Parameters.Clear();
             cmd.ExecuteNonQuery();
         }
         foreach (var (expression, expected) in cases)
-            Assert(expected.SequenceEqual(SearchIndexReader.Query(db, expression, default)),
+            Assert(expected.SequenceEqual(SearchIndexReader.Query(db, expression, default, limit: SearchResults.Limit + 1)),
                 "Precomputed and exhaustive results are identical, including ordering, scores, links and matching snippets.");
+    }
+
+    private static async Task NavigationOrderRankingAsync(string check)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(check, "nav")).FullName;
+        string output = Path.Combine(check, "nav-out"), db = Path.Combine(output, "index.sqlite");
+        var settings = new SearchBuildSettings("nav", "/", [], []);
+        var files = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["index.md"] = "# Home\n\n" + string.Concat(Enumerable.Repeat("Filler words describe nothing in particular. ", 60)) + "Gadget.",
+            // Folder order metadata, not the alphabetical name, places b-intro before a-late.
+            ["b-intro/metadata.yml"] = "schema: smartdocs-metadata/v1\norder: 1",
+            ["b-intro/index.md"] = "# Landing\n\nLanding page.",
+            ["b-intro/overview.md"] = "# Overview\n\nThe Widget toolkit connects every Widget device.",
+            ["a-late/metadata.yml"] = "schema: smartdocs-metadata/v1\norder: 2",
+            ["a-late/zz-copy.md"] = "# Overview\n\nThe Widget toolkit connects every Widget device.",
+            ["a-late/zz-gadget.md"] = "# Notes\n\nGadget gadget gadget gadget.",
+            ["a-late/zz-titled.md"] = "# Widget catalog\n\nA list.",
+        };
+        for (int i = 0; i < 40; i++) files[$"a-late/f{i:D2}.md"] = $"# Filler {i}\n\nNothing relevant.";
+        foreach ((string key, string markdown) in files)
+        {
+            string path = Path.Combine(root, key);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, markdown);
+        }
+        await SearchIndexBuilder.BuildAsync(root, SearchIndexBuilder.EnumerateFiles(root, settings, default), settings, output, _ => { }, default);
+
+        var titles = new List<string>();
+        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+        {
+            conn.Open();
+            using var read = conn.CreateCommand();
+            read.CommandText = "SELECT title FROM articles ORDER BY navOrder";
+            using var rows = read.ExecuteReader();
+            while (rows.Read()) titles.Add(rows.GetString(0));
+        }
+        string[] menu = ["Home", "Landing", "Overview", .. Enumerable.Range(0, 40).Select(i => $"Filler {i}"), "Overview", "Notes", "Widget catalog"];
+        Assert(titles.SequenceEqual(menu), "Search stores the menu's depth-first order: folder order metadata, then each folder's index first.");
+
+        string[] Routes(string text) => SearchExpression.TryParse(text, out var expr)
+            ? SearchIndexReader.Query(db, expr, default).Select(h => h.Route).Distinct().ToArray()
+            : throw new InvalidOperationException("Unexpectedly invalid fixture query: " + text);
+        Assert(Routes("Widget").SequenceEqual(["a-late/zz-titled", "b-intro/overview", "a-late/zz-copy"]),
+            "A title containing every term outranks body matches; equal matches follow the menu, not the route.");
+        Assert(Routes("Gadget").SequenceEqual(["a-late/zz-gadget", ""]),
+            "The menu boost is bounded: an early weak mention never outranks a much stronger later match.");
     }
 
     private static string RealEndpoint()

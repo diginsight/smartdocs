@@ -39,11 +39,17 @@ builder = (WEB / "Search" / "SearchIndexBuilder.cs").read_text(encoding="utf-8")
 ddl = [re.search(rf'const string {name}Table = "([^"]+)";', builder)[1] for name in ("Articles", "Sections", "Postings", "RankedTerms")]
 schema = "PRAGMA application_id=0x53445331; PRAGMA user_version=1;\n" + ";\n".join(ddl) + ";"
 data = """
-INSERT INTO articles VALUES(1,'reference/http','Reference','HTTP endpoints','http endpoints'),(2,'guide','Guide','Navigation','navigation');
+INSERT INTO articles VALUES(1,'reference/http','Reference','HTTP endpoints','http endpoints',1),(2,'guide','Guide','Navigation','navigation',0);
 INSERT INTO sections VALUES(1,1,0,NULL,NULL,NULL),(2,1,1,'nav:α','Navigation','navigation'),(3,2,0,NULL,NULL,NULL);
 INSERT INTO postings(rowid,title,heading,body) VALUES
 (1,'HTTP endpoints',NULL,'Simple introduction'),(2,NULL,'Navigation','A flattened article index for Café C# and \uE000NET telemetry_counter.'),
 (3,'Navigation',NULL,'See the navigation list.');
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<26)
+INSERT INTO articles SELECT i+3,printf('page-%02d',i),'Guide','Paging fixture','paging fixture',i+1 FROM n;
+INSERT INTO sections SELECT articleId,articleId,0,NULL,NULL,NULL FROM articles WHERE articleId>3;
+INSERT INTO postings(rowid,title,heading,body) SELECT articleId,'Paging fixture',NULL,'Pagingfixture' FROM articles WHERE articleId>3;
+INSERT INTO sections SELECT articleId+100,articleId,1,'details','Details','details' FROM articles WHERE articleId>3;
+INSERT INTO postings(rowid,title,heading,body) SELECT articleId+100,NULL,'Details','Pagingfixture' FROM articles WHERE articleId>3;
 """
 check(api("exec", integer, ptr, string, ptr, ptr, ptr)(db, (schema + data).encode(), None, None, None))
 source = (SRC / "Diginsight.SmartDocs.Web.Shared" / "Search" / "SearchSql.cs").read_text(encoding="utf-8")
@@ -51,6 +57,7 @@ sql = re.search(r'CommandText\s*=\s*"""(.*?)"""', source, re.S)[1].strip()
 prepare = api("prepare_v2", integer, ptr, string, integer, c.POINTER(ptr), ptr)
 bind_index = api("bind_parameter_index", integer, ptr, string)
 bind = api("bind_text", integer, ptr, integer, string, integer, ptr)
+bind_int = api("bind_int64", integer, ptr, integer, int64)
 step = api("step", integer, ptr)
 col_count = api("column_count", integer, ptr)
 col_name = api("column_name", string, ptr, integer)
@@ -65,8 +72,11 @@ def query(match, exact):
     stmt = ptr()
     check(prepare(db, sql.encode(), -1, c.byref(stmt), None))
     try:
-        for key, value in [("$match", match), ("$exact", exact)]:
-            check(bind(stmt, bind_index(stmt, key.encode()), value.encode(), -1, ptr(-1)))
+        for key, value in [("$match", match), ("$exact", exact), ("$limit", 21),
+                           ("$afterTier", -1), ("$afterRank", 0), ("$afterInclusive", 0)]:
+            index = bind_index(stmt, key.encode())
+            check(bind_int(stmt, index, value) if isinstance(value, int) else
+                  bind(stmt, index, value.encode(), -1, ptr(-1)))
         rows = []
         while (rc := step(stmt)) == 100:
             row = {}

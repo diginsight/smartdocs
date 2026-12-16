@@ -178,7 +178,7 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
             {
                 ct.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(d);
-                if (name.Equals(RenderedArtifacts.RootFolder, StringComparison.OrdinalIgnoreCase))
+                if (StorageLayout.IsReservedSegment(name))
                 {
                     continue;
                 }

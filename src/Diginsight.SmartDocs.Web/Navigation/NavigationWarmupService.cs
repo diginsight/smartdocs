@@ -50,7 +50,7 @@ public sealed class NavigationWarmupService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await WaitForApplicationStartedAsync(stoppingToken);
-        if (configuration.GetValue("Site:NavigationWarmupEnabled", true))
+        if (metrics.WarmupEnabled)
         {
             await foreground.WaitForFirstResponseOrGraceAsync(FirstResponseGrace, stoppingToken);
             logger.LogInformation("Navigation startup warm-up started after the application began listening");
@@ -71,7 +71,8 @@ public sealed class NavigationWarmupService(
         }
         else
         {
-            logger.LogInformation("Navigation startup warm-up disabled by configuration");
+            logger.LogInformation("Navigation startup warm-up disabled by configuration; queued navigation warm-up is also disabled");
+            return;
         }
 
         await foreach (WarmupRequest request in _requests.Reader.ReadAllAsync(stoppingToken))
@@ -153,6 +154,7 @@ public sealed class NavigationWarmupService(
 
     private void Enqueue(string prefix)
     {
+        if (!metrics.WarmupEnabled) return;
         if (_pending.TryAdd(prefix, 0) && !_requests.Writer.TryWrite(
             new WarmupRequest(prefix, clock.GetTimestamp(), CachedDynamicNavBuilder.Version)))
         {

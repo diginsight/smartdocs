@@ -70,7 +70,7 @@ Values below are those declared **in this repository**. An empty value is not a 
 | `Site:NotFoundPath` | `404.html` | declared; what consumes it is not established — see below ^[configuration-05] |
 | `Site:InvalidateApiKey` | *(deployment-specific)* | Opt-in management guard: when set, `POST /_nav/invalidate` requires a matching `X-Invalidate-Key` header and answers 401 otherwise; when empty, the endpoint is open ^[security-05,security-06] |
 | `Site:MetricsSnapshotPath` | *(not declared in the public base file)* | falls back to `nav-metrics-snapshot.json` beside the application binaries ^[code-37] |
-| `Site:NavigationWarmupEnabled` | `true` when absent | Controls the full startup navigation crawl and metrics snapshot load/save in [NavigationWarmupService](../../Diginsight.SmartDocs.Web/Navigation/NavigationWarmupService.cs). Set `Site__NavigationWarmupEnabled=false` to skip it; queued navigation work and content-change handling remain active. |
+| `Site:NavigationWarmupEnabled` | `true` when absent | Set `Site__NavigationWarmupEnabled=false` for lean debugging: skip the startup navigation crawl, metrics snapshot load/save, queued navigation prefetch/refresh, automatic metrics folding, whole-site rediscovery and background metadata fingerprint scans, all in [NavigationWarmupService](../../Diginsight.SmartDocs.Web/Navigation/NavigationWarmupService.cs) and its collaborators. Content changes still evict caches, discard derived metrics and notify affected readers; authorization remains active. Content and requested menu levels load on demand, while recursive counts may be unavailable. It does not change `Site:Rendering:WarmupOnStart` (sample rendering warmup, off by default), which is set separately. |
 | `Site:NavigationListingProbeEnabled` | `false` | Experimental storage lookahead for visible menu classification. Allows an early stop only after the folder metadata file and enough evidence of a section are found. Expanding the section still requires a complete listing. Enable separately from warmup for controlled comparisons. |
 | `Site:Search:Enabled` | `true` | The top-bar box searches article text using the existing host. Watched filesystem spaces build their index on first search; managed Blob spaces receive it on their next verified content publication. The host and publisher inherit this setting unless a site or space overrides it. The `cpucost` and `scale` benchmark profiles explicitly disable search. The sidebar title filter is independent. |
 | `Site:Search:ClientEnabled` | `false` | Allows a small **public** space to be searched in a dedicated browser worker. Per-space override supported. Requires compressed static assets and a gzip-capable client. In a development/build run, set `ReloadStaticAssetsAtRuntime: false` to use these bytes instead of the SDK's uncompressed hot-reload representation. Restricted or larger spaces and All visible spaces always use the host. A client reporting data-saver, a slow connection (3G or below), or under 2 GiB device memory also uses the host without downloading the index. |
@@ -201,6 +201,9 @@ Concurrency tiers used by the parallel service. ^[configuration-12]
 | `ConsoleEnabled` | `true` ^[configuration-15] |
 | `DebugEnabled` | `false` ^[configuration-15] |
 | `Log4NetEnabled` | `true` ^[configuration-15] |
+| `DocumentRetrievalEnabled` | not declared (off by default); requires `OpenTelemetry:EnableTraces` |
+
+`Observability:DocumentRetrievalEnabled` switches on the `Smartdocs.Document.Retrieve` activity of the `Diginsight.SmartDocs.Documents` source, which records one trace per document retrieval with the failure codes `SOURCE_READ_FAILED`, `RENDER_FAILED`, `SERIALIZE_FAILED` and `DOCUMENT_RETRIEVAL_FAILED`. Host startup fails with an `InvalidOperationException` when the switch is on and traces are off. The Azure Monitor connection string falls back to `APPLICATIONINSIGHTS_CONNECTION_STRING`, and a warning is logged when neither is set. The deployed overlay of an operating repository decides whether to enable it.
 
 The log4net sink writes to `%USERPROFILE%\LogFiles\Diginsight\Diginsight.SmartDocs.Web.<date>.log`. ^[environment-13]
 
@@ -249,7 +252,7 @@ The composition root, for every service registration decision it makes. ^[code-0
 
 ## 🕳️ Open questions
 
-> **Not established**: the navigation warm-up, listing-probe and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
+> **Not established**: the navigation warm-up, listing-probe and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`, `Observability:DocumentRetrievalEnabled`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
 
 > **Not established**: no consumer of `AzureKeyVault:Uri` was found in this repository. The key is declared, empty, in the settings file; the source tree was searched for `AzureKeyVault`, `SecretClient` and key-vault configuration extensions and none appeared. It may be consumed by the external Diginsight configuration extension, which was not read. ^[gap]
 

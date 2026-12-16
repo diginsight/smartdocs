@@ -74,9 +74,6 @@ public sealed record RenderedArtifact(
 /// </summary>
 public static class RenderedArtifacts
 {
-    /// <summary>Reserved root folder of a container; never reachable as content.</summary>
-    public const string RootFolder = ".render";
-
     public const string Extension = ".render";
     public const string Schema = "smartdocs-render/v1";
 
@@ -90,9 +87,10 @@ public static class RenderedArtifacts
 
     /// <summary>
     /// The container-relative name of the rendering of <paramref name="sourceKey"/>, or null for a key
-    /// or pipeline id that cannot name one.
+    /// or pipeline id that cannot name one. Renderings live under <see cref="StorageLayout.RenderRoot"/>
+    /// of <paramref name="layout"/>, by default the current one.
     /// </summary>
-    public static string? PathFor(string sourceKey, string pipelineId)
+    public static string? PathFor(string sourceKey, string pipelineId, StorageLayout? layout = null)
     {
         if (!IsValidPipelineId(pipelineId) || !ContentKeyGuard.IsSafe(sourceKey))
         {
@@ -100,7 +98,7 @@ public static class RenderedArtifacts
         }
 
         string key = sourceKey.Replace('\\', '/').Trim('/');
-        return key.Length == 0 ? null : $"{RootFolder}/{pipelineId}/{key}{Extension}";
+        return key.Length == 0 ? null : $"{(layout ?? StorageLayout.Current).RenderRoot}/{pipelineId}/{key}{Extension}";
     }
 
     public static string ContentDirOf(string contentKey) =>
@@ -153,11 +151,14 @@ public static class RenderedArtifacts
 
     /// <summary>Renders Markdown bytes into everything an article response needs, as every host does.</summary>
     public static async Task<RenderedArticle> RenderAsync(
-        IMarkdownRenderer renderer, string contentKey, byte[] sourceBytes, CancellationToken ct = default)
+        IMarkdownRenderer renderer, string contentKey, byte[] sourceBytes, CancellationToken ct = default,
+        DocumentTelemetry.Retrieval? retrieval = null)
     {
+        retrieval?.Stage("render");
         string leadingText = await FrontMatter.ReadHeadAsync(new MemoryStream(sourceBytes, writable: false), ct);
         ArticleHead head = FrontMatter.ParseHead(leadingText);
         RenderedPage page = renderer.Render(Encoding.UTF8.GetString(sourceBytes), ContentDirOf(contentKey));
+        retrieval?.Stage("serialize");
         byte[] responseBytes = JsonSerializer.SerializeToUtf8Bytes(page);
         return new RenderedArticle(head, page, responseBytes, HttpValidators.Tag(responseBytes));
     }

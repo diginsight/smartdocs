@@ -63,12 +63,14 @@ async function openIndex(m, sql) {
             throw new Error('Incompatible index');
         const stmt = db.prepare(sql);
         if (!capi.sqlite3_stmt_readonly(stmt.pointer)) throw new Error('Read-only query required');
-        return (match, exact) => {
+        return (match, exact, after) => {
             const rows = [];
             try {
-                stmt.bind({ $match: match, $exact: exact });
+                stmt.bind({ $match: match, $exact: exact, $limit: 21,
+                    $afterTier: after?.tier ?? -1, $afterRank: after?.rank ?? 0,
+                    $afterInclusive: after && m.spaceId > after.spaceId ? 1 : 0 });
                 while (stmt.step()) {
-                    if (rows.length >= 40) throw new Error('Unbounded result');
+                    if (rows.length >= 42) throw new Error('Unbounded result');
                     rows.push(stmt.get({}));
                 }
                 return rows;
@@ -86,7 +88,7 @@ self.onmessage = async ({ data }) => {
     try {
         let value;
         if (data.type === 'open' && !run) run = await openIndex(data.manifest, data.sql);
-        else if (data.type === 'query' && run) value = run(data.match, data.exact);
+        else if (data.type === 'query' && run) value = run(data.match, data.exact, data.after);
         else throw new Error('Unexpected message');
         self.postMessage({ id: data.id, ok: true, value });
     } catch {

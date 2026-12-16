@@ -49,7 +49,7 @@ function open(key, manifest, sql) {
     return session;
 }
 
-export async function query(id, m, sql, match, exact) {
+export async function query(id, m, sql, match, exact, after = null) {
     const link = navigator.connection;
     if (!globalThis.Worker || !globalThis.crypto?.subtle || !navigator.onLine ||
         link?.saveData || ['slow-2g', '2g', '3g'].includes(link?.effectiveType) ||
@@ -64,7 +64,7 @@ export async function query(id, m, sql, match, exact) {
         await session.opening;
         if (ticket !== active || current !== session || !navigator.onLine) throw new Error('Local search cancelled');
         ticket.sent = true;
-        return await send(session, 'query', { match, exact }, 3000);
+        return await send(session, 'query', { match, exact, after }, 3000);
     } finally {
         if (active === ticket) active = undefined;
     }

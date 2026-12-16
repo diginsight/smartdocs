@@ -60,8 +60,8 @@ public sealed class SiteOptions
 
 /// <summary>
 /// Rendered-article artifacts, bound from <c>Site:Prerender</c>. A publisher renders each article
-/// when it uploads it and stores the result under the reserved <c>.render</c> root folder of the same
-/// container; a reader then loads that artifact instead of fetching and rendering the source. Every
+/// when it uploads it and stores the result under the reserved <c>.smartdocs/render</c> folder of the
+/// same container; a reader then loads that artifact instead of fetching and rendering the source. Every
 /// setting can be overridden for one space through <see cref="SpaceOptions.Prerender"/>.
 /// </summary>
 public sealed class SitePrerenderOptions

@@ -46,6 +46,10 @@ internal static class SearchRankMaterializer
         rank.CommandText = SearchSql.CommandText;
         var match = rank.Parameters.Add("$match", SqliteType.Text);
         var exact = rank.Parameters.Add("$exact", SqliteType.Text);
+        rank.Parameters.AddWithValue("$afterTier", -1);
+        rank.Parameters.AddWithValue("$afterRank", 0);
+        rank.Parameters.AddWithValue("$afterInclusive", 0);
+        rank.Parameters.AddWithValue("$limit", SearchResults.Limit + 1);
         using var insert = db.CreateCommand();
         insert.Transaction = tx;
         insert.CommandText = """
@@ -63,7 +67,7 @@ internal static class SearchRankMaterializer
             if (!SearchExpression.TryParse(input, out var expr) || !computed.Add(expr)) continue;
             match.Value = expr.Match;
             exact.Value = expr.Exact;
-            // Retain all finalized hits, including second passages and ties. An unlisted
+            // Retain a lookahead article as well as finalized hits. An unlisted
             // prefix, different phrase or exact tier must still use the full query.
             var rows = new List<(string Route, int Ordinal, int Tier, double Score, string Excerpt)>();
             using (var reader = rank.ExecuteReader())

@@ -50,6 +50,22 @@ verification_stamp:
 | `/_content/{**key}` | GET | The raw bytes and content type for a key; 404 when absent ^[code-10] |
 | `/_page`, `/_page/{**path}` | GET | Root or route-path rendered page; 204 for hidden/missing, 304 for matching successful-response ETag. `path` isn't a query selector ^[code-61] |
 
+When `Observability:DocumentRetrievalEnabled` is enabled (it is not declared in the base settings, so it is off by default),
+[DocumentTelemetry](../../Diginsight.SmartDocs.Web/DocumentTelemetry.cs) emits one
+`Smartdocs.Document.Retrieve` activity around each full article-record lookup during
+a reader GET. It records the actual mounted key, space ID, accepted full-record
+cache hit/miss/unknown outcome, and safe bounded server failure details. This
+measures retrieval/render preparation, not HTTP result execution, browser rendering,
+or successful authorization/delivery. Missing candidate probes and caller cancellation
+are not rendering errors; head-only, navigation, and background reads are excluded.
+No endpoint status, validator, cache policy, or response shape changes.
+
+The switch requires `OpenTelemetry:EnableTraces`; host startup fails when traces are off. Set it to `false` to
+disable this narrow instrumentation. With it enabled, the existing telemetry
+pipeline can use `APPLICATIONINSIGHTS_CONNECTION_STRING` when its explicit
+`OpenTelemetry:AzureMonitorConnectionString` is absent; host startup logs a
+warning when neither is set.
+
 ### Navigation
 
 | Route | Method | Returns |
@@ -71,10 +87,13 @@ These same-origin routes are mapped when search is enabled for at least one moun
 |---|---|---|
 | `/_search/manifest?space=<id>` | GET | Current verified revision and `mode` (`server` or `local`). Only `local` includes the index URL, schema, digest and lengths. |
 | `/_search/index/{spaceId}/{revision}/{digest}` | GET | Gzip-encoded SQLite file for the **current**, public, budget-eligible generation. The digest covers its **decoded** bytes. Both GETs authorize before handling ETags and return `private, no-cache` on success. |
-| `/_search/query` | POST | JSON `{scope:"space",spaceId,text}` or `{scope:"all-visible",text}`. Returns `{complete,articles}`. Each article has its space, breadcrumb, title, page link and up to two plain-text passages linking directly to the rendered heading. `private, no-store`. |
+| `/_search/query` | POST | JSON `{scope:"space",spaceId,text}` or `{scope:"all-visible",text}`, optionally with the previous response's `continuation`. Returns `{complete,articles}` and an optional `continuation` when another page exists. Each article has its space, breadcrumb, title, page link and up to two plain-text passages linking directly to the rendered heading. `private, no-store`. |
 
-An empty `articles` array is a verified no-match result. A federation can instead be partial (`complete:false`), or return `204` when there are no visible searchable spaces. An unknown or inaccessible point scope returns `404` without validators; a visible scope with no verified index returns `503` with `Retry-After`. Settled queries are limited to 128 characters, eight tokens and 20 article groups. The endpoints apply a per-address token bucket (`429` when exhausted).
+An empty `articles` array is a verified no-match result. A federation can instead be partial (`complete:false`), or return `204` when there are no visible searchable spaces. An unknown or inaccessible point scope returns `404` without validators; a visible scope with no verified index returns `503` with `Retry-After`. Settled queries are limited to 128 characters, eight tokens and **20 article groups per page**, not twenty matches overall. The endpoints apply a per-address token bucket (`429` when exhausted).
 
+For **Show more**, repeat the same query and scope with the returned `continuation` object unchanged (`{tier,rank,spaceId,version}`). It identifies a position in the deterministic ranking and binds it to the query, reader roles and visible index generations; it is **not** an authorization token. Every page rechecks access before opening or querying indexes. A changed query, authorized scope or generation returns `409`; discard the old results and restart without a continuation. A malformed position returns `400`. Partial responses have no continuation: Retry restarts the search rather than skipping unavailable spaces. `complete` describes space availability, not whether all result pages have been fetched. No exact global total is calculated; the UI says "Showing N matching articles" while more are available.
+
+Search authorizes the reader **before opening or querying a space's SQLite database**, not only before returning its results. For `all-visible`, the server selects the allowed spaces using the same effective permissions as article access; inaccessible indexes are never searched and cannot affect ranking or completeness. Supplying a forbidden `spaceId` does not bypass this check, even for a cached index. Manifest and index downloads also authorize before validators or bytes are returned; restricted spaces never offer a browser-downloadable index. This contract uses SmartDocs' space-wide access policies, not independent per-article ACLs.
 ### Test-only
 
 These are mapped **only** when `Testing:ContentMutationEnabled` is true. When it is false the routes do not exist, rather than existing and refusing. ^[code-17] ^[configuration-21]

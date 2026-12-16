@@ -26,7 +26,7 @@ public static class RenderedArtifactGenerator
 {
     /// <summary>
     /// Renders <paramref name="names"/> under <paramref name="sourceRoot"/> into
-    /// <c>.render/&lt;pipeline&gt;/…</c> beneath <paramref name="outputRoot"/>.
+    /// <c>.smartdocs/render/&lt;pipeline&gt;/…</c> beneath <paramref name="outputRoot"/>.
     /// </summary>
     /// <param name="routeBase">The space's mount, such as <c>/learn</c>; empty or <c>/</c> when it is root-mounted.
     /// Rendered links depend on it, so a stored rendering belongs to one mount.</param>

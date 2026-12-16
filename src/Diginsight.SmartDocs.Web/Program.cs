@@ -24,10 +24,12 @@ using Diginsight.SmartDocs.Web.Sites;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Components.Web;
+using Diginsight.Diagnostics.AspNetCore;
+using OpenTelemetry.Trace;
 
 namespace Diginsight.SmartDocs.Web;
 
-public class Program 
+public class Program
 {
     private static readonly string SmartCacheServiceBusSubscriptionName = Guid.NewGuid().ToString("N");
 
@@ -51,10 +53,32 @@ public class Program
             IConfiguration configuration = builder.Configuration;
             IWebHostEnvironment environment = builder.Environment;
 
+            bool documentTelemetryEnabled = configuration.GetValue<bool>("Observability:DocumentRetrievalEnabled");
+            if (documentTelemetryEnabled &&
+                string.IsNullOrWhiteSpace(configuration["OpenTelemetry:AzureMonitorConnectionString"]) &&
+                configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"] is { Length: > 0 } connectionString)
+            {
+                builder.Configuration.AddInMemoryCollection(
+                    [new KeyValuePair<string, string?>("OpenTelemetry:AzureMonitorConnectionString", connectionString)]);
+            }
+
             // Diginsight telemetry integrated with OpenTelemetry (+ log4net file logging).
             services.AddAspNetCoreObservability(configuration, environment, out IOpenTelemetryOptions openTelemetryOptions);
             observabilityManager.AttachTo(services);
             services.AddHttpObservability(openTelemetryOptions);
+
+            if (documentTelemetryEnabled)
+            {
+                if (!openTelemetryOptions.EnableTraces)
+                    throw new InvalidOperationException("Document retrieval telemetry requires OpenTelemetry:EnableTraces.");
+
+                services.AddOpenTelemetry().WithTracing(tracing => tracing
+                    .AddSource(DocumentTelemetry.SourceName)
+                    .SetHttpHeadersSampler(
+                        sp => new ParentBasedSampler(new TraceIdRatioBasedSampler(
+                            sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value.TracingSamplingRatio)),
+                        static (_, fallback) => new DocumentSampler(fallback)));
+            }
 
             services.TryAddSingleton<EarlyLoggingManager>(observabilityManager);
             services.AddHttpContextAccessor();
@@ -149,6 +173,8 @@ public class Program
             services.AddScoped(_ => new ThemeState(themes));
             var spaceRegistry = new SpaceRegistry(siteOptions.Spaces);
             services.AddSingleton(spaceRegistry);
+            services.AddSingleton(sp => new DocumentTelemetry(
+                spaceRegistry, sp.GetRequiredService<IHttpContextAccessor>(), documentTelemetryEnabled));
             logger.LogInformation(
                 "Site '{Title}' publishes {Count} space(s): {Spaces}",
                 siteOptions.Title,
@@ -286,7 +312,8 @@ public class Program
                     sp.GetRequiredService<IMarkdownRenderer>(),
                     sp.GetRequiredService<ILogger<CachedContentSource>>(),
                     sp.GetRequiredService<PrerenderPolicy>(),
-                    sp.GetService<IArtifactWriteBackScheduler>());
+                    sp.GetService<IArtifactWriteBackScheduler>(),
+                    sp.GetRequiredService<DocumentTelemetry>());
             });
             services.AddSingleton<IContentSource>(sp => sp.GetRequiredService<CachedContentSource>());
             services.AddSingleton<IContentLister>(sp => sp.GetRequiredService<CachedContentSource>());
@@ -378,6 +405,10 @@ public class Program
 
             app = builder.Build();
             logger.LogDebug("Host built");
+
+            if (documentTelemetryEnabled &&
+                string.IsNullOrWhiteSpace(configuration["OpenTelemetry:AzureMonitorConnectionString"]))
+                app.Logger.LogWarning("Document retrieval telemetry is enabled without an Azure Monitor connection string; the Azure dashboard will not receive these observations.");
 
             if (!app.Environment.IsDevelopment())
             {

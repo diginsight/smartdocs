@@ -44,7 +44,7 @@ if (!isMainThread) {
         ['"navigation"*', 'navigation'], ['"http endpoints"', 'http endpoints'],
         ['"flattened article index"', 'flattened article index'], ['"telemet"*', 'telemet'],
         ['"cafe"', 'cafe'], ['("c#"* OR "csharp"*)', 'csharp'], ['("\ue000net"* OR "dotnet"*)', 'dotnet'],
-        ['"telemetry_counter"', 'telemetry_counter'], ['"missingbodyword"', 'missingbodyword']
+        ['"telemetry_counter"', 'telemetry_counter'], ['"pagingfixture"', 'pagingfixture'], ['"missingbodyword"', 'missingbodyword']
     ];
     const native = spawnSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
         [fileURLToPath(new URL('./native-fixture.py', import.meta.url))], { input: JSON.stringify(queries), encoding: 'utf8' });
@@ -84,6 +84,24 @@ if (!isMainThread) {
                     assert.ok(Math.abs(nativeScore - score) < 1e-10);
                 }
             }
+        });
+    });
+
+    test('The worker can reach matches after the first twenty without downloading another index', async () => {
+        await exercise(async send => {
+            const opened = await send('open', { manifest, sql: fixture.sql });
+            assert.equal(opened.ok, true);
+            const first = await send('query', { match: '"pagingfixture"', exact: 'pagingfixture' });
+            assert.equal(first.ok, true);
+            assert.equal(first.value.length, 42, 'Twenty-one two-passage articles include lookahead');
+            const boundary = first.value[38];
+            const next = await send('query', { match: '"pagingfixture"', exact: 'pagingfixture',
+                after: { tier: boundary.tier, rank: boundary.rank, spaceId: 'fixture', version: 'r1' } });
+            assert.equal(next.ok, true);
+            assert.equal(next.value.length, 12);
+            assert.deepEqual([...new Set([...first.value.slice(0, 40), ...next.value].map(h => h.route))],
+                Array.from({ length: 26 }, (_, i) => `page-${String(i + 1).padStart(2, '0')}`));
+            assert.deepEqual(next.fetches, opened.fetches);
         });
     });
 

@@ -56,7 +56,7 @@ internal static class BlobReplicaChecks
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string revision = Guid.NewGuid().ToString("N");
         async Task MarkerAsync(string state, string[] paths, string? previous = null) =>
-            await container.GetBlobClient(BlobPublication.BlobName).UploadAsync(
+            await container.GetBlobClient(StorageLayout.Current.MarkerBlob).UploadAsync(
                 BinaryData.FromObjectAsJson(new BlobPublication(1, revision, previous, state, paths, "local-fixture")),
                 overwrite: true);
         async Task ResetAsync()
@@ -176,14 +176,14 @@ internal static class BlobReplicaChecks
             await MarkerAsync("ready", [], prior);
             assert((await clientB.GetAsync("/_page/test/article")).StatusCode == HttpStatusCode.OK,
                 "completed publication recovers without restart");
-            await container.GetBlobClient(BlobPublication.BlobName).DeleteAsync();
+            await container.GetBlobClient(StorageLayout.Current.MarkerBlob).DeleteAsync();
             assert((await clientB.GetAsync("/_page/test/article")).StatusCode == HttpStatusCode.ServiceUnavailable,
                 "missing durable marker never falls back to a cached grant");
-            await PutAsync(BlobPublication.BlobName, "{");
+            await PutAsync(StorageLayout.Current.MarkerBlob, "{");
             assert((await clientB.GetAsync("/_page/test/article")).StatusCode == HttpStatusCode.ServiceUnavailable,
                 "malformed durable marker never falls back to stale content");
             await ResetAsync();
-            assert((await clientB.GetAsync("/_content/test/_smartdocs/revision.json")).StatusCode == HttpStatusCode.NotFound,
+            assert((await clientB.GetAsync($"/_content/test/{StorageLayout.Current.MarkerBlob}")).StatusCode == HttpStatusCode.NotFound,
                 "publication control blob is not served as raw content");
 
             // An old in-flight value may finish after a revision has changed; it must not escape.
@@ -331,8 +331,8 @@ internal static class BlobReplicaChecks
             string key = message.Request.Uri.ToUri().AbsolutePath.Split('/', 4).Last();
             counts.AddOrUpdate(key, 1, (_, value) => value + 1);
         }
-        public int MarkerReads => Count(BlobPublication.BlobName);
-        public int ContentReads => counts.Where(pair => pair.Key != BlobPublication.BlobName).Sum(pair => pair.Value);
+        public int MarkerReads => Count(StorageLayout.Current.MarkerBlob);
+        public int ContentReads => counts.Where(pair => pair.Key != StorageLayout.Current.MarkerBlob).Sum(pair => pair.Value);
         public int Count(string key) => counts.GetValueOrDefault(key);
         public void Reset() => counts.Clear();
     }

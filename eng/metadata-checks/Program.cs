@@ -16,6 +16,19 @@ internal static class MetadataChecks
     {
         try
         {
+            if (args is ["measure-document-telemetry"])
+            {
+                await DocumentTelemetryChecks.MeasureAsync();
+                return 0;
+            }
+
+            if (args is ["test-document-telemetry"])
+            {
+                await DocumentTelemetryChecks.RunAsync();
+                await MetadataRegressionChecks.RunAsync();
+                return 0;
+            }
+
             if (args is ["test"])
             {
                 await TestAsync();
@@ -45,6 +58,7 @@ internal static class MetadataChecks
             {
                 await NavigationChecks.RunAsync(Assert);
                 Console.WriteLine($"PASS: {assertions} navigation assertions.");
+                await NavigationRegressionChecks.RunAsync();
                 return 0;
             }
 
@@ -99,7 +113,7 @@ internal static class MetadataChecks
                 return 0;
             }
 
-            Console.Error.WriteLine("Usage: MetadataChecks test | test-authorization | test-login | test-navigation | test-blob-recovery [--serve] | test-metadata | test-prerender | test-search | measure-search <articles:1..100000> | validate-tree <content-root> [--require-access] | validate-file <metadata.yml> [--root]");
+            Console.Error.WriteLine("Usage: MetadataChecks test | test-document-telemetry | measure-document-telemetry | test-authorization | test-login | test-navigation | test-blob-recovery [--serve] | test-metadata | test-prerender | test-search | measure-search <articles:1..100000> | validate-tree <content-root> [--require-access] | validate-file <metadata.yml> [--root]");
             return 2;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)

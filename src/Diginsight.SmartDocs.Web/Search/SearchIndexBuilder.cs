@@ -26,9 +26,9 @@ public static class SearchIndexBuilder
 {
     public const int Schema = 1;
     public const int ApplicationId = 0x53445331; // SDS1
-    public const string Rules = "smartdocs-search/v1-markdig-toc-unicode61-technical1-rank2";
+    public const string Rules = "smartdocs-search/v1-markdig-toc-unicode61-technical1-rank3-title-nav";
     public const long DefaultMaxBytes = 536870912;
-    internal const string ArticlesTable = "CREATE TABLE articles(articleId INTEGER PRIMARY KEY, route TEXT NOT NULL UNIQUE, breadcrumb TEXT NOT NULL, title TEXT NOT NULL, exactTitle TEXT NOT NULL)";
+    internal const string ArticlesTable = "CREATE TABLE articles(articleId INTEGER PRIMARY KEY, route TEXT NOT NULL UNIQUE, breadcrumb TEXT NOT NULL, title TEXT NOT NULL, exactTitle TEXT NOT NULL, navOrder INTEGER NOT NULL)";
     internal const string SectionsTable = "CREATE TABLE sections(sectionId INTEGER PRIMARY KEY, articleId INTEGER NOT NULL REFERENCES articles, ordinal INTEGER NOT NULL, anchor TEXT, heading TEXT, exactHeading TEXT, UNIQUE(articleId, ordinal))";
     internal const string PostingsTable = "CREATE VIRTUAL TABLE postings USING fts5(title, heading, body, tokenize='unicode61 remove_diacritics 2 tokenchars ''_#''')";
     internal const string RankedTermsTable = "CREATE TABLE rankedTerms(expression TEXT NOT NULL, exact TEXT NOT NULL, position INTEGER NOT NULL, sectionId INTEGER NOT NULL REFERENCES sections, tier INTEGER NOT NULL, score REAL NOT NULL, excerpt TEXT NOT NULL, PRIMARY KEY(expression,exact,position)) WITHOUT ROWID";
@@ -65,9 +65,10 @@ public static class SearchIndexBuilder
                 using (var tx = db.BeginTransaction())
                 {
                     Execute(ArticlesTable + ";" + SectionsTable + ";" + PostingsTable + ";" + RankedTermsTable + ";", tx);
-                    using var article = Insert("INSERT INTO articles VALUES ($id,$route,$breadcrumb,$title,$exact)", tx);
+                    using var article = Insert("INSERT INTO articles VALUES ($id,$route,$breadcrumb,$title,$exact,$navOrder)", tx);
                     using var section = Insert("INSERT INTO sections VALUES ($id,$article,$ordinal,$anchor,$heading,$exact)", tx);
                     using var posting = Insert("INSERT INTO postings(rowid,title,heading,body) VALUES ($id,$title,$heading,$body)", tx);
+                    var navigation = new List<(int Id, SortTuple[] Path, string Key)>();
                     foreach (var entry in corpus.Articles(warn, ct))
                     {
                         ct.ThrowIfCancellationRequested();
@@ -84,7 +85,8 @@ public static class SearchIndexBuilder
                         if (skipPrefix < 0) { warn($"Skipping ambiguous front matter: {entry.Key}"); continue; }
                         RenderedSearchText extracted = RenderedSearchText.Extract(page, head.Title, skipPrefix);
                         string title = head.Title ?? extracted.FirstHeading ?? entry.Fallback;
-                        Write(article, ++articles, entry.Route, entry.Breadcrumb, title, SearchWords.ExactText(title));
+                        Write(article, ++articles, entry.Route, entry.Breadcrumb, title, SearchWords.ExactText(title), 0);
+                        navigation.Add((articles, entry.NavPath, entry.Key));
                         for (int i = 0; i < extracted.Passages.Count; i++)
                         {
                             ct.ThrowIfCancellationRequested();
@@ -94,6 +96,7 @@ public static class SearchIndexBuilder
                                 p.Heading is null ? null : SearchWords.ForPostings(p.Heading), SearchWords.ForPostings(p.Body));
                         }
                     }
+                    WriteNavOrder(db, tx, navigation, ct);
                     Execute("INSERT INTO postings(postings) VALUES('optimize'); INSERT INTO postings(postings) VALUES('integrity-check');", tx);
                     SearchRankMaterializer.Populate(db, tx, sections, ct);
                     tx.Commit();
@@ -150,6 +153,30 @@ public static class SearchIndexBuilder
     {
         for (int i = 0; i < values.Length; i++) cmd.Parameters[i].Value = values[i] ?? DBNull.Value;
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Stores each indexed article's zero-based position in the menu's depth-first order
+    /// (the space index is 0). Positions count only the pages actually indexed.
+    /// </summary>
+    private static void WriteNavOrder(SqliteConnection db, SqliteTransaction tx,
+        List<(int Id, SortTuple[] Path, string Key)> navigation, CancellationToken ct)
+    {
+        navigation.Sort((x, y) => SearchCorpus.CompareNavPaths(x.Path, y.Path) is int c && c != 0
+            ? c : string.CompareOrdinal(x.Key, y.Key));
+        using var update = db.CreateCommand();
+        update.Transaction = tx;
+        update.CommandText = "UPDATE articles SET navOrder = $order WHERE articleId = $id";
+        var order = update.Parameters.Add("$order", SqliteType.Integer);
+        var id = update.Parameters.Add("$id", SqliteType.Integer);
+        update.Prepare();
+        for (int i = 0; i < navigation.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            order.Value = i;
+            id.Value = navigation[i].Id;
+            update.ExecuteNonQuery();
+        }
     }
 
     private static int FrontMatterPrefix(string markdown, string contentDir, RenderedPage page, MarkdigMarkdownRenderer renderer)

@@ -28,7 +28,8 @@ public sealed class CachedContentSource(
     IMarkdownRenderer renderer,
     ILogger<CachedContentSource> logger,
     PrerenderPolicy? prerender = null,
-    IArtifactWriteBackScheduler? writeBackScheduler = null) : IContentSource, IContentLister
+    IArtifactWriteBackScheduler? writeBackScheduler = null,
+    DocumentTelemetry? documents = null) : IContentSource, IContentLister
 {
     private const string ArticleCacheKind = "article-v2";
     private readonly string origin = Guid.NewGuid().ToString("N");
@@ -62,92 +63,111 @@ public sealed class CachedContentSource(
         }
 
         var key = new ContentPathCacheKey(ArticleCacheKind, ContentPathCacheKey.Normalize(contentKey));
-        CachedArticleRecord? previous = smartCache.TryGetDirectFromMemory(
-            key, out _, out object? cached) ? cached as CachedArticleRecord : null;
-
         return GetRecordAsync();
 
         async Task<CachedArticleRecord> GetRecordAsync()
         {
-            async Task<CachedArticleRecord> BuildAsync(CancellationToken innerCt)
+            using DocumentTelemetry.Retrieval? retrieval = documents?.Start(key.Path);
+            try
             {
-                long startedGeneration = invalidations.Generation(key);
-                PrerenderSettings settings = prerender?.For(contentKey) ?? PrerenderSettings.Off;
-                string? pipelineId = settings.Read && inner is IRenderedArtifactReader reader &&
-                    reader.SupportsArtifacts(contentKey) ? renderer.PipelineId : null;
-                bool artifactAttempted = false;
-                string? rejectedArtifactETag = null;
-                if (pipelineId is not null && previous?.Content is null)
+                CachedArticleRecord? previous = smartCache.TryGetDirectFromMemory(
+                    key, out _, out object? cached) ? cached as CachedArticleRecord : null;
+
+                async Task<CachedArticleRecord> BuildAsync(CancellationToken innerCt)
                 {
-                    ArtifactRead artifact = await TryReadArtifactAsync(
-                        contentKey, pipelineId, previous?.ArtifactETag, innerCt);
-                    if (artifact.Record is { } fromArtifact)
+                    retrieval?.CacheMiss();
+                    retrieval?.Stage("source_read");
+                    long startedGeneration = invalidations.Generation(key);
+                    PrerenderSettings settings = prerender?.For(contentKey) ?? PrerenderSettings.Off;
+                    string? pipelineId = settings.Read && inner is IRenderedArtifactReader reader &&
+                        reader.SupportsArtifacts(contentKey) ? renderer.PipelineId : null;
+                    bool artifactAttempted = false;
+                    string? rejectedArtifactETag = null;
+                    if (pipelineId is not null && previous?.Content is null)
                     {
-                        return fromArtifact;
+                        ArtifactRead artifact = await TryReadArtifactAsync(
+                            contentKey, pipelineId, previous?.ArtifactETag, innerCt, retrieval);
+                        if (artifact.Record is { } fromArtifact)
+                        {
+                            return fromArtifact;
+                        }
+
+                        if (artifact.Unchanged && previous is not null)
+                        {
+                            return previous with { FullNeedsValidation = false };
+                        }
+
+                        artifactAttempted = artifact.Conclusive;
+                        rejectedArtifactETag = artifact.RejectedETag;
                     }
 
-                    if (artifact.Unchanged && previous is not null)
+                    ContentResult? content;
+                    if (previous?.Content is { } previousContent &&
+                        inner is IConditionalContentSource conditionalSource)
                     {
-                        return previous with { FullNeedsValidation = false };
+                        ContentValidationResult validation = await conditionalSource.GetIfChangedAsync(
+                            contentKey, previousContent.ETag, innerCt);
+                        content = validation.NotModified ? previousContent : validation.Content;
+                    }
+                    else
+                    {
+                        content = await inner.GetAsync(contentKey, innerCt);
                     }
 
-                    artifactAttempted = artifact.Conclusive;
-                    rejectedArtifactETag = artifact.RejectedETag;
+                    if (content is null)
+                    {
+                        return CachedArticleRecord.Missing;
+                    }
+
+                    if (previous is { Content: { } priorContent, Page: not null, ResponseBytes: not null } &&
+                        string.Equals(priorContent.ETag, content.ETag, StringComparison.Ordinal))
+                    {
+                        return previous with { Content = content, FullNeedsValidation = false };
+                    }
+
+                    RenderedArticle article = await RenderedArtifacts.RenderAsync(renderer, contentKey, content.Bytes, innerCt, retrieval);
+                    retrieval?.Stage("unknown");
+                    if (artifactAttempted && settings.WriteBack && pipelineId is not null)
+                    {
+                        ScheduleWriteBack(
+                            key, contentKey, pipelineId, content, article, settings.MinSourceBytes,
+                            rejectedArtifactETag, startedGeneration);
+                    }
+
+                    return new CachedArticleRecord(
+                        true,
+                        content,
+                        article.Head,
+                        article.Page,
+                        article.ResponseBytes,
+                        article.ResponseETag);
                 }
 
-                ContentResult? content;
-                if (previous?.Content is { } previousContent &&
-                    inner is IConditionalContentSource conditionalSource)
+                CachedArticleRecord record = await ReadRecordAsync(key, freshness.Content, BuildAsync, ct, retrieval);
+                if (!record.Exists && freshness.Missing < freshness.Content)
                 {
-                    ContentValidationResult validation = await conditionalSource.GetIfChangedAsync(
-                        contentKey, previousContent.ETag, innerCt);
-                    content = validation.NotModified ? previousContent : validation.Content;
+                    record = await ReadRecordAsync(key, freshness.Missing, BuildAsync, ct, retrieval);
                 }
-                else
+                while (record.Exists && (!record.HasFullRepresentation() || record.FullNeedsValidation))
                 {
-                    content = await inner.GetAsync(contentKey, innerCt);
-                }
-
-                if (content is null)
-                {
-                    return CachedArticleRecord.Missing;
+                    previous = record;
+                    retrieval?.CacheMiss();
+                    record = await ReadRecordAsync(key, TimeSpan.Zero, BuildAsync, ct, retrieval);
                 }
 
-                if (previous is { Content: { } priorContent, Page: not null, ResponseBytes: not null } &&
-                    string.Equals(priorContent.ETag, content.ETag, StringComparison.Ordinal))
-                {
-                    return previous with { Content = content, FullNeedsValidation = false };
-                }
-
-                RenderedArticle article = await RenderedArtifacts.RenderAsync(renderer, contentKey, content.Bytes, innerCt);
-                if (artifactAttempted && settings.WriteBack && pipelineId is not null)
-                {
-                    ScheduleWriteBack(
-                        key, contentKey, pipelineId, content, article, settings.MinSourceBytes,
-                        rejectedArtifactETag, startedGeneration);
-                }
-
-                return new CachedArticleRecord(
-                    true,
-                    content,
-                    article.Head,
-                    article.Page,
-                    article.ResponseBytes,
-                    article.ResponseETag);
+                retrieval?.Complete(record.Exists);
+                return record;
             }
-
-            CachedArticleRecord record = await ReadRecordAsync(key, freshness.Content, BuildAsync, ct);
-            if (!record.Exists && freshness.Missing < freshness.Content)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                record = await ReadRecordAsync(key, freshness.Missing, BuildAsync, ct);
+                retrieval?.Cancel();
+                throw;
             }
-            while (record.Exists && (!record.HasFullRepresentation() || record.FullNeedsValidation))
+            catch (Exception exception)
             {
-                previous = record;
-                record = await ReadRecordAsync(key, TimeSpan.Zero, BuildAsync, ct);
+                retrieval?.Fail(exception);
+                throw;
             }
-
-            return record;
         }
     }
 
@@ -160,7 +180,8 @@ public sealed class CachedContentSource(
         CachedArticleRecord? Record, bool Unchanged, bool Conclusive, string? RejectedETag);
 
     private async Task<ArtifactRead> TryReadArtifactAsync(
-        string contentKey, string pipelineId, string? heldETag, CancellationToken ct)
+        string contentKey, string pipelineId, string? heldETag, CancellationToken ct,
+        DocumentTelemetry.Retrieval? retrieval)
     {
         ContentValidationResult result;
         try
@@ -172,6 +193,7 @@ public sealed class CachedContentSource(
             // A failed read says nothing about whether a rendering exists, so the article is read and
             // rendered the usual way and nothing is written.
             PrerenderDiagnostics.Read("error");
+            retrieval?.Artifact("error");
             logger.LogWarning(ex, "Could not read the stored rendering of {Key}; rendering it instead", contentKey);
             return new ArtifactRead(null, false, false, null);
         }
@@ -179,12 +201,14 @@ public sealed class CachedContentSource(
         if (result.NotModified)
         {
             PrerenderDiagnostics.Read("unchanged");
+            retrieval?.Artifact("unchanged");
             return new ArtifactRead(null, true, false, null);
         }
 
         if (result.Content is not { } stored)
         {
             PrerenderDiagnostics.Read("miss");
+            retrieval?.Artifact("miss");
             return new ArtifactRead(null, false, true, null);
         }
 
@@ -194,6 +218,7 @@ public sealed class CachedContentSource(
         if (parsed is null || !RenderedArtifacts.Matches(parsed, pipelineId, contentKey))
         {
             PrerenderDiagnostics.Read("invalid");
+            retrieval?.Artifact("invalid");
             logger.LogInformation(
                 "The stored rendering of {Key} is not usable by pipeline {Pipeline}; rendering it instead",
                 contentKey,
@@ -202,6 +227,7 @@ public sealed class CachedContentSource(
         }
 
         PrerenderDiagnostics.Read("hit");
+        retrieval?.Artifact("hit");
         var record = new CachedArticleRecord(
             true, null, parsed.Header.Head, parsed.Page, parsed.ResponseBytes, parsed.ResponseETag,
             ArtifactETag: stored.ETag);
@@ -286,7 +312,8 @@ public sealed class CachedContentSource(
         ContentPathCacheKey key,
         TimeSpan maxAge,
         Func<CancellationToken, Task<CachedArticleRecord>> valueFactory,
-        CancellationToken ct)
+        CancellationToken ct,
+        DocumentTelemetry.Retrieval? retrieval = null)
     {
         bool forceOrigin = false;
         while (true)
@@ -313,6 +340,7 @@ public sealed class CachedContentSource(
             if ((record.Origin == origin && record.Generation != current) ||
                 (record.Origin != origin && current != 0))
             {
+                retrieval?.CacheMiss();
                 forceOrigin = true;
                 continue;
             }

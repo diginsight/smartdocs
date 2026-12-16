@@ -41,6 +41,12 @@ public sealed class NavChangePublisher(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!metrics.WarmupEnabled)
+        {
+            logger.LogInformation("Navigation background metadata reconciliation disabled by configuration");
+            return;
+        }
+
         await foreach (bool _ in _reconcile.Reader.ReadAllAsync(stoppingToken))
         {
             await foreground.WaitForBackgroundTurnAsync(MaximumForegroundPause, stoppingToken);
@@ -72,6 +78,7 @@ public sealed class NavChangePublisher(
     /// Records a changed content <paramref name="path"/>: stamps the folder and every ancestor as
     /// needing a refold. Synchronous, O(depth), no I/O — the drain is scheduled and debounced.
     /// An empty path is a whole-site change, handled by <see cref="RediscoverInBackground"/>.
+    /// With warmup disabled, only invalidates metrics and notifies affected readers; no crawl runs.
     /// </summary>
     public async Task PublishChangeAsync(string path)
     {
@@ -85,14 +92,14 @@ public sealed class NavChangePublisher(
             // before the publish, still marked complete; now every cell refolds, and the tree is
             // walked again so folders created by the publish get cells of their own.
             metrics.InvalidateAll();
-            RediscoverInBackground();
+            if (metrics.WarmupEnabled) RediscoverInBackground();
         }
         else
         {
             metrics.Invalidate(FolderOf(normalized));
         }
 
-        if (normalized.Length == 0 || MetadataFiles.IsCarrierKey(normalized))
+        if (!metrics.WarmupEnabled || normalized.Length == 0 || MetadataFiles.IsCarrierKey(normalized))
         {
             await PublishMetadataRefreshAsync(normalized);
         }
@@ -116,6 +123,15 @@ public sealed class NavChangePublisher(
         if (changedSpace is not null)
         {
             await PublishTargetedMetadataRefreshAsync(SpaceById(changedSpace), ct);
+            return;
+        }
+
+        if (!metrics.WarmupEnabled)
+        {
+            foreach (SpaceOptions space in spaces.All)
+            {
+                await PublishTargetedMetadataRefreshAsync(space, ct);
+            }
             return;
         }
 
@@ -150,7 +166,7 @@ public sealed class NavChangePublisher(
 
                         if (retry)
                         {
-                            _reconcile.Writer.TryWrite(true);
+                            ScheduleReconciliation();
                             continue;
                         }
 
@@ -198,14 +214,14 @@ public sealed class NavChangePublisher(
                     {
                         await hub.Clients.Group(ActiveRoleSets.GroupOf(roles)).SendAsync(NavHubContract.RefreshRequired, ct);
                         activeRoleSets.Refreshed(roles, current, space.Id);
-                        _reconcile.Writer.TryWrite(true);
+                        ScheduleReconciliation();
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "Targeted metadata refresh publish failed for a role set");
-                    _reconcile.Writer.TryWrite(true);
+                    ScheduleReconciliation();
                 }
             }
         }
@@ -230,6 +246,11 @@ public sealed class NavChangePublisher(
 
     private SpaceOptions SpaceById(string id) =>
         spaces.ById(id) ?? throw new InvalidOperationException($"Visible space '{id}' is not registered.");
+
+    private void ScheduleReconciliation()
+    {
+        if (metrics.WarmupEnabled) _reconcile.Writer.TryWrite(true);
+    }
 
     private void RediscoverInBackground()
     {
@@ -398,7 +419,7 @@ public sealed class NavChangePublisher(
 
                 await caller.SendAsync(NavHubContract.VisibleSpaces, visibility.VisibleSpaceIds.ToArray(), ct);
                 reconcile |= activeRoleSets.RememberVisibility(roles, baseline);
-                if (reconcile) _reconcile.Writer.TryWrite(true);
+                if (reconcile) ScheduleReconciliation();
 
                 var records = new List<FolderRecord>();
                 if (metrics.TryGet(string.Empty) is not null)

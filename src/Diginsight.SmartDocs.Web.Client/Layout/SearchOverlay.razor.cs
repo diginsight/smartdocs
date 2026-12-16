@@ -27,6 +27,8 @@ public partial class SearchOverlay
     private bool _foreground = true, _online = true;
     private Status _status;
     private SearchArticle[] _articles = [];
+    private SearchContinuation? _continuation;
+    private bool _loadingMore;
     private DateTimeOffset _retryAfter, _verifiedAt;
     private long _requestId;
     private CancellationTokenSource? _request, _context;
@@ -48,7 +50,8 @@ public partial class SearchOverlay
         Status.Unavailable when !_online => "Search is unavailable while offline.",
         Status.Unavailable => CoolingDown ? "Search is temporarily unavailable. Please wait before retrying." : "Search is temporarily unavailable.",
         Status.Partial => "Partial results: some spaces are temporarily unavailable.",
-        Status.Ready => (_articles.Length switch { 0 => "No matching articles.", 1 => "1 matching article.", var n => $"{n} matching articles." })
+        Status.Ready => (_continuation is not null ? $"Showing {_articles.Length} matching articles."
+            : _articles.Length switch { 0 => "No matching articles.", 1 => "1 matching article.", var n => $"{n} matching articles." })
             + (_localFailed ? " Searched on the server." : ""),
         _ => "Type at least two characters to search the documentation.",
     };
@@ -126,6 +129,9 @@ public partial class SearchOverlay
         return SearchAsync(debounce: false);
     }
 
+    private Task LoadMore() => _continuation is null || _loadingMore
+        ? Task.CompletedTask : SearchAsync(debounce: false, more: true);
+
     private void VisibleChanged(IReadOnlyList<string> _) => Invalidate();
     private void Invalidate() => _ = InvokeAsync(async () =>
     {
@@ -157,10 +163,15 @@ public partial class SearchOverlay
 
     private bool IsFresh => _hub?.IsConnected == true && DateTimeOffset.UtcNow - _verifiedAt < TimeSpan.FromSeconds(60);
 
-    private async Task SearchAsync(bool debounce = true)
+    private async Task SearchAsync(bool debounce = true, bool more = false)
     {
         CancelRequest();
-        _articles = [];
+        SearchContinuation? after = more ? _continuation : null;
+        if (!more)
+        {
+            _articles = [];
+            _continuation = null;
+        }
         string text = _text; // A trailing space terminates the final-token prefix in the shared grammar.
         bool tooShort = text.Trim().Length < 2;
         if (!Open || !_foreground || tooShort)
@@ -183,6 +194,7 @@ public partial class SearchOverlay
 
         var request = new CancellationTokenSource();
         _request = request;
+        _loadingMore = more;
         CancellationToken token = request.Token;
         long id = ++_requestId;
         try
@@ -193,7 +205,7 @@ public partial class SearchOverlay
                 await WaitForRetryAsync(token);
                 return;
             }
-            _status = Status.Loading;
+            if (!more) _status = Status.Loading;
             StateHasChanged();
             if (debounce) await Task.Delay(250, token);
 
@@ -205,18 +217,24 @@ public partial class SearchOverlay
                 token.ThrowIfCancellationRequested();
                 if (manifest.Mode == "local" && !_localFailed)
                 {
+                    if (after is not null && after.Version != manifest.Revision)
+                        throw new SearchFailure(false, default, restart: true);
                     try
                     {
                         _moduleLoad ??= JS.InvokeAsync<IJSObjectReference>("import", "./js/search-client.mjs").AsTask();
                         _module = await _moduleLoad.WaitAsync(token);
                         token.ThrowIfCancellationRequested();
                         var hits = await _module.InvokeAsync<SearchHit[]>("query", token, id, manifest,
-                            SearchSql.CommandText, expression.Match, expression.Exact);
+                            SearchSql.CommandText, expression.Match, expression.Exact, after);
                         token.ThrowIfCancellationRequested();
                         var space = Site.Spaces.FirstOrDefault(s => s.SearchEnabled && s.Id == scope)
                             ?? throw new SearchFailure(true, default);
                         string routeBase = space.IsRootMounted ? "" : space.RouteBase;
-                        response = new(true, SearchResults.FromHits(scope, routeBase, hits));
+                        var articles = SearchResults.FromHits(scope, routeBase, hits, SearchResults.Limit + 1);
+                        SearchHit? last = articles.Length > SearchResults.Limit
+                            ? hits.GroupBy(h => h.Route, StringComparer.Ordinal).ElementAt(SearchResults.Limit - 1).First() : null;
+                        response = new(true, articles.Take(SearchResults.Limit).ToArray(),
+                            last is null ? null : new(last.Tier, last.Rank, scope, manifest.Revision));
                     }
                     catch (Exception ex) when (ex is JSException or JsonException or NotSupportedException)
                     {
@@ -224,6 +242,7 @@ public partial class SearchOverlay
                         _localFailed = true;
                         if (_moduleLoad?.IsFaulted == true) _moduleLoad = null;
                         await WorkerActionAsync("reset", false);
+                        if (after is not null) throw new SearchFailure(false, default, restart: true);
                     }
                 }
             }
@@ -233,7 +252,7 @@ public partial class SearchOverlay
                 using var message = new HttpRequestMessage(HttpMethod.Post, "_search/query")
                 {
                     Content = JsonContent.Create(new SearchQueryRequest(scope.Length == 0 ? "all-visible" : "space",
-                        scope.Length == 0 ? null : scope, text)),
+                        scope.Length == 0 ? null : scope, text, after)),
                 };
                 response = await ReadAsync<SearchQueryResponse>(message, token);
             }
@@ -241,16 +260,24 @@ public partial class SearchOverlay
             if (response.Articles is null || response.Articles.Any(a => !LocalLink(a.Href)
                 || a.Matches is null || a.Matches.Any(m => !LocalLink(m.Href))))
                 throw new JsonException("Invalid result links.");
-            _articles = response.Articles;
+            _articles = more ? [.. _articles, .. response.Articles] : response.Articles;
+            _continuation = response.Continuation;
             _status = response.Complete ? Status.Ready : Status.Partial;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) when (ex is SearchFailure or HttpRequestException or JsonException or OperationCanceledException)
         {
             if (token.IsCancellationRequested) return;
+            _articles = [];
+            _continuation = null;
+            _manifest = null;
+            if (ex is SearchFailure { Restart: true } && after is not null)
+            {
+                await SearchAsync(debounce: false);
+                return;
+            }
             _status = ex is SearchFailure { NotOffered: true } ? Status.NotOffered : Status.Unavailable;
             _retryAfter = ex is SearchFailure f ? f.RetryAfter : default;
-            _manifest = null;
             await WorkerActionAsync("reset", false);
             if (!token.IsCancellationRequested && CoolingDown)
             {
@@ -259,7 +286,11 @@ public partial class SearchOverlay
         }
         finally
         {
-            if (ReferenceEquals(_request, request)) _request = null;
+            if (ReferenceEquals(_request, request))
+            {
+                _request = null;
+                _loadingMore = false;
+            }
             request.Dispose();
         }
     }
@@ -298,10 +329,11 @@ public partial class SearchOverlay
     private static bool LocalLink(string? href) => href is { Length: > 0 } && href[0] == '/'
         && !href.StartsWith("//", StringComparison.Ordinal) && !href.Contains('\\') && !href.Any(char.IsControl);
 
-    private sealed class SearchFailure(bool notOffered, DateTimeOffset retryAfter) : Exception
+    private sealed class SearchFailure(bool notOffered, DateTimeOffset retryAfter, bool restart = false) : Exception
     {
         public bool NotOffered { get; } = notOffered;
         public DateTimeOffset RetryAfter { get; } = retryAfter;
+        public bool Restart { get; } = restart;
     }
 
     private async Task<T> ReadAsync<T>(HttpRequestMessage message, CancellationToken token)
@@ -316,13 +348,15 @@ public partial class SearchOverlay
             var retry = response.Headers.RetryAfter;
             throw new SearchFailure(response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound
                 or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
-                retry?.Date ?? (retry?.Delta is { } delay ? DateTimeOffset.UtcNow + delay : default));
+                retry?.Date ?? (retry?.Delta is { } delay ? DateTimeOffset.UtcNow + delay : default),
+                response.StatusCode == HttpStatusCode.Conflict);
         }
         return await response.Content.ReadFromJsonAsync<T>(token) ?? throw new JsonException("Empty response.");
     }
 
     private void CancelRequest()
     {
+        _loadingMore = false;
         if (_request is not { } request) return;
         _request = null;
         request.Cancel();
@@ -353,6 +387,7 @@ public partial class SearchOverlay
         _localFailed = false;
         _status = Status.Hint;
         _articles = [];
+        _continuation = null;
         _ = WorkerActionAsync("reset", keepReadyWorker);
     }
 
