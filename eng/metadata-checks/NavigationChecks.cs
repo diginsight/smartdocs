@@ -54,6 +54,8 @@ internal static class NavigationChecks
             assert(children.SequenceEqual([article]),
                 "hydrated provider does not acquire a synthetic Home that would be added twice on refresh");
         });
+
+        await ArticlePreviewChecks.RunAsync(assert);
     }
 
     private sealed class TestProvider(NavigationBootstrapState bootstrap, NavChild article) : INavProvider

@@ -56,6 +56,13 @@ public sealed class SiteOptions
 
     /// <summary>Rendering-pipeline start-up behavior.</summary>
     public SiteRenderingOptions Rendering { get; set; } = new();
+
+    /// <summary>
+    /// When true, the interactive client shows a saved, confirmed article immediately on revisit and
+    /// checks it with the server only after the reader has stayed on it for a second. False restores
+    /// blocking navigation, where every article selection waits for the server.
+    /// </summary>
+    public bool ArticlePreviewEnabled { get; set; } = true;
 }
 
 /// <summary>
@@ -243,6 +250,13 @@ public sealed class SiteShellOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SignInEnabled { get; set; }
 
+    /// <summary>
+    /// True when <see cref="SiteOptions.ArticlePreviewEnabled"/> is off. Written only when true, so a
+    /// host with previews on sends the same <c>/_site</c> body as before.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ArticlePreviewDisabled { get; set; }
+
     public static SiteShellOptions From(SiteOptions site, string logoUrl = "", bool signInEnabled = false) => new()
     {
         Title = site.Title,
@@ -257,6 +271,7 @@ public sealed class SiteShellOptions
         LogoUrl = logoUrl,
         Themes = ThemeCatalog.Resolve(site.Themes).ToList(),
         SignInEnabled = signInEnabled,
+        ArticlePreviewDisabled = !site.ArticlePreviewEnabled,
     };
 }
 
@@ -324,6 +339,9 @@ public sealed class SiteShellState
     /// <summary>True when the host signs readers in.</summary>
     public bool SignInEnabled { get; private set; }
 
+    /// <summary>True unless the host turned article previews off.</summary>
+    public bool ArticlePreviewEnabled { get; private set; } = true;
+
     /// <summary>True when this deployment has a brand mark to render in place of the icon.</summary>
     public bool HasLogo => !string.IsNullOrWhiteSpace(LogoUrl);
 
@@ -353,6 +371,7 @@ public sealed class SiteShellState
         LogoUrl = site.LogoUrl ?? string.Empty;
         Themes = ThemeCatalog.Resolve(site.Themes);
         SignInEnabled = site.SignInEnabled;
+        ArticlePreviewEnabled = !site.ArticlePreviewDisabled;
         IsConfigured = true;
         Changed?.Invoke();
     }

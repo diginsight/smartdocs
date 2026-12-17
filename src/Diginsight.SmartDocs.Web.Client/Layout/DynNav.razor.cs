@@ -1,5 +1,6 @@
 using Diginsight.SmartDocs.Web.Shared;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
+using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
@@ -103,6 +104,7 @@ public partial class DynNav
         if (_hub is not null)
         {
             _hub.MetadataChanged += OnAggregatesPushed;
+            _hub.MetadataChanged += OnPreviewsChanged;
             _hub.CountsReady += OnAggregatesPushed;
             _hub.RefreshRequired += OnMetadataRefreshRequired;
             _hub.VisibleSpaces += OnVisibleSpaces;
@@ -195,6 +197,11 @@ public partial class DynNav
     // A disconnected client may have missed metadata and access changes even when its visible
     // space membership is unchanged.
     private void OnHubReconnected() => OnMetadataRefreshRequired();
+
+    // Saved article copies under a changed folder are dropped, and a pending check on one of them is
+    // sent at once. Refresh, visibility and reconnect events reload the tab, which drops them all.
+    private void OnPreviewsChanged(IReadOnlyList<FolderRecord> records)
+        => _ = InvokeAsync(() => Services.GetService<ArticlePreviewCache>()?.RemoveChanged(records.Select(static r => r.Prefix)));
 
     private bool IsActiveRail(NavChild n) =>
         n.Prefix is not null && !string.IsNullOrEmpty(_current) &&
@@ -371,6 +378,7 @@ public partial class DynNav
         if (_hub is not null)
         {
             _hub.MetadataChanged -= OnAggregatesPushed;
+            _hub.MetadataChanged -= OnPreviewsChanged;
             _hub.CountsReady -= OnAggregatesPushed;
             _hub.RefreshRequired -= OnMetadataRefreshRequired;
             _hub.VisibleSpaces -= OnVisibleSpaces;

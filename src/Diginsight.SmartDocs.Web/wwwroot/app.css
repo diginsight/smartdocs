@@ -348,6 +348,36 @@ body {
     margin-left: auto;
 }
 
+/* The saved copy's update check, in the breadcrumb row so the label never shifts the article. */
+.article-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex: 0 1 auto;
+    margin-left: auto;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.article-check+.breadcrumb-nav {
+    margin-left: 0.5rem;
+}
+
+.article-check-retry {
+    font: inherit;
+    color: var(--brand);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0 0.4rem;
+    cursor: pointer;
+}
+
+.article-check-retry:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 .crumb-navbtn {
     display: inline-flex;
     align-items: center;

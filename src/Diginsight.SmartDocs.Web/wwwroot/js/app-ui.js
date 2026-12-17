@@ -568,6 +568,15 @@ window.appUi = {
         }
     }
     appUi.articleFragmentRendered = function () { followCurrent(false); };
+
+    // A saved copy replaces the previous article in place, without the loading placeholder that
+    // collapses the scroller, so a newly selected route has to be put back at the top explicitly.
+    appUi.articleShownFromCache = function () {
+        if (location.hash.length > 1) { followCurrent(false); return; }
+        var article = currentArticle();
+        var box = article && scrollerOf(article);
+        (box || document.scrollingElement || document.documentElement).scrollTop = 0;
+    };
     window.addEventListener('popstate', function () { followCurrent(true); });
     window.addEventListener('hashchange', function () { followCurrent(false); });
 
