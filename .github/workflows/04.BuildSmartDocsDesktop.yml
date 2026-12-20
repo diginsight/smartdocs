@@ -145,6 +145,8 @@ jobs:
                 'A certificate chain processed, but terminated in a root\s+certificate which is not trusted by the trust provider') {
               throw "Installer signature verification failed: $verification"
             }
+            # Do not let the expected untrusted-root exit code fail the job after verification.
+            $global:LASTEXITCODE = 0
           }
           finally {
             if ($imported) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($signingCert.Thumbprint)" -Force }
