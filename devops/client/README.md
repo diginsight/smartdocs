@@ -47,10 +47,15 @@ the `smartdocs.internal` root with the .NET 10 SDK and Inno Setup 6 installed:
 ```powershell
 winget install --id JRSoftware.InnoSetup --exact --scope user   # once, if Inno Setup 6 isn't installed
 .\devops\scripts\02.00-build-installer.ps1 -Version 0.1.0
-.\devops\scripts\02.01-run-installer.ps1 -Interactive $true
+.\devops\scripts\02.01-run-installer.ps1 -Version 0.1.0 -Interactive $true
+.\devops\scripts\02.02-publish-installer.ps1 -Version 0.1.0 -Environment devdoc -WhatIf
 ```
 
-The scripts locate a sibling public checkout named `smartdocs.01` or `smartdocs`; pass `-PublicFolder <path>` if it is elsewhere. The build script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registration, or in the per-user and Program Files install folders. Pass `-Iscc <path>` to use a different compiler. The run script picks the highest installer version in the public checkout's `artifacts\smartdocs-desktop`, launches its setup UI, and waits for it to finish. Pass `-Version 0.1.0` to choose a specific build, `-Interactive $false` for a silent install, or `-WhatIf` to preview the selection without installing. Both scripts accept `-OutputDirectory <path>` to override the installer location.
+The scripts locate a sibling public checkout named `smartdocs.01` or `smartdocs`; pass `-PublicFolder <path>` if it is elsewhere. The build script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registration, or in the per-user and Program Files install folders. Pass `-Iscc <path>` to use a different compiler. All three scripts require the same `-Version` and use the public checkout's `artifacts\smartdocs-desktop` by default; `-OutputDirectory <path>` overrides that location. The run script launches the specified installer and waits for it to finish. Pass `-Interactive $false` for a silent install, or `-WhatIf` to preview without installing.
+
+The run script reports successful installations. Inno Setup exit code 2 means setup was cancelled before installation began; code 5 means it was cancelled or aborted during installation and may be incomplete. Both are reported as failures.
+
+The publish script maps `-Environment devdoc` (also `devdocs`) to `diginsight/smartdocs`. It signs and timestamps a temporary copy with the matching private key in `Cert:\CurrentUser\My`, verifies it, and creates a release with the `desktop-v<version>` tag, generated notes, and `--latest=false`, like CI. It needs GitHub CLI authentication with release permission, Windows SDK SignTool, and network access to the timestamp service. It creates a missing tag at the public checkout's `HEAD`, which must already exist on GitHub; an existing tag must point to the same commit. Commit the source used for the build before publishing: a tag cannot represent uncommitted changes. It never replaces a tag or release; a failed publication can leave its newly created tag behind. If the tag was pushed separately, that push also triggers the CI release workflow, so coordinate the two publishers. `-WhatIf` previews without signing, creating the tag, or publishing; it does not verify the remote tag. The original local installer remains unsigned.
 
 For commercial use of the compiler, see the [Inno Setup licensing terms](https://jrsoftware.org/inno-setup/purchase).
 
