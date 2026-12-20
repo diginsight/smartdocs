@@ -41,15 +41,16 @@ The folder's `space:` values override the corresponding display values in a `.sm
 
 ## Build and release
 
-From the repository root, with the .NET 10 SDK and Inno Setup 6 installed:
+With the public `smartdocs` and private `smartdocs.internal` checkouts as siblings, run from
+the `smartdocs.internal` root with the .NET 10 SDK and Inno Setup 6 installed:
 
 ```powershell
 winget install --id JRSoftware.InnoSetup --exact --scope user   # once, if Inno Setup 6 isn't installed
-.\devops\client\01.00-build-installer.ps1 -Version 0.1.0
-.\devops\client\02.00-run-installer.ps1 -Interactive $true
+.\devops\scripts\02.00-build-installer.ps1 -Version 0.1.0
+.\devops\scripts\02.01-run-installer.ps1 -Interactive $true
 ```
 
-The build script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registration, or in the per-user and Program Files install folders. Pass `-Iscc <path>` to use a different compiler. The run script picks the highest installer version in `artifacts\smartdocs-desktop`, launches its setup UI, and waits for it to finish. Pass `-Version 0.1.0` to choose a specific build, `-Interactive $false` for a silent install, or `-WhatIf` to preview the selection without installing.
+The scripts locate a sibling public checkout named `smartdocs.01` or `smartdocs`; pass `-PublicFolder <path>` if it is elsewhere. The build script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registration, or in the per-user and Program Files install folders. Pass `-Iscc <path>` to use a different compiler. The run script picks the highest installer version in the public checkout's `artifacts\smartdocs-desktop`, launches its setup UI, and waits for it to finish. Pass `-Version 0.1.0` to choose a specific build, `-Interactive $false` for a silent install, or `-WhatIf` to preview the selection without installing. Both scripts accept `-OutputDirectory <path>` to override the installer location.
 
 For commercial use of the compiler, see the [Inno Setup licensing terms](https://jrsoftware.org/inno-setup/purchase).
 

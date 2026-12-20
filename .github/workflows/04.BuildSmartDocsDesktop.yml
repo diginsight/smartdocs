@@ -42,7 +42,26 @@ jobs:
           $version = if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') {
             $env:GITHUB_REF_NAME -creplace '^desktop-v', ''
           } else { $env:PREVIEW_VERSION }
-          .\devops\client\01.00-build-installer.ps1 -Version $version -Iscc $env:SMARTDOCS_ISCC
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid installer version.' }
+          $stage = [IO.Directory]::CreateTempSubdirectory('smartdocs-installer-').FullName
+          try {
+            $payload = Join-Path $stage 'payload'
+            $output = [IO.Path]::GetFullPath('artifacts\smartdocs-desktop')
+            dotnet publish 'src\Diginsight.SmartDocs.Web\Diginsight.SmartDocs.Web.csproj' -c Release -r win-x64 --self-contained true `
+              -p:RestoreLockedMode=true -p:SmartDocsDesktopPublish=true -p:CompressionEnabled=false `
+              "-p:Version=$version" --artifacts-path (Join-Path $stage 'build') -o $payload
+            if ($LASTEXITCODE -ne 0) { throw 'SmartDocs Desktop publish failed.' }
+            if (-not (Test-Path -LiteralPath (Join-Path $payload 'wwwroot\_framework\blazor.web.js'))) {
+              throw 'The packaged SmartDocs web assets are missing.'
+            }
+            New-Item -ItemType Directory -Force -Path $output | Out-Null
+            & $env:SMARTDOCS_ISCC "/DDesktopVersion=$version" "/DDesktopPayload=$payload" "/DDesktopOutput=$output" `
+              'devops\client\smartdocs-desktop.iss'
+            if ($LASTEXITCODE -ne 0) { throw 'SmartDocs Desktop installer compilation failed.' }
+          }
+          finally {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+          }
       - name: Check installer and Explorer registrations
         shell: pwsh
         run: |
