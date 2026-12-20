@@ -1,6 +1,6 @@
 schema: smartdocs-metadata/v1
 space:
   title: Diginsight SmartDocs
-  icon: "📚"
-  description: Documentation for the SmartDocs application.
+  icon: "📘"
+  description: A documentation platform for rendering and navigating Markdown from multiple sources.
   repository-url: https://github.com/diginsight/smartdocs
