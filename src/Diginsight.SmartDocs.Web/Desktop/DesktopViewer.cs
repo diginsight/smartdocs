@@ -206,6 +206,7 @@ internal sealed class DesktopViewer
             var launch = new ProcessStartInfo(edge);
             launch.ArgumentList.Add("--user-data-dir=" + profile);
             launch.ArgumentList.Add("--no-first-run");
+            launch.ArgumentList.Add("--disable-sync");
             launch.ArgumentList.Add("--disable-background-mode");
             launch.ArgumentList.Add("--app=" + new Uri(address, OpenPath + secret));
             using Process launcher = Process.Start(launch) ?? throw new InvalidOperationException("Could not start Microsoft Edge.");

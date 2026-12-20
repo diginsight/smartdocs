@@ -4,10 +4,12 @@ SmartDocs Desktop opens live Markdown folders on Windows 11 using the same viewe
 
 ## Install and open
 
-Download `SmartDocs-Desktop-<version>-win-x64-Setup.exe` from [GitHub Releases](https://github.com/diginsight/smartdocs/releases) when a signed desktop release is available. The installer is per-user. It includes .NET; it uses the installed Microsoft Edge browser in an app window.
+Download `SmartDocs-Desktop-<version>-win-x64-Setup.exe` from [GitHub Releases](https://github.com/diginsight/smartdocs/releases) when a desktop release is available. Releases are signed with a **self-signed** Diginsight certificate: this allows independent integrity checks against the published public certificate, but Windows does not trust this publisher by default. Expect an unknown-publisher or SmartScreen warning; don't treat this signature as a publicly trusted code-signing certificate. The installer is per-user. It includes .NET; it uses the installed Microsoft Edge browser in an app window.
 
 - **One folder:** Right-click a folder, select **Show more options**, then **Open in SmartDocs**. SmartDocs opens `index.md` or a README if present; otherwise it lists the folder's documents.
 - **Several folders:** Save the following YAML as `team.smartdocs-spaces`. Right-click the file and choose **Open in SmartDocs**; you can also double-click it if SmartDocs is its default app. The manifest's extension is `.smartdocs-spaces`, not `.yml`, so installing SmartDocs doesn't change how Windows opens other YAML files.
+
+The installer gives both Explorer commands and `.smartdocs-spaces` files the blue document icon. The viewer launches Edge with a temporary isolated profile and disables browser-data sync for that launch; it doesn't change your normal Edge profile or device policies. If an already-installed preview shows an Edge sync-consent popup, dismiss it and install a rebuilt preview to pick up the new launch option.
 
 ```yaml
 version: 1
@@ -43,10 +45,11 @@ From the repository root, with the .NET 10 SDK and Inno Setup 6 installed:
 
 ```powershell
 winget install --id JRSoftware.InnoSetup --exact --scope user   # once, if Inno Setup 6 isn't installed
-.\devops\client\build-installer.ps1 -Version 0.1.0
+.\devops\client\01.00-build-installer.ps1 -Version 0.1.0
+.\devops\client\02.00-run-installer.ps1 -Interactive $true
 ```
 
-The script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registration, or in the per-user and Program Files install folders. Pass `-Iscc <path>` to use a different compiler.
+The build script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registration, or in the per-user and Program Files install folders. Pass `-Iscc <path>` to use a different compiler. The run script picks the highest installer version in `artifacts\smartdocs-desktop`, launches its setup UI, and waits for it to finish. Pass `-Version 0.1.0` to choose a specific build, `-Interactive $false` for a silent install, or `-WhatIf` to preview the selection without installing.
 
 For commercial use of the compiler, see the [Inno Setup licensing terms](https://jrsoftware.org/inno-setup/purchase).
 
@@ -54,4 +57,6 @@ The unsigned development installer is built in `artifacts\smartdocs-desktop`. Th
 
 To update the bundled Mermaid script, run `npm ci --prefix devops\client` and `npm run build:mermaid --prefix devops\client` before building the installer. Commit the regenerated bundle and its license notices together.
 
-Run **Build SmartDocs Desktop** manually for a preview artifact. Push a tag such as `desktop-v0.1.0` to request a signed GitHub Release. Before tagging, configure a Public Trust profile in [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview) and federate the `smartdocs-desktop-release` GitHub environment to a signing identity with the **Artifact Signing Certificate Profile Signer** role. Set environment secrets `SMARTDOCS_DESKTOP_SIGNING_CLIENT_ID`, `SMARTDOCS_DESKTOP_SIGNING_TENANT_ID`, and `SMARTDOCS_DESKTOP_SIGNING_SUBSCRIPTION_ID`, and variables `SMARTDOCS_DESKTOP_SIGNING_ENDPOINT`, `SMARTDOCS_DESKTOP_SIGNING_ACCOUNT`, and `SMARTDOCS_DESKTOP_SIGNING_PROFILE`. The job won't publish an unsigned installer.
+Run **Build SmartDocs Desktop** manually for an unsigned preview artifact. Push a tag such as `desktop-v0.1.0` to request a self-signed GitHub Release. The release environment needs two encrypted secrets: `SMARTDOCS_DESKTOP_SIGNING_PFX` (base64-encoded password-protected signing key) and `SMARTDOCS_DESKTOP_SIGNING_PFX_PASSWORD`. Restrict this environment to `desktop-v*` tags so ordinary branch runs cannot access the signing key; protect who can create release tags as well. Never commit the PFX or its password, including to a private repository. The public certificate is [smartdocs-desktop-signing.cer](smartdocs-desktop-signing.cer); another public copy can be published on a Diginsight-controlled site. Its SignTool SHA-1 thumbprint is `9F098FB7CADD4F15F11A6D0BB1C3C4125E0A64ED`; the SHA-256 digest of the certificate file is `036D59F25AC345FEF859B0689CFC668AD6C762A7D97146E27FFAE5EFC68197E7`. Compare the SHA-256 digest through a separate trusted channel before relying on a downloaded certificate; downloading both the installer and certificate from the same compromised source does not establish identity.
+
+To inspect an installer, use `Get-AuthenticodeSignature` in PowerShell and compare its `SignerCertificate.Thumbprint` with the independently confirmed fingerprint. SignTool `verify /pa /sha1 <fingerprint> <installer>` checks the signature and file digest, but returns an *untrusted root* error on an ordinary Windows machine; that error is expected for a valid self-signed signature, whereas a digest mismatch is not. The release job accepts only the expected untrusted-root result after checking the exact signer and never claims public Windows trust. Avoid installing this certificate in your trusted root store just to suppress a warning. A publicly trusted publisher requires a certificate issued through a trusted code-signing provider.
