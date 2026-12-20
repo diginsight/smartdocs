@@ -1,13 +1,21 @@
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Shared.Search;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.Search;
 
 public static class SearchIndexReader
 {
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(SearchIndexReader))) ?? NullLogger.Instance;
+
     public static SearchHit[] Query(string path, SearchExpression expression, CancellationToken ct,
-        SearchContinuation? after = null, string spaceId = "", int limit = SearchResults.Limit) =>
-        Read(path, ct, db =>
+        SearchContinuation? after = null, string spaceId = "", int limit = SearchResults.Limit)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId, limit });
+
+        SearchHit[] result = Read(path, ct, db =>
         {
             using var cmd = db.CreateCommand();
             cmd.CommandText = SearchSql.CommandText;
@@ -28,9 +36,15 @@ public static class SearchIndexReader
             }
             return hits.ToArray();
         });
+        activity?.SetOutput(new { count = result.Length });
+        return result;
+    }
 
     /// <summary>Checks the immutable file, including the application/schema identity, exact table shapes and manifest counts.</summary>
-    public static void Verify(string path, int articles, int sections, CancellationToken ct) =>
+    public static void Verify(string path, int articles, int sections, CancellationToken ct)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { articles, sections });
+
         Read(path, ct, db =>
         {
             using var cmd = db.CreateCommand();
@@ -54,6 +68,7 @@ public static class SearchIndexReader
                 return cmd.ExecuteScalar();
             }
         });
+    }
 
     private static T Read<T>(string path, CancellationToken ct, Func<SqliteConnection, T> read)
     {

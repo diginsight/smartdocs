@@ -2,11 +2,13 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Diginsight.SmartDocs.Web.Shared.Search;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.Search;
 
@@ -33,6 +35,9 @@ public static class SearchIndexBuilder
     internal const string PostingsTable = "CREATE VIRTUAL TABLE postings USING fts5(title, heading, body, tokenize='unicode61 remove_diacritics 2 tokenchars ''_#''')";
     internal const string RankedTermsTable = "CREATE TABLE rankedTerms(expression TEXT NOT NULL, exact TEXT NOT NULL, position INTEGER NOT NULL, sectionId INTEGER NOT NULL REFERENCES sections, tier INTEGER NOT NULL, score REAL NOT NULL, excerpt TEXT NOT NULL, PRIMARY KEY(expression,exact,position)) WITHOUT ROWID";
 
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(SearchIndexBuilder))) ?? NullLogger.Instance;
+
     /// <summary>Physical source inventory only. No generated output or linked directory is traversed.</summary>
     public static IEnumerable<string> EnumerateFiles(string root, SearchBuildSettings settings, CancellationToken ct) =>
         new SearchCorpus(root, settings).EnumerateFiles(ct);
@@ -44,6 +49,8 @@ public static class SearchIndexBuilder
     public static async Task<SearchArtifact> BuildWithRendersAsync(string root, IEnumerable<string> names, SearchBuildSettings settings,
         string outputDir, Action<string> warn, CancellationToken ct, string? renderDir, long maxIndexBytes = DefaultMaxBytes)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { settings.SpaceId, maxIndexBytes });
+
         ct.ThrowIfCancellationRequested();
         if (maxIndexBytes < 4096) throw new InvalidDataException("The search index byte budget is less than one SQLite page.");
         var corpus = new SearchCorpus(root, settings);
@@ -139,6 +146,7 @@ public static class SearchIndexBuilder
             ct.ThrowIfCancellationRequested();
             File.Move(stage, Path.Combine(outputDir, "index.sqlite"), true);
             File.Move(gzip, Path.Combine(outputDir, "index.sqlite.gz"), true);
+            activity?.SetOutput(new { articles, sections, encodedBytes = encoded, decodedBytes = size });
             return new(Schema, Rules, pipeline, settings.SpaceId, settings.Fingerprint, digest, encoded, size, articles, sections);
         }
         catch (SqliteException) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
@@ -162,6 +170,8 @@ public static class SearchIndexBuilder
     private static void WriteNavOrder(SqliteConnection db, SqliteTransaction tx,
         List<(int Id, SortTuple[] Path, string Key)> navigation, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { navigation.Count });
+
         navigation.Sort((x, y) => SearchCorpus.CompareNavPaths(x.Path, y.Path) is int c && c != 0
             ? c : string.CompareOrdinal(x.Key, y.Key));
         using var update = db.CreateCommand();

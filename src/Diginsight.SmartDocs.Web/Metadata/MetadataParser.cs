@@ -2,8 +2,10 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Authorization;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
+using Microsoft.Extensions.Logging.Abstractions;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
@@ -12,6 +14,9 @@ namespace Diginsight.SmartDocs.Web.Metadata;
 /// <summary>Parses one complete metadata file and validates its scope and access policy.</summary>
 public sealed class MetadataParser : IMetadataDocumentParser
 {
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(MetadataParser))) ?? NullLogger.Instance;
+
     public const string FileName = "metadata.yml";
     public const string Schema = "smartdocs-metadata/v1";
     public const int MaxBytes = AccessFile.MaxBytes;
@@ -55,10 +60,13 @@ public sealed class MetadataParser : IMetadataDocumentParser
 
     public MetadataOutcome Parse(byte[] bytes, bool isContentRoot)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { isContentRoot });
+
         ArgumentNullException.ThrowIfNull(bytes);
         string fingerprint = Convert.ToHexStringLower(SHA256.HashData(bytes));
         if (bytes.Length > MaxBytes)
         {
+            activity?.SetOutput(new { status = MetadataStatus.Invalid });
             return MetadataOutcome.Invalid($"Metadata exceeds the {MaxBytes}-byte limit.", fingerprint);
         }
 
@@ -144,30 +152,37 @@ public sealed class MetadataParser : IMetadataDocumentParser
                 Values = values.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase),
             };
 
+            activity?.SetOutput(new { status = MetadataStatus.Valid, hasRepository = repository is not null, hasAccess = access is not null });
             return MetadataOutcome.Valid(new MetadataDocument(
                 Schema, navigation, repository, access, fingerprint));
         }
         catch (MetadataFormatException ex)
         {
+            activity?.SetOutput(new { status = MetadataStatus.Invalid });
             return MetadataOutcome.Invalid(ex.Message, fingerprint);
         }
         catch (YamlException ex)
         {
+            activity?.SetOutput(new { status = MetadataStatus.Invalid });
             return MetadataOutcome.Invalid(
                 $"Invalid YAML at line {ex.Start.Line}, column {ex.Start.Column}: {Safe(ex.Message)}", fingerprint);
         }
         catch (DecoderFallbackException)
         {
+            activity?.SetOutput(new { status = MetadataStatus.Invalid });
             return MetadataOutcome.Invalid("Metadata must be valid UTF-8.", fingerprint);
         }
         catch (ArgumentException ex)
         {
+            activity?.SetOutput(new { status = MetadataStatus.Invalid });
             return MetadataOutcome.Invalid($"Invalid YAML mapping: {Safe(ex.Message)}", fingerprint);
         }
     }
 
     private static RepositoryMetadata ParseRepository(YamlNode node)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         Dictionary<string, YamlNode> fields = Mapping(node, "repository", StringComparer.Ordinal);
         RejectUnknown(fields, RepositoryKeys, "repository");
         var peer = ImmutableDictionary.CreateBuilder<string, string?>(StringComparer.Ordinal);
@@ -186,6 +201,7 @@ public sealed class MetadataParser : IMetadataDocumentParser
                 Scalar(item, $"repository.deliberately_public[{index}]")
                 ?? throw new MetadataFormatException("'repository.deliberately_public' entries must be strings.")).ToImmutableArray()
             : [];
+        activity?.SetOutput(new { internalPeerCount = peer.Count, deliberatelyPublicCount = publicValues.Length });
         return new RepositoryMetadata(
             OptionalScalar(fields, "id"),
             OptionalScalar(fields, "visibility"),
@@ -195,6 +211,8 @@ public sealed class MetadataParser : IMetadataDocumentParser
 
     private static AccessFile ParseAccess(YamlNode node, string fingerprint)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { fingerprint });
+
         Dictionary<string, YamlNode> fields = Mapping(node, "access", StringComparer.Ordinal);
         RejectUnknown(fields, AccessKeys, "access");
 
@@ -224,6 +242,7 @@ public sealed class MetadataParser : IMetadataDocumentParser
         }
 
         AccessFileOutcome outcome = AccessFile.ValidatePolicy(permissions, requires, roles, fingerprint);
+        activity?.SetOutput(new { outcome.Status });
         return outcome.File ?? throw new MetadataFormatException(outcome.Problem ?? "The access policy is invalid.");
     }
 

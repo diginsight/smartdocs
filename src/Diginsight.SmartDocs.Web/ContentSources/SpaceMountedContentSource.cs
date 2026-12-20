@@ -161,6 +161,8 @@ public sealed class SpaceMountedContentSource : IContentSource, IConditionalCont
     /// </summary>
     private async Task<IReadOnlyList<ChildEntry>> ListSiteRootAsync(CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         var items = new List<ChildEntry>();
 
         if (registry.Root is { } root && bySpaceId.TryGetValue(root.Id, out SpaceContentAccess? rootAccess))
@@ -175,6 +177,7 @@ public sealed class SpaceMountedContentSource : IContentSource, IConditionalCont
             items.Add(new ChildEntry(mount, true, mount));
         }
 
+        activity?.SetOutput(new { count = items.Count });
         return items;
     }
 

@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- Keep the Web SDK's Exe static-assets pipeline; only the Windows launcher subsystem changes. -->
+    <_UseWindowsGraphicalUserInterface Condition="'$(SmartDocsDesktopPublish)' == 'true'">true</_UseWindowsGraphicalUserInterface>
     <RootNamespace>Diginsight.SmartDocs.Web</RootNamespace>
     <AssemblyName>Diginsight.SmartDocs.Web</AssemblyName>
     <UserSecretsId>diginsight-smartdocs-web</UserSecretsId>
@@ -10,6 +12,10 @@
          and CI restores in locked mode, which fails on any target the lock files don't record. -->
     <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(SmartDocsDesktopPublish)' == 'true'">
+    <Content Update="appsettings.*.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Server content source over blob storage (production). -->

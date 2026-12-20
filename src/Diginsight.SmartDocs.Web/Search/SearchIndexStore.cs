@@ -5,6 +5,7 @@ using System.Text.Json;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Navigation;
@@ -54,6 +55,8 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
 
     public async Task<SearchIndexLease?> OpenAsync(SpaceOptions space, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id });
+
         bool blob = content.Get(space.Id).Source is BlobContentSource;
         string revision = blob ? await revisions.ReadyRevisionAsync(space, ct) : FileRevision(space);
         Task pending;
@@ -88,6 +91,8 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
 
     public async Task<SearchHit[]> QueryAsync(SearchIndexLease lease, SearchExpression expression, CancellationToken ct, SearchContinuation? after = null)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = lease.Space.Id });
+
         await readers.WaitAsync(ct);
         try { return SearchIndexReader.Query(lease.DatabasePath, expression, ct, after, lease.Space.Id, SearchResults.Limit + 1); }
         finally { readers.Release(); }
@@ -107,6 +112,8 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
 
     private async Task FillAsync(Slot slot, SpaceOptions space, string revision, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id, revision });
+
         await writer.WaitAsync(ct);
         string? stage = null;
         try
@@ -245,6 +252,8 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
 
     private void Retire(Slot slot, Generation generation)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = generation.Space.Id, generation.Revision });
+
         slot.Active = null;
         generation.Retired = true;
         if (generation.Pins == 0) Delete(generation);
@@ -252,12 +261,16 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
 
     private void Delete(Generation generation)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = generation.Space.Id, generation.Revision });
+
         Directory.Delete(generation.Directory, true);
         residentBytes -= generation.Size;
     }
 
     public async ValueTask DisposeAsync()
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         await stopping.CancelAsync();
         Task[] fills;
         lock (gate) fills = slots.Values.Select(s => s.Filling).OfType<Task>().ToArray();

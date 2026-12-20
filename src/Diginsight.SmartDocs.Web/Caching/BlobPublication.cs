@@ -2,7 +2,9 @@ using System.Text.Json;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.ContentSources;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.Caching;
 
@@ -11,6 +13,9 @@ public sealed record BlobPublication(
     int Schema, string Revision, string? PreviousRevision, string State, string[] Paths, string Publisher)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(BlobPublication))) ?? NullLogger.Instance;
 
     /// <summary>
     /// Reads the marker of the current layout, or of the legacy layout when the container has not been
@@ -22,6 +27,9 @@ public sealed record BlobPublication(
     public static async Task<(BlobPublication Publication, ETag ETag, StorageLayout Layout)> ReadAsync(
         BlobContainerClient container, StorageLayout? layout, ETag? etag, BlobPublication? previous, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { containerName = container.Name, layout = layout?.Name });
+
         try
         {
             return await ReadLayoutAsync(container, StorageLayout.Current,
@@ -39,6 +47,9 @@ public sealed record BlobPublication(
     private static async Task<(BlobPublication Publication, ETag ETag, StorageLayout Layout)> ReadLayoutAsync(
         BlobContainerClient container, StorageLayout layout, ETag? etag, BlobPublication? previous, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { containerName = container.Name, layout = layout.Name });
+
         try
         {
             var options = new BlobDownloadOptions
@@ -49,6 +60,7 @@ public sealed record BlobPublication(
                 await container.GetBlobClient(layout.MarkerBlob).DownloadContentAsync(options, ct);
             if (response.GetRawResponse().Status == 304 && previous is not null && etag is not null)
             {
+                activity?.SetOutput(new { notModified = true });
                 return (previous, etag.Value, layout);
             }
             BlobPublication? value = response.Value.Content.ToObjectFromJson<BlobPublication>(JsonOptions);
@@ -60,10 +72,12 @@ public sealed record BlobPublication(
             {
                 throw new JsonException("Invalid Blob publication marker.");
             }
+            activity?.SetOutput(new { notModified = false, value.Revision, value.State, pathCount = value.Paths.Length });
             return (value, response.Value.Details.ETag, layout);
         }
         catch (RequestFailedException ex) when (ex.Status == 304 && previous is not null && etag is not null)
         {
+            activity?.SetOutput(new { notModified = true });
             return (previous, etag.Value, layout);
         }
     }

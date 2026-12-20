@@ -25,10 +25,12 @@ public static class ContentEndpoints
     private static ILogger? cachedLogger;
     // Never null: a null logger reaches StartMethodActivity/SetOutput without a valid logger attached
     // and SetOutput throws "Invalid logger in activity" instead of silently no-op'ing.
-    private static ILogger logger => cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(ContentEndpoints)) ?? NullLogger.Instance;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(ContentEndpoints))) ?? NullLogger.Instance;
 
     public static IEndpointRouteBuilder MapContentEndpoints(this IEndpointRouteBuilder app)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         app.MapGet("/_content/{**key}", GetContentRawAsync);
         app.MapGet("/_page", (IRenderedPageResolver pages, HttpContext http, CancellationToken ct) =>
             ResolvePageAsync(null, pages, http, ct));

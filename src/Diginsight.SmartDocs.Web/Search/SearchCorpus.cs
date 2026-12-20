@@ -1,11 +1,13 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Services;
 using Diginsight.SmartDocs.Web.Shared.Sites;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.Search;
 
@@ -32,6 +34,9 @@ public sealed record SearchBuildSettings(
 
 internal sealed class SearchCorpus
 {
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(SearchCorpus))) ?? NullLogger.Instance;
+
     private readonly string root;
     private readonly SpaceOptions current;
     private readonly SpaceRegistry spaces;
@@ -117,6 +122,8 @@ internal sealed class SearchCorpus
 
     internal async Task LoadAsync(IEnumerable<string> inventory, Action<string> warn, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         var metadata = new SortedSet<string>(StringComparer.Ordinal);
         foreach (string name in inventory)
         {

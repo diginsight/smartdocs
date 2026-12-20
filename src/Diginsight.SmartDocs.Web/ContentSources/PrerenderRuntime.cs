@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using System.Threading.Channels;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 
 namespace Diginsight.SmartDocs.Web.ContentSources;
@@ -96,6 +97,8 @@ public sealed class ArtifactWriteBackService(ILogger<ArtifactWriteBackService> l
             {
                 try
                 {
+                    using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
                     await work(stoppingToken);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

@@ -1,5 +1,7 @@
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Shared.Search;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.Search;
 
@@ -9,8 +11,13 @@ internal static class SearchRankMaterializer
     private const int MinSections = 4096;
     private const int MaxLabels = 64, MaxWords = 8;
 
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(SearchRankMaterializer))) ?? NullLogger.Instance;
+
     internal static void Populate(SqliteConnection db, SqliteTransaction tx, int sections, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { sections });
+
         if (sections < MinSections) return;
         using var select = db.CreateCommand();
         select.Transaction = tx;

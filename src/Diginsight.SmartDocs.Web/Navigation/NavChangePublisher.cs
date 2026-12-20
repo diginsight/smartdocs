@@ -197,6 +197,8 @@ public sealed class NavChangePublisher(
 
     private async Task PublishTargetedMetadataRefreshAsync(SpaceOptions space, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id });
+
         await _deliveryGate.WaitAsync(ct);
         try
         {
@@ -460,6 +462,8 @@ public sealed class NavChangePublisher(
     private async Task<(FolderRecord[] Records, int VisibleChanges)> RecordsForAsync(
         ReaderVisibility visibility, IReadOnlyList<FolderRecord> all)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { recordCount = all.Count });
+
         var visible = new List<FolderRecord>(all.Count);
         int others = 0;
         foreach (FolderRecord record in all)
@@ -477,11 +481,14 @@ public sealed class NavChangePublisher(
             }
         }
 
+        activity?.SetOutput(new { visibleCount = visible.Count, others });
         return (visible.ToArray(), others);
     }
 
     private async Task<FolderRecord[]> BuildRootRecordsAsync(CancellationToken ct = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         IReadOnlyList<NavChild> roots = await nav.GetChildrenAsync(string.Empty, ct);
         var prefixes = roots
             .Where(static child => child.IsSection && child.Prefix is not null)

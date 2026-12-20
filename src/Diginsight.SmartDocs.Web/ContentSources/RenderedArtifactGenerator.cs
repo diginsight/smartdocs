@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.ContentSources;
 
@@ -24,6 +26,8 @@ public sealed record ArtifactGeneration(
 /// </summary>
 public static class RenderedArtifactGenerator
 {
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(RenderedArtifactGenerator))) ?? NullLogger.Instance;
     /// <summary>
     /// Renders <paramref name="names"/> under <paramref name="sourceRoot"/> into
     /// <c>.smartdocs/render/&lt;pipeline&gt;/…</c> beneath <paramref name="outputRoot"/>.
@@ -40,6 +44,9 @@ public static class RenderedArtifactGenerator
         IMarkdownRenderer renderer,
         CancellationToken ct = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { sourceRoot, routeBase, outputRoot, minSourceBytes });
+
         string pipelineId = renderer.PipelineId
             ?? throw new InvalidOperationException("The renderer does not support stored renderings.");
         if (!RenderedArtifacts.IsValidPipelineId(pipelineId))
@@ -99,6 +106,13 @@ public static class RenderedArtifactGenerator
                 }
             });
 
+        activity?.SetOutput(new
+        {
+            pipelineId,
+            generated = generated.Count,
+            belowThreshold = below.Count,
+            failed = failed.Count,
+        });
         return new ArtifactGeneration(
             pipelineId,
             generated.OrderBy(static g => g.Name, StringComparer.Ordinal).ToList(),
@@ -109,6 +123,9 @@ public static class RenderedArtifactGenerator
     /// <summary>Writes the index a publisher reads: one entry per generated rendering.</summary>
     public static async Task WriteIndexAsync(string path, ArtifactGeneration generation, CancellationToken ct = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { path, generation.PipelineId });
+
         await using FileStream stream = File.Create(path);
         await JsonSerializer.SerializeAsync(
             stream,

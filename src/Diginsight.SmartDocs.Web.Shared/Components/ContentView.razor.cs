@@ -149,15 +149,16 @@ public partial class ContentView
 
         // When no markdown content exists, check if this is a section with children
         // and show a section landing page instead of "Not found".
-        if (_page is null && !string.IsNullOrEmpty(Path))
+        bool rootLanding = requestedRoute.Length == 0 && Site.UseRootFolderLanding;
+        if (_page is null && (!string.IsNullOrEmpty(Path) || rootLanding))
         {
-            string prefix = Path.Replace('\\', '/').Trim('/') + "/";
+            string prefix = rootLanding ? "" : Path!.Replace('\\', '/').Trim('/') + "/";
             var children = await NavProvider.GetChildrenAsync(prefix);
             if (load != _load) return;
-            if (children.Count > 0)
-            {
+            if (rootLanding)
+                _sectionChildren = children.Where(child => child.Route is null || Norm(child.Route).Length != 0).ToArray();
+            else if (children.Count > 0)
                 _sectionChildren = children;
-            }
         }
 
         // Breadcrumb is built from cheap per-level nav (the active-branch levels are already cached)
@@ -491,6 +492,8 @@ public partial class ContentView
     private string SectionTitle()
     {
         string path = (Path ?? string.Empty).Replace('\\', '/').Trim('/');
+        if (path.Length == 0 && Site.UseRootFolderLanding)
+            return Site.Title;
 
         // A space's own landing, when its content has no index page: the space title.
         if (Site.ResolveSpace(path) is { IsRootMounted: false } space &&

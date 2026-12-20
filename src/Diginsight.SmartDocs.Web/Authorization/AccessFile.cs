@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.RegularExpressions;
+using Diginsight.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.Authorization;
 
@@ -31,6 +33,9 @@ public enum AccessFileStatus
 /// </summary>
 public sealed partial class AccessFile
 {
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(AccessFile))) ?? NullLogger.Instance;
+
     internal const string RetiredFileName = "access.metadata.yml";
 
     /// <summary>
@@ -129,6 +134,8 @@ public sealed partial class AccessFile
 
     private static AccessFileOutcome Validate(Document document, string fingerprint)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { fingerprint });
+
         var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string name in document.Permissions?.Keys ?? Enumerable.Empty<string>())
         {
@@ -216,6 +223,13 @@ public sealed partial class AccessFile
             roles.Add(new(role, permissions));
         }
 
+        activity?.SetOutput(new
+        {
+            status = AccessFileStatus.Valid,
+            permissionCount = declared.Count,
+            requiresCount = requires.Count,
+            roleCount = roles.Count,
+        });
         return AccessFileOutcome.Valid(Restore(declared, requires, roles, fingerprint, document.Permissions));
     }
 

@@ -43,6 +43,8 @@ public sealed class ContentMetadataProvider(
     /// <summary>Marks active fills on invalidated branches before their cache entries are removed.</summary>
     public void Invalidate(IEnumerable<string> paths)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         invalidations.Invalidate(new ContentPathInvalidationRule(paths));
     }
 

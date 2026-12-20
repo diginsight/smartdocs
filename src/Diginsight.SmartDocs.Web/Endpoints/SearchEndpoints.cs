@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Threading.RateLimiting;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Authorization;
 using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.Navigation;
@@ -8,6 +9,7 @@ using Diginsight.SmartDocs.Web.Shared.Search;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Diginsight.SmartDocs.Web.Endpoints;
@@ -17,8 +19,13 @@ public static class SearchEndpoints
     private const string Policy = "smartdocs-search";
     private const long DecodedBudget = 8 * 1024 * 1024;
 
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(SearchEndpoints))) ?? NullLogger.Instance;
+
     public static void AddSearch(this IServiceCollection services)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         services.AddSingleton<ISearchIndexStore, SearchIndexStore>();
         services.AddSingleton<SearchClientAssets>();
         services.AddSingleton<FileSystemWatchState>();
@@ -42,6 +49,8 @@ public static class SearchEndpoints
 
     public static void UseSearch(this WebApplication app)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         app.UseRouting();
         app.UseWhen(c => c.Request.Path.StartsWithSegments("/_search"), branch => branch.Use(async (context, next) =>
         {
@@ -55,6 +64,8 @@ public static class SearchEndpoints
 
     public static void MapSearch(this WebApplication app)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         RouteGroupBuilder group = app.MapGroup("/_search").WithGroupName("search").WithTags("Search")
             .RequireRateLimiting(Policy);
         group.MapGet("/manifest", ManifestAsync).WithName("SearchManifest")
@@ -76,6 +87,8 @@ public static class SearchEndpoints
     private static async Task<IResult> ManifestAsync(string space, HttpContext http, SpaceRegistry registry,
         IOptions<SiteOptions> site, ReaderAccess access, ISearchIndexStore store, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { space });
+
         Located location = await LocateAsync(space, registry, site.Value.Search, access, store, ct);
         using SearchIndexLease? lease = location.Lease;
         if (lease is null) return location.Visible ? Unavailable(http) : NotFound();
@@ -86,6 +99,7 @@ public static class SearchEndpoints
             : new(lease.Space.Id, lease.Revision, "server");
         if (!store.IsCurrent(lease.Space, lease.Revision)) return Unavailable(http);
         http.Response.Headers.Vary = "Accept-Encoding";
+        activity?.SetOutput(new { response.Mode });
         return HttpValidators.IsNotModified(http, HttpValidators.Tag(lease.Space.Id, lease.Revision, a.Sha256,
             response.Mode, response.IndexUrl), HttpValidators.RevalidatePrivate) ? TypedResults.StatusCode(304) : TypedResults.Ok(response);
     }
@@ -93,6 +107,8 @@ public static class SearchEndpoints
     private static async Task<IResult> IndexAsync(string spaceId, string revision, string digest, HttpContext http,
         SpaceRegistry registry, IOptions<SiteOptions> site, ReaderAccess access, ISearchIndexStore store, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId, revision, digest });
+
         Located location = await LocateAsync(spaceId, registry, site.Value.Search, access, store, ct);
         SearchIndexLease? lease = location.Lease;
         if (lease is null) return location.Visible ? Unavailable(http) : NotFound();
@@ -109,6 +125,8 @@ public static class SearchEndpoints
     private static async Task<IResult> QueryAsync(SearchQueryRequest request, HttpContext http, SpaceRegistry registry,
         IOptions<SiteOptions> options, ReaderAccess access, ISearchIndexStore store, ILoggerFactory logs, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(SearchEndpoints.logger, () => new { request.Scope, request.SpaceId });
+
         bool global = request.Scope == "all-visible";
         if ((!global && (request.Scope != "space" || string.IsNullOrWhiteSpace(request.SpaceId))) ||
             (global && request.SpaceId is not null) || !SearchExpression.TryParse(request.Text, out var expression))
@@ -186,12 +204,15 @@ public static class SearchEndpoints
         var results = page.Take(SearchResults.Limit).Select(x => x.Article).ToArray();
         logger.LogDebug("Search {Scope}: {Ready} available spaces, {Count} article groups in {Elapsed} ms",
             global ? "all-visible" : "space", ready.Length, results.Length, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        activity?.SetOutput(new { complete, count = results.Length, hasNext = next is not null });
         return TypedResults.Ok(new SearchQueryResponse(complete, results, next));
     }
 
     private static async Task<Located> LocateAsync(string id, SpaceRegistry registry, SiteSearchOptions site,
         ReaderAccess access, ISearchIndexStore store, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { id });
+
         if (registry.ById(id) is not { } space ||
             await AuthorizeAsync(space, site, access, store, ct) is not { } authorized) return new(false, false, null);
         return new(true, authorized.Local, await OpenAuthorizedAsync(authorized, store, ct));
@@ -200,16 +221,21 @@ public static class SearchEndpoints
     private static async Task<Authorized?> AuthorizeAsync(SpaceOptions space, SiteSearchOptions site,
         ReaderAccess access, ISearchIndexStore store, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id });
+
         if (!(space.Search?.Enabled ?? site.Enabled)) return null;
         string? before = store.FileStamp(space);
         PathAccessDecision decision;
         try { decision = await access.ResolvePathAccessAsync(space.NormalizedRouteBase, ct); }
         catch (BlobPublicationUnavailableException) { return null; } // Cannot establish visibility.
+        activity?.SetOutput(new { visible = decision.IsVisible, isPublic = decision.IsPublic });
         return decision.IsVisible ? new(space, before, decision.IsPublic && (space.Search?.ClientEnabled ?? site.ClientEnabled)) : null;
     }
 
     private static async Task<SearchIndexLease?> OpenAuthorizedAsync(Authorized authorized, ISearchIndexStore store, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = authorized.Space.Id });
+
         SearchIndexLease? lease;
         try { lease = await store.OpenAsync(authorized.Space, ct); }
         catch (BlobPublicationUnavailableException) { return null; }

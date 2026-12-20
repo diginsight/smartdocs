@@ -1,8 +1,14 @@
+using Diginsight.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Diginsight.SmartDocs.Web.Caching;
 
 /// <summary>Tracks invalidations, including those received before a metadata scope is first read.</summary>
 public sealed class MetadataInvalidationTracker
 {
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(MetadataInvalidationTracker))) ?? NullLogger.Instance;
+
     private readonly object gate = new();
     private readonly Dictionary<string, long> changes = new(StringComparer.OrdinalIgnoreCase);
     private long sequence;
@@ -50,6 +56,9 @@ public sealed class MetadataInvalidationTracker
 
     public void Invalidate(ContentPathInvalidationRule rule)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { rule.Kind, pathCount = rule.Paths.Count });
+
         if (rule.Kind is not null)
         {
             return;

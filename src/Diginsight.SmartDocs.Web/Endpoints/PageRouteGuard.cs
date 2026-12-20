@@ -43,6 +43,8 @@ public static class PageRouteGuard
     public static IApplicationBuilder UsePageRouteGuard(this IApplicationBuilder app) =>
         app.Use(static async (context, next) =>
         {
+            using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
             // Only the page endpoint is guarded: static assets, /_content and the navigation API serve
             // through endpoints of their own.
             if (context.GetEndpoint()?.Metadata.GetMetadata<ComponentTypeMetadata>() is null)

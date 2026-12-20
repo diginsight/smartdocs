@@ -1,0 +1,127 @@
+name: Build SmartDocs Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Preview installer version (major.minor.patch)
+        default: '0.1.0'
+        required: true
+  push:
+    tags:
+      - 'desktop-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $compiler = Join-Path $env:RUNNER_TEMP 'inno-setup'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') {
+            throw 'Unexpected Inno Setup download digest.'
+          }
+          $install = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /NOICONS /TASKS= /DIR=`"$compiler`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Inno Setup exit code: $($install.ExitCode)" }
+          "SMARTDOCS_ISCC=$compiler\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Build installer
+        shell: pwsh
+        env:
+          PREVIEW_VERSION: ${{ inputs.version }}
+        run: |
+          $version = if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') {
+            $env:GITHUB_REF_NAME -creplace '^desktop-v', ''
+          } else { $env:PREVIEW_VERSION }
+          .\devops\client\build-installer.ps1 -Version $version -Iscc $env:SMARTDOCS_ISCC
+      - name: Check installer and Explorer registrations
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem artifacts/smartdocs-desktop -Filter '*-Setup.exe').FullName
+          $folder = 'HKCU:\Software\Classes\Directory\shell\Diginsight.SmartDocs'
+          $spaces = 'HKCU:\Software\Classes\Diginsight.SmartDocs.Spaces'
+          $extension = 'HKCU:\Software\Classes\.smartdocs-spaces'
+          $installDir = Join-Path $env:RUNNER_TEMP 'SmartDocs installer smoke'
+          $install = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installDir`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
+          try {
+            $exe = Join-Path $installDir 'Diginsight.SmartDocs.Web.exe'
+            if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed host missing.' }
+            $expected = "`"$exe`" --desktop `"%1`""
+            foreach ($key in @("$folder\command", "$spaces\shell\open\command")) {
+              if ((Get-Item -LiteralPath $key).GetValue('') -cne $expected) {
+                throw "Incorrect SmartDocs Explorer command: $key"
+              }
+            }
+            if ((Get-Item -LiteralPath $extension).GetValue('') -cne 'Diginsight.SmartDocs.Spaces') {
+              throw 'Spaces file association is missing.'
+            }
+          }
+          finally {
+            $uninstall = Start-Process (Join-Path $installDir 'unins000.exe') '/VERYSILENT /NORESTART' -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exit code: $($uninstall.ExitCode)" }
+          }
+          if ((Test-Path $folder) -or (Test-Path $spaces) -or
+              ((Test-Path $extension) -and (Get-Item $extension).GetValue('')) ) {
+            throw 'Uninstall left SmartDocs Explorer registrations behind.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartDocs-Desktop-win-x64
+          path: artifacts/smartdocs-desktop/*-Setup.exe
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: installer
+    runs-on: windows-2022
+    environment: smartdocs-desktop-release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SmartDocs-Desktop-win-x64
+          path: release
+      - name: Sign in for desktop signing
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.SMARTDOCS_DESKTOP_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ secrets.SMARTDOCS_DESKTOP_SIGNING_TENANT_ID }}
+          subscription-id: ${{ secrets.SMARTDOCS_DESKTOP_SIGNING_SUBSCRIPTION_ID }}
+      - name: Sign installer
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.SMARTDOCS_DESKTOP_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SMARTDOCS_DESKTOP_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SMARTDOCS_DESKTOP_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\release
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify signature and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object -Property FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signTool) { throw 'Windows SDK SignTool was not found.' }
+          $installer = @(Get-ChildItem release -Filter '*-Setup.exe')
+          if ($installer.Count -ne 1) { throw 'Expected exactly one desktop installer.' }
+          & $signTool verify /pa $installer[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Installer signature is not trusted.' }
+          gh release create $env:GITHUB_REF_NAME $installer[0].FullName --repo $env:GITHUB_REPOSITORY `
+            --verify-tag --title "SmartDocs Desktop $($env:GITHUB_REF_NAME.Substring(9))" --generate-notes --latest=false
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release creation failed.' }

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
 
 namespace Diginsight.SmartDocs.Web.Rendering;
@@ -34,6 +35,8 @@ public sealed class RenderingWarmupService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         var started = new TaskCompletionSource();
         using (lifetime.ApplicationStarted.Register(started.SetResult))
         {

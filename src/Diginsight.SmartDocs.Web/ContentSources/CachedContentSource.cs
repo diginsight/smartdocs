@@ -67,6 +67,7 @@ public sealed class CachedContentSource(
 
         async Task<CachedArticleRecord> GetRecordAsync()
         {
+            using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey });
             using DocumentTelemetry.Retrieval? retrieval = documents?.Start(key.Path);
             try
             {
@@ -156,6 +157,7 @@ public sealed class CachedContentSource(
                 }
 
                 retrieval?.Complete(record.Exists);
+                activity?.SetOutput(new { found = record.Exists });
                 return record;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -183,6 +185,8 @@ public sealed class CachedContentSource(
         string contentKey, string pipelineId, string? heldETag, CancellationToken ct,
         DocumentTelemetry.Retrieval? retrieval)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
+
         ContentValidationResult result;
         try
         {
@@ -195,6 +199,7 @@ public sealed class CachedContentSource(
             PrerenderDiagnostics.Read("error");
             retrieval?.Artifact("error");
             logger.LogWarning(ex, "Could not read the stored rendering of {Key}; rendering it instead", contentKey);
+            activity?.SetOutput(new { outcome = "error" });
             return new ArtifactRead(null, false, false, null);
         }
 
@@ -202,6 +207,7 @@ public sealed class CachedContentSource(
         {
             PrerenderDiagnostics.Read("unchanged");
             retrieval?.Artifact("unchanged");
+            activity?.SetOutput(new { outcome = "unchanged" });
             return new ArtifactRead(null, true, false, null);
         }
 
@@ -209,6 +215,7 @@ public sealed class CachedContentSource(
         {
             PrerenderDiagnostics.Read("miss");
             retrieval?.Artifact("miss");
+            activity?.SetOutput(new { outcome = "miss" });
             return new ArtifactRead(null, false, true, null);
         }
 
@@ -223,6 +230,7 @@ public sealed class CachedContentSource(
                 "The stored rendering of {Key} is not usable by pipeline {Pipeline}; rendering it instead",
                 contentKey,
                 pipelineId);
+            activity?.SetOutput(new { outcome = "invalid" });
             return new ArtifactRead(null, false, true, stored.ETag);
         }
 
@@ -231,6 +239,7 @@ public sealed class CachedContentSource(
         var record = new CachedArticleRecord(
             true, null, parsed.Header.Head, parsed.Page, parsed.ResponseBytes, parsed.ResponseETag,
             ArtifactETag: stored.ETag);
+        activity?.SetOutput(new { outcome = "hit" });
         return new ArtifactRead(record, false, true, null);
     }
 
@@ -248,6 +257,9 @@ public sealed class CachedContentSource(
         string? rejectedETag,
         long startedGeneration)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { contentKey, pipelineId, minSourceBytes, startedGeneration });
+
         if (inner is not IRenderedArtifactWriter writer || writeBackScheduler is null ||
             !writer.SupportsArtifacts(contentKey))
         {
@@ -315,6 +327,8 @@ public sealed class CachedContentSource(
         CancellationToken ct,
         DocumentTelemetry.Retrieval? retrieval = null)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { key.Path, maxAge });
+
         bool forceOrigin = false;
         while (true)
         {
@@ -345,6 +359,7 @@ public sealed class CachedContentSource(
                 continue;
             }
 
+            activity?.SetOutput(new { found = record.Exists, forcedOrigin = forceOrigin });
             return record;
         }
     }

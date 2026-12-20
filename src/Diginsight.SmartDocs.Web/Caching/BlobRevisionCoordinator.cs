@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Azure;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Shared.Sites;
@@ -23,11 +24,14 @@ public sealed class BlobRevisionCoordinator(
 
     public async Task<string?> VerifyAsync(string path, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { path });
+
         SpaceOptions[] relevant = RelevantSpaces(path);
         foreach (SpaceOptions space in relevant)
         {
             await ReadyRevisionAsync(space, ct);
         }
+        activity?.SetOutput(new { spaceCount = relevant.Length });
         return CurrentVersion(path);
     }
 
@@ -97,6 +101,8 @@ public sealed class BlobRevisionCoordinator(
 
     private async Task<string> CheckAsync(SpaceOptions space, State state, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { space.Id });
+
         await state.Gate.WaitAsync(ct);
         try
         {
@@ -118,7 +124,11 @@ public sealed class BlobRevisionCoordinator(
             }
             source.Layout = layout;
             Volatile.Write(ref state.Verified, new Verified(publication.Revision, layout));
-            if (publication.Revision == state.AppliedRevision) return publication.Revision;
+            if (publication.Revision == state.AppliedRevision)
+            {
+                activity?.SetOutput(new { publication.Revision, changed = false });
+                return publication.Revision;
+            }
 
             string mount = space.NormalizedRouteBase.Trim('/');
             string[] changed = publication.Paths.Select(path =>
@@ -152,6 +162,13 @@ public sealed class BlobRevisionCoordinator(
             }
             logger.LogInformation("Recovered Blob publication for space {SpaceId}; scope {Scope}, paths {Count}",
                 space.Id, reset ? "space" : "paths", rule.Paths.Count);
+            activity?.SetOutput(new
+            {
+                publication.Revision,
+                changed = true,
+                scope = reset ? "space" : "paths",
+                pathCount = rule.Paths.Count,
+            });
             return publication.Revision;
         }
         catch (Exception ex) when (ex is RequestFailedException or JsonException or IOException)

@@ -23,6 +23,10 @@ else if (_page is null && _sectionChildren is not null)
 {
     <article class="markdown-body section-landing">
         <h1>@SectionTitle()</h1>
+        @if (_sectionChildren.Count == 0)
+        {
+            <p>No Markdown documents were found in this folder.</p>
+        }
         <ul class="section-landing-list">
             @foreach (NavChild child in _sectionChildren)
             {

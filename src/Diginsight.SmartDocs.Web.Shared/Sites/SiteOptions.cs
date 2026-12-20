@@ -24,6 +24,7 @@ public sealed class SiteOptions
 
     /// <summary>Introductory line of the generated space index, editable without a rebuild.</summary>
     public string IndexIntro { get; set; } = SiteShellOptions.DefaultIndexIntro;
+    public bool UseRootFolderLanding { get; set; }
 
     /// <summary>
     /// Palettes this deployment offers, replacing the product's built-in set when non-empty.
@@ -225,6 +226,8 @@ public sealed class SiteShellOptions
     public string Title { get; set; } = "Diginsight SmartDocs";
     public BrandingOptions Branding { get; set; } = new();
     public string IndexIntro { get; set; } = DefaultIndexIntro;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseRootFolderLanding { get; set; }
     public List<SpaceShellInfo> Spaces { get; set; } = new();
 
     /// <summary>
@@ -262,6 +265,7 @@ public sealed class SiteShellOptions
         Title = site.Title,
         Branding = site.Branding,
         IndexIntro = site.IndexIntro,
+        UseRootFolderLanding = site.UseRootFolderLanding,
         Spaces = site.Spaces.Select(space =>
         {
             SpaceShellInfo shell = SpaceShellInfo.From(space);
@@ -327,6 +331,7 @@ public sealed class SiteShellState
     public string Title { get; private set; } = "Diginsight SmartDocs";
     public BrandingOptions Branding { get; private set; } = new();
     public string IndexIntro { get; private set; } = SiteShellOptions.DefaultIndexIntro;
+    public bool UseRootFolderLanding { get; private set; }
     public IReadOnlyList<SpaceShellInfo> Spaces { get; private set; } = Array.Empty<SpaceShellInfo>();
     public bool IsConfigured { get; private set; }
 
@@ -367,6 +372,7 @@ public sealed class SiteShellState
         Title = string.IsNullOrWhiteSpace(site.Title) ? "Diginsight SmartDocs" : site.Title;
         Branding = site.Branding ?? new BrandingOptions();
         IndexIntro = string.IsNullOrWhiteSpace(site.IndexIntro) ? SiteShellOptions.DefaultIndexIntro : site.IndexIntro;
+        UseRootFolderLanding = site.UseRootFolderLanding;
         Spaces = site.Spaces ?? new List<SpaceShellInfo>();
         LogoUrl = site.LogoUrl ?? string.Empty;
         Themes = ThemeCatalog.Resolve(site.Themes);
@@ -504,4 +510,5 @@ public sealed class SpaceFileSystemOptions
     /// <summary>Root folder holding the Markdown content, resolved against the content root.</summary>
     public string RootPath { get; set; } = ".";
     public bool WatchForChanges { get; set; }
+    public bool SkipReparsePoints { get; set; }
 }

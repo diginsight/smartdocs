@@ -18,6 +18,8 @@ public static class SiteEndpoints
 
     public static IEndpointRouteBuilder MapSiteEndpoints(this IEndpointRouteBuilder app)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         app.MapGet("/_site", async (IOptions<SiteOptions> siteOptions, BrandingAssets branding, SignInConfiguration signIn, ReaderAccess reader, HttpContext http) =>
         {
             using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { endpoint = "/_site" });

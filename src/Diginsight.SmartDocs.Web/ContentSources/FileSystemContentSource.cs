@@ -18,11 +18,13 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
     private static readonly FileExtensionContentTypeProvider ContentTypes = new();
     private readonly string _root;
     private readonly ILogger<FileSystemContentSource> logger;
+    private readonly bool skipReparsePoints;
 
-    public FileSystemContentSource(string rootPath, ILogger<FileSystemContentSource> logger)
+    public FileSystemContentSource(string rootPath, ILogger<FileSystemContentSource> logger, bool skipReparsePoints = false)
     {
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
         this.logger = logger;
+        this.skipReparsePoints = skipReparsePoints;
     }
 
     public async Task<ContentResult?> GetAsync(string contentKey, CancellationToken ct = default)
@@ -40,7 +42,7 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
             return null;
         }
 
-        if (IsMetadataFileAlias(relative, full))
+        if ((skipReparsePoints && !Desktop.DesktopViewer.IsReadable(_root, full)) || IsMetadataFileAlias(relative, full))
         {
             return null;
         }
@@ -70,6 +72,8 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
     public async Task<ContentValidationResult> ReadArtifactAsync(
         string contentKey, string pipelineId, string? ifNoneMatchETag, CancellationToken ct = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
+
         if (ArtifactFile(contentKey, pipelineId) is not { } full)
         {
             return ContentValidationResult.Missing;
@@ -90,6 +94,7 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
         }
 
         string etag = "\"" + Convert.ToHexString(SHA1.HashData(bytes)) + "\"";
+        activity?.SetOutput(new { length = bytes.Length });
         return string.Equals(etag, ifNoneMatchETag, StringComparison.Ordinal)
             ? ContentValidationResult.Unchanged
             : ContentValidationResult.Changed(new ContentResult(bytes, "application/octet-stream", etag));
@@ -98,6 +103,8 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
     public async Task<bool> TryWriteArtifactAsync(
         string contentKey, string pipelineId, byte[] artifact, string? replaceETag, CancellationToken ct = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
+
         if (ArtifactFile(contentKey, pipelineId) is not { } full)
         {
             return false;
@@ -171,14 +178,14 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
         }
 
         var items = new List<ChildEntry>();
-        if (Directory.Exists(dir))
+        if ((!skipReparsePoints || Desktop.DesktopViewer.IsReadable(_root, dir)) && Directory.Exists(dir))
         {
             string basePrefix = string.IsNullOrEmpty(rel) ? string.Empty : rel + "/";
             foreach (string d in Directory.EnumerateDirectories(dir))
             {
                 ct.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(d);
-                if (StorageLayout.IsReservedSegment(name))
+                if (StorageLayout.IsReservedSegment(name) || (skipReparsePoints && !Desktop.DesktopViewer.IsReadable(_root, d)))
                 {
                     continue;
                 }
@@ -190,6 +197,8 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
             foreach (string f in Directory.EnumerateFiles(dir))
             {
                 ct.ThrowIfCancellationRequested();
+                if (skipReparsePoints && !Desktop.DesktopViewer.IsReadable(_root, f))
+                    continue;
                 string name = Path.GetFileName(f);
                 var child = new ChildEntry(name, false, basePrefix + name);
                 items.Add(child);
@@ -214,7 +223,7 @@ public sealed class FileSystemContentSource : IContentSource, IContentLister,
 
         string boundary = _root + Path.DirectorySeparatorChar;
         if (!full.StartsWith(boundary, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)
-            || IsMetadataFileAlias(rel, full))
+            || (skipReparsePoints && !Desktop.DesktopViewer.IsReadable(_root, full)) || IsMetadataFileAlias(rel, full))
         {
             return null;
         }

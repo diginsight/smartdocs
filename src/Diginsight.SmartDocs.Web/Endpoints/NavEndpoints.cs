@@ -23,7 +23,7 @@ public static class NavEndpoints
     private static ILogger? cachedLogger;
     // Never null: a null logger reaches StartMethodActivity/SetOutput without a valid logger attached
     // and SetOutput throws "Invalid logger in activity" instead of silently no-op'ing.
-    private static ILogger logger => cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(NavEndpoints)) ?? NullLogger.Instance;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(NavEndpoints))) ?? NullLogger.Instance;
 
     public static IEndpointRouteBuilder MapNavEndpoints(this IEndpointRouteBuilder app)
     {

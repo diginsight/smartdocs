@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 
 namespace Diginsight.SmartDocs.Web.Navigation;
@@ -76,6 +77,9 @@ public sealed class FileSystemContentWatcher(
 
                 try
                 {
+                    using var activity = Observability.ActivitySource.StartMethodActivity(
+                        logger, () => new { everything, pathCount = batch.Count });
+
                     logger.LogInformation(
                         "Content changed on disk: {Scope}.",
                         everything ? "everything (watcher overflow)" : string.Join(", ", batch.Take(20)));
@@ -104,6 +108,9 @@ public sealed class FileSystemContentWatcher(
 
     private FileSystemWatcher Watch(SpaceOptions space, string root)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { spaceId = space.Id, root });
+
         string mount = space.NormalizedRouteBase.Trim('/');
         var watcher = new FileSystemWatcher(root)
         {
@@ -115,7 +122,7 @@ public sealed class FileSystemContentWatcher(
 
         // Scanners, indexers and timestamp tools raise Changed for files whose content never moved.
         // Remembering each file's write time and size lets those events pass without an eviction.
-        ConcurrentDictionary<string, FileStamp> stamps = Snapshot(root);
+        ConcurrentDictionary<string, FileStamp> stamps = Snapshot(root, space.FileSystem.SkipReparsePoints);
 
         watcher.Created += (_, e) =>
         {
@@ -198,7 +205,7 @@ public sealed class FileSystemContentWatcher(
         }
     }
 
-    private static ConcurrentDictionary<string, FileStamp> Snapshot(string root)
+    private static ConcurrentDictionary<string, FileStamp> Snapshot(string root, bool skipReparsePoints)
     {
         var stamps = new ConcurrentDictionary<string, FileStamp>(StringComparer.OrdinalIgnoreCase);
         var pending = new Stack<DirectoryInfo>();
@@ -209,7 +216,7 @@ public sealed class FileSystemContentWatcher(
             {
                 foreach (FileSystemInfo entry in directory.EnumerateFileSystemInfos())
                 {
-                    if (entry.Name.StartsWith('.'))
+                    if (entry.Name.StartsWith('.') || (skipReparsePoints && (entry.Attributes & FileAttributes.ReparsePoint) != 0))
                     {
                         continue;
                     }

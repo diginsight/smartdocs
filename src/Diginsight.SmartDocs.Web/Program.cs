@@ -11,6 +11,7 @@ using Diginsight.SmartDocs.Web.Authorization;
 using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.Components;
 using Diginsight.SmartDocs.Web.ContentSources;
+using Diginsight.SmartDocs.Web.Desktop;
 using Diginsight.SmartDocs.Web.Endpoints;
 using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Navigation;
@@ -33,7 +34,27 @@ public class Program
 {
     private static readonly string SmartCacheServiceBusSubscriptionName = Guid.NewGuid().ToString("N");
 
-    public static void Main(string[] args)
+    public static int Main(string[] args)
+    {
+        if (args is not [DesktopViewer.Switch, ..])
+        {
+            Run(args, null);
+            return 0;
+        }
+
+        try
+        {
+            Run([], DesktopViewer.FromArgs(args));
+            return 0;
+        }
+        catch (Exception ex) when (DesktopViewer.IsLaunchError(ex))
+        {
+            DesktopViewer.ShowError(ex);
+            return 1;
+        }
+    }
+
+    private static void Run(string[] args, DesktopViewer? desktop)
     {
         // Diginsight early logging (console + log4net to %USERPROFILE%\LogFiles\Diginsight\Diginsight.SmartDocs.Web.<date>.log).
         using var observabilityManager = new ObservabilityManager();
@@ -43,11 +64,19 @@ public class Program
         WebApplication app;
         using (var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { args }))
         {
-            var builder = WebApplication.CreateBuilder(args);
+            var builder = desktop is null ? WebApplication.CreateBuilder(args) :
+                WebApplication.CreateBuilder(new WebApplicationOptions
+                {
+                    ContentRootPath = AppContext.BaseDirectory,
+                    EnvironmentName = Environments.Production
+                });
 
             // Merge external/environment configuration (e.g. the Testmc overlay from the sibling
             // smartdocs.internal repo, selected via AppsettingsEnvironmentName + ExternalConfigurationFolder).
-            builder.Host.ConfigureAppConfiguration2(observabilityManager.LoggerFactory);
+            if (desktop is null)
+                builder.Host.ConfigureAppConfiguration2(observabilityManager.LoggerFactory);
+            else
+                desktop.Configure(builder, observabilityManager.LoggerFactory);
 
             IServiceCollection services = builder.Services;
             IConfiguration configuration = builder.Configuration;
@@ -191,7 +220,7 @@ public class Program
                     IWebHostEnvironment env = sp.GetRequiredService<IWebHostEnvironment>();
                     string root = Path.GetFullPath(Path.Combine(env.ContentRootPath, space.FileSystem.RootPath));
                     return new FileSystemContentSource(root,
-                        sp.GetRequiredService<ILogger<FileSystemContentSource>>());
+                        sp.GetRequiredService<ILogger<FileSystemContentSource>>(), space.FileSystem.SkipReparsePoints);
                 }
 
                 return new BlobContentSource(space.Blob.AccountUri, space.Blob.ContainerName,
@@ -405,6 +434,7 @@ public class Program
 
             app = builder.Build();
             logger.LogDebug("Host built");
+            desktop?.Protect(app);
 
             if (documentTelemetryEnabled &&
                 string.IsNullOrWhiteSpace(configuration["OpenTelemetry:AzureMonitorConnectionString"]))
@@ -413,8 +443,11 @@ public class Program
             if (!app.Environment.IsDevelopment())
             {
                 app.UseExceptionHandler("/error", createScopeForErrors: true);
-                app.UseHsts();
-                app.UseHttpsRedirection();
+                if (desktop is null)
+                {
+                    app.UseHsts();
+                    app.UseHttpsRedirection();
+                }
             }
 
             app.UseResponseCompression();
@@ -497,6 +530,9 @@ public class Program
         // carries it. One read of one asset; a space that cannot answer is skipped with a warning.
         BrandingAssetResolver.Resolve(app.Services, logger);
 
-        app.Run();
+        if (desktop is null)
+            app.Run();
+        else
+            desktop.RunAsync(app).GetAwaiter().GetResult();
     }
 }

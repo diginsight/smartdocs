@@ -37,10 +37,14 @@ public sealed class ServerNavProvider(
         return new FolderArticleStats(root.ArticleCount, root.LatestArticleUtc, null, root.Coverage);
     }
 
-    public async Task<FolderRecord?> GetFolderAsync(string prefix, CancellationToken ct = default) =>
-        bootstrap.FolderRecords.TryGetValue((prefix ?? string.Empty).Replace('\\', '/').Trim('/'), out FolderRecord? record)
+    public async Task<FolderRecord?> GetFolderAsync(string prefix, CancellationToken ct = default)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
+
+        return bootstrap.FolderRecords.TryGetValue((prefix ?? string.Empty).Replace('\\', '/').Trim('/'), out FolderRecord? record)
             ? record
             : await reader.GetFolderAsync(prefix, ct);
+    }
 
     public async Task<IReadOnlyList<NavLeaf>> GetIndexAsync(CancellationToken ct = default)
     {

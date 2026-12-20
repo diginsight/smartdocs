@@ -93,10 +93,13 @@ public sealed class ReaderAccess(
     public async Task<IReadOnlyList<NavChild>> FilterLevelAsync(
         IReadOnlyList<NavChild> level, CancellationToken cancellationToken = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { levelCount = level.Count });
+
         bool[] visible = await Task.WhenAll(level.Select(child =>
             IsSiteHome(child)
                 ? IsSiteHomeVisibleAsync(cancellationToken)
                 : IsPathVisibleAsync(child.SourceFolder, cancellationToken)));
+        activity?.SetOutput(new { visibleCount = visible.Count(static v => v) });
         return level.Where((_, index) => visible[index]).ToArray();
     }
 
@@ -104,8 +107,11 @@ public sealed class ReaderAccess(
     public async Task<IReadOnlyList<NavLeaf>> FilterIndexAsync(
         IReadOnlyList<NavLeaf> leaves, CancellationToken cancellationToken = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { leafCount = leaves.Count });
+
         bool[] visible = await Task.WhenAll(leaves.Select(leaf =>
             IsPathVisibleAsync(leaf.SourceFolder, cancellationToken)));
+        activity?.SetOutput(new { visibleCount = visible.Count(static v => v) });
         return leaves.Where((_, index) => visible[index]).ToArray();
     }
 
@@ -141,6 +147,9 @@ public sealed class ReaderAccess(
 
     internal async Task<FolderRecord[]> ProjectLevelFoldersAsync(string prefix, IReadOnlyList<NavChild> children, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { prefix, childCount = children.Count });
+
         IEnumerable<Task<FolderRecord>> records = children
             .Where(static child => child.IsSection && child.Prefix is not null)
             .Select(child => ProjectFolderAsync(child, ct));

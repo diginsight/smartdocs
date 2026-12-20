@@ -141,6 +141,8 @@ public sealed class FolderMetricsIndex(
     /// <summary>Marks every tracked folder dirty, or discards metrics when warmup is disabled.</summary>
     public void InvalidateAll()
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         if (!WarmupEnabled)
         {
             ForgetMetrics();

@@ -2,10 +2,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Endpoints;
 using Diginsight.SmartDocs.Web.Shared;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Diginsight.SmartDocs.Web.ContentSources;
 
@@ -82,6 +84,9 @@ public static class RenderedArtifacts
 
     private static readonly Regex PipelineIdRx = new("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", RegexOptions.Compiled);
 
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(RenderedArtifacts))) ?? NullLogger.Instance;
+
     public static bool IsValidPipelineId(string? pipelineId) =>
         pipelineId is not null && PipelineIdRx.IsMatch(pipelineId);
 
@@ -154,12 +159,15 @@ public static class RenderedArtifacts
         IMarkdownRenderer renderer, string contentKey, byte[] sourceBytes, CancellationToken ct = default,
         DocumentTelemetry.Retrieval? retrieval = null)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey });
+
         retrieval?.Stage("render");
         string leadingText = await FrontMatter.ReadHeadAsync(new MemoryStream(sourceBytes, writable: false), ct);
         ArticleHead head = FrontMatter.ParseHead(leadingText);
         RenderedPage page = renderer.Render(Encoding.UTF8.GetString(sourceBytes), ContentDirOf(contentKey));
         retrieval?.Stage("serialize");
         byte[] responseBytes = JsonSerializer.SerializeToUtf8Bytes(page);
+        activity?.SetOutput(new { sourceLength = sourceBytes.Length, responseLength = responseBytes.Length });
         return new RenderedArticle(head, page, responseBytes, HttpValidators.Tag(responseBytes));
     }
 
