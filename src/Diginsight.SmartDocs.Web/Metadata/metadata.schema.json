@@ -87,6 +87,9 @@
     "repository": {
       "$ref": "#/$defs/repository"
     },
+    "space": {
+      "$ref": "#/$defs/space"
+    },
     "access": {
       "$ref": "#/$defs/access"
     }
@@ -215,6 +218,19 @@
     }
   ],
   "$defs": {
+    "space": {
+      "type": "object",
+      "properties": {
+        "title": { "$ref": "#/$defs/scalar" },
+        "icon": { "$ref": "#/$defs/scalar" },
+        "icon-path": { "$ref": "#/$defs/scalar" },
+        "stylesheet-path": { "$ref": "#/$defs/scalar" },
+        "description": { "$ref": "#/$defs/scalar" },
+        "repository-url": { "$ref": "#/$defs/scalar" },
+        "default-theme": { "$ref": "#/$defs/scalar" }
+      },
+      "additionalProperties": false
+    },
     "scalar": {
       "type": [
         "string",

@@ -20,6 +20,7 @@ The [machine-readable schema](https://github.com/diginsight/smartdocs/blob/main/
 - [🎯 Introduction](#-introduction)
 - [📍 Placement and version](#-placement-and-version)
 - [🧭 Navigation fields](#-navigation-fields)
+- [🖥️ Desktop space presentation](#-desktop-space-presentation)
 - [🗂️ Repository classification](#-repository-classification)
 - [🔐 Space access policy](#-space-access-policy)
 - [🧪 Validation and failure](#-validation-and-failure)
@@ -35,7 +36,7 @@ Use the exact lowercase filename `metadata.yml`. Omit the file when a directory 
 | Placement | Supported content | Authority |
 |---|---|---|
 | Repository root | `repository`, with optional navigation and access when this is also a content root | Authoring classification comes only from this root |
-| Physical content root of a space | `access` and optional navigation; a repository mapping is syntactically permitted but doesn't change the repository-root authoring authority | Access applies to the whole space |
+| Physical content root of a space | `access`, optional `space` presentation, and navigation; a repository mapping is syntactically permitted but doesn't change the repository-root authoring authority | Access applies to the whole space; `space` affects the local desktop viewer's display only |
 | A folder below the content root | Navigation fields only | Applies to this folder's presentation; no folder access inheritance |
 
 Repository and content roots can be different physical directories. Don't copy the repository declaration into a content subtree merely to combine filenames. If both roots coincide, their sections can share the same file.
@@ -81,6 +82,21 @@ Numeric and Boolean strings may contain parser-accepted surrounding whitespace, 
 | `latest-article` | `nav-latest-article`, `updated` | Parseable date/time scalar; a seed superseded by computed data |
 
 The server projects only navigation values to folder responses and hub records. Navigation visibility isn't an authorization policy: don't use `hidden` to protect content.
+
+## 🖥️ Desktop space presentation
+
+The optional `space` mapping at a space's physical content root supplies display values when you open that folder with SmartDocs Desktop. For example:
+
+```yaml
+schema: smartdocs-metadata/v1
+space:
+  title: Project guides
+  icon: "📚"
+  description: Guides for the project.
+  repository-url: https://github.com/example/project
+```
+
+Supported keys are `title`, `icon`, `icon-path`, `stylesheet-path`, `description`, `repository-url` (an HTTP(S) URL), and `default-theme`. The folder's values take precedence over the same display values in a `.smartdocs-spaces` manifest. For a single folder, `space.title` also becomes the desktop shell title; without it, the folder name is used. Desktop routes, IDs, and sources still come from the selected folder or manifest, not from metadata. The `space` section can't grant access: use the separate `access` section at the content root for permissions. Nested folders can't set `space`.
 
 ## 🗂️ Repository classification
 

@@ -15,7 +15,7 @@ public sealed record MetadataSnapshotEnvelope(
     string? Fingerprint,
     string? Problem,
     string Origin,
-    long Generation, long ObservedUtcTicks = 0) : ISizeableHeuristically
+    long Generation, long ObservedUtcTicks = 0, SpacePresentation? Space = null) : ISizeableHeuristically
 {
     public static MetadataSnapshotEnvelope From(MetadataOutcome outcome, string origin, long generation)
     {
@@ -43,7 +43,8 @@ public sealed record MetadataSnapshotEnvelope(
             outcome.Fingerprint,
             outcome.Problem,
             origin,
-            generation);
+            generation,
+            Space: document?.Space);
     }
 
     public MetadataOutcome ToOutcome()
@@ -67,7 +68,8 @@ public sealed record MetadataSnapshotEnvelope(
         {
             var navigationValues = (Navigation.Values ?? new Dictionary<string, string>())
                 .ToImmutableSortedDictionary(static p => p.Key, static p => p.Value, StringComparer.OrdinalIgnoreCase);
-            if (navigationValues.ContainsKey("access") || navigationValues.ContainsKey("repository"))
+            if (navigationValues.ContainsKey("access") || navigationValues.ContainsKey("repository") ||
+                navigationValues.ContainsKey("space"))
             {
                 return MetadataOutcome.Invalid("The cached navigation projection contains a reserved key.", Fingerprint);
             }
@@ -88,7 +90,7 @@ public sealed record MetadataSnapshotEnvelope(
                     Access.Fingerprint,
                     Access.Permissions.Select(static p => new KeyValuePair<string, string?>(p.Name, p.Value)));
             return MetadataOutcome.Valid(new MetadataDocument(
-                Schema, Navigation with { Values = navigationValues }, repository, access, Fingerprint));
+                Schema, Navigation with { Values = navigationValues }, repository, access, Fingerprint, Space));
         }
         catch (ArgumentException)
         {
@@ -100,6 +102,10 @@ public sealed record MetadataSnapshotEnvelope(
         new(512L + 2L * (
             (Fingerprint?.Length ?? 0) +
             (Problem?.Length ?? 0) +
+            (Space?.Title?.Length ?? 0) + (Space?.Icon?.Length ?? 0) +
+            (Space?.IconPath?.Length ?? 0) + (Space?.StylesheetPath?.Length ?? 0) +
+            (Space?.Description?.Length ?? 0) + (Space?.RepositoryUrl?.Length ?? 0) +
+            (Space?.DefaultTheme?.Length ?? 0) +
             (Navigation?.Values?.Sum(static p => p.Key.Length + p.Value.Length) ?? 0) +
             (Access?.Permissions.Sum(static p => p.Name.Length + (p.Value?.Length ?? 0)) ?? 0) +
             (Access?.Requires.Sum(static p => p.Length) ?? 0) +

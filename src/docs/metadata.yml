@@ -1,0 +1,6 @@
+schema: smartdocs-metadata/v1
+space:
+  title: Diginsight SmartDocs
+  icon: "📚"
+  description: Documentation for the SmartDocs application.
+  repository-url: https://github.com/diginsight/smartdocs

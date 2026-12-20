@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Diginsight.Components.Configuration;
 using Diginsight.Diagnostics;
+using Diginsight.SmartDocs.Web.Metadata;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
@@ -42,10 +43,12 @@ internal sealed class DesktopViewer
         {
             CheckRoot(path);
             string title = Path.GetFileName(path);
-            return new(new Site { Title = title, Spaces = [new Space
+            Space space = new()
             {
                 Id = "local", Title = title, Root = path, RouteBase = "/"
-            }] });
+            };
+            ApplyPresentation(space);
+            return new(new Site { Title = space.Title, Spaces = [space] });
         }
 
         if (!Path.GetExtension(path).Equals(ManifestExtension, StringComparison.OrdinalIgnoreCase))
@@ -74,6 +77,7 @@ internal sealed class DesktopViewer
                 throw new InvalidDataException($"Space '{space.Id}' needs a routeBase such as '/guides'.");
             space.Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(space.Root, Path.GetDirectoryName(path)!));
             CheckRoot(space.Root);
+            ApplyPresentation(space);
         }
 
         return new(site);
@@ -104,6 +108,11 @@ internal sealed class DesktopViewer
             settings[key + "Id"] = space.Id;
             settings[key + "Title"] = space.Title;
             settings[key + "Description"] = space.Description;
+            settings[key + "Icon"] = space.Icon;
+            settings[key + "IconPath"] = space.IconPath;
+            settings[key + "StylesheetPath"] = space.StylesheetPath;
+            settings[key + "RepositoryUrl"] = space.RepositoryUrl;
+            settings[key + "DefaultTheme"] = space.DefaultTheme;
             settings[key + "RouteBase"] = space.RouteBase;
             settings[key + "Source"] = "FileSystem";
             settings[key + "FileSystem:RootPath"] = space.Root;
@@ -253,6 +262,29 @@ internal sealed class DesktopViewer
             throw new InvalidDataException($"Choose an existing local folder without junctions or symbolic links: {path}");
     }
 
+    private static void ApplyPresentation(Space space)
+    {
+        string file = Path.Combine(space.Root, MetadataParser.FileName);
+        if (!File.Exists(file))
+            return;
+
+        MetadataOutcome outcome = new MetadataParser().Parse(File.ReadAllBytes(file), isContentRoot: true);
+        if (outcome.Status != MetadataStatus.Valid)
+            throw new InvalidDataException($"Invalid space metadata at '{file}': {outcome.Problem}");
+
+        SpacePresentation? presentation = outcome.Document?.Space;
+        if (presentation is null)
+            return;
+
+        space.Title = string.IsNullOrWhiteSpace(presentation.Title) ? space.Title : presentation.Title;
+        space.Icon = presentation.Icon ?? space.Icon;
+        space.IconPath = presentation.IconPath ?? space.IconPath;
+        space.StylesheetPath = presentation.StylesheetPath ?? space.StylesheetPath;
+        space.Description = presentation.Description ?? space.Description;
+        space.RepositoryUrl = presentation.RepositoryUrl ?? space.RepositoryUrl;
+        space.DefaultTheme = presentation.DefaultTheme ?? space.DefaultTheme;
+    }
+
     private static string FindEdge()
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
@@ -346,6 +378,11 @@ internal sealed class DesktopViewer
         public string Id { get; set; } = "";
         public string Title { get; set; } = "";
         public string? Description { get; set; }
+        public string? Icon { get; set; }
+        public string? IconPath { get; set; }
+        public string? StylesheetPath { get; set; }
+        public string? RepositoryUrl { get; set; }
+        public string? DefaultTheme { get; set; }
         public string? RouteBase { get; set; }
         public string Root { get; set; } = "";
     }

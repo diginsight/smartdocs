@@ -19,13 +19,24 @@ public sealed record RepositoryMetadata(
     ImmutableDictionary<string, string?> InternalPeer,
     ImmutableArray<string> DeliberatelyPublic);
 
+/// <summary>Optional presentation overrides supplied by a space's content root.</summary>
+public sealed record SpacePresentation(
+    string? Title,
+    string? Icon,
+    string? IconPath,
+    string? StylesheetPath,
+    string? Description,
+    string? RepositoryUrl,
+    string? DefaultTheme);
+
 /// <summary>A parsed document and its distinct, server-side projections.</summary>
 public sealed record MetadataDocument(
     string Schema,
     FolderMeta Navigation,
     RepositoryMetadata? Repository,
     AccessFile? Access,
-    string Fingerprint);
+    string Fingerprint,
+    SpacePresentation? Space = null);
 
 public sealed record MetadataOutcome(
     MetadataStatus Status,

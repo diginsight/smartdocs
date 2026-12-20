@@ -23,7 +23,19 @@ spaces:
     description: Changes by version
 ```
 
-Paths are relative to the manifest's directory; absolute paths to local folders also work. Space IDs and routes must be unique. If `routeBase` is omitted, the ID supplies it (`guides` becomes `/guides`). The viewer watches the selected folders; refresh an open article to pick up saved edits. Reopen the manifest to change which folders are mounted. The viewer doesn't write to the source folders or bypass their SmartDocs access rules. External media and CDN-dependent features such as Mermaid rendering aren't loaded in desktop mode.
+Paths are relative to the manifest's directory; absolute paths to local folders also work. Space IDs and routes must be unique. If `routeBase` is omitted, the ID supplies it (`guides` becomes `/guides`). The viewer watches the selected folders; refresh an open article to pick up saved edits. Reopen the manifest to change which folders are mounted. The viewer doesn't write to the source folders or bypass their SmartDocs access rules.
+Each folder can set its own display properties in its root `metadata.yml`:
+
+```yaml
+schema: smartdocs-metadata/v1
+space:
+  title: Project guides
+  icon: "📚"
+  description: Guides for the project.
+  repository-url: https://github.com/example/project
+```
+
+The folder's `space:` values override the corresponding display values in a `.smartdocs-spaces` manifest; the manifest still defines each space's `id`, `routeBase`, and `root`. You can also set `icon-path`, `stylesheet-path`, and `default-theme` in `space:`. Keep `access` in the root metadata for reader permissions; display fields don't change access. A single-folder viewer uses the folder name as its site title when `space.title` is absent. Mermaid diagrams render from a bundled local script without a CDN connection; external media URLs remain unavailable in desktop mode.
 
 ## Build and release
 
@@ -39,5 +51,7 @@ The script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registra
 For commercial use of the compiler, see the [Inno Setup licensing terms](https://jrsoftware.org/inno-setup/purchase).
 
 The unsigned development installer is built in `artifacts\smartdocs-desktop`. The installer source lives here in `devops\client`; CI attaches binaries to workflow runs and releases rather than committing them to Git.
+
+To update the bundled Mermaid script, run `npm ci --prefix devops\client` and `npm run build:mermaid --prefix devops\client` before building the installer. Commit the regenerated bundle and its license notices together.
 
 Run **Build SmartDocs Desktop** manually for a preview artifact. Push a tag such as `desktop-v0.1.0` to request a signed GitHub Release. Before tagging, configure a Public Trust profile in [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview) and federate the `smartdocs-desktop-release` GitHub environment to a signing identity with the **Artifact Signing Certificate Profile Signer** role. Set environment secrets `SMARTDOCS_DESKTOP_SIGNING_CLIENT_ID`, `SMARTDOCS_DESKTOP_SIGNING_TENANT_ID`, and `SMARTDOCS_DESKTOP_SIGNING_SUBSCRIPTION_ID`, and variables `SMARTDOCS_DESKTOP_SIGNING_ENDPOINT`, `SMARTDOCS_DESKTOP_SIGNING_ACCOUNT`, and `SMARTDOCS_DESKTOP_SIGNING_PROFILE`. The job won't publish an unsigned installer.

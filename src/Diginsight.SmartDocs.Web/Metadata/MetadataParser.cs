@@ -50,9 +50,14 @@ public sealed class MetadataParser : IMetadataDocumentParser
         "permissions", "requires", "roles",
     };
 
+    private static readonly HashSet<string> SpaceKeys = new(StringComparer.Ordinal)
+    {
+        "title", "icon", "icon-path", "stylesheet-path", "description", "repository-url", "default-theme",
+    };
+
     private static readonly HashSet<string> ReservedNavigationKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "schema", "access", "repository", "permissions", "requires", "roles",
+        "schema", "access", "repository", "space", "permissions", "requires", "roles",
         "id", "visibility", "internal_peer", "deliberately_public",
     };
 
@@ -102,7 +107,8 @@ public sealed class MetadataParser : IMetadataDocumentParser
                 }
 
                 if (key.Equals("access", StringComparison.OrdinalIgnoreCase) ||
-                    key.Equals("repository", StringComparison.OrdinalIgnoreCase))
+                    key.Equals("repository", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("space", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -127,6 +133,24 @@ public sealed class MetadataParser : IMetadataDocumentParser
 
             RepositoryMetadata? repository = null;
             AccessFile? access = null;
+            SpacePresentation? space = null;
+            if (root.TryGetValue("space", out YamlNode? spaceNode))
+            {
+                if (!isContentRoot)
+                    throw new MetadataFormatException("'space' is supported only at a space's content root.");
+                Dictionary<string, YamlNode> fields = Mapping(spaceNode, "space", StringComparer.Ordinal);
+                RejectUnknown(fields, SpaceKeys, "space");
+                string? repositoryUrl = OptionalScalar(fields, "repository-url");
+                if (!string.IsNullOrEmpty(repositoryUrl) &&
+                    (!Uri.TryCreate(repositoryUrl, UriKind.Absolute, out Uri? uri) ||
+                     uri.Scheme is not ("http" or "https")))
+                    throw new MetadataFormatException("'space.repository-url' must be an HTTP(S) URL.");
+                space = new SpacePresentation(
+                    OptionalScalar(fields, "title"), OptionalScalar(fields, "icon"),
+                    OptionalScalar(fields, "icon-path"), OptionalScalar(fields, "stylesheet-path"),
+                    OptionalScalar(fields, "description"), repositoryUrl,
+                    OptionalScalar(fields, "default-theme"));
+            }
             if (root.TryGetValue("repository", out YamlNode? repositoryNode))
             {
                 if (!isContentRoot)
@@ -154,7 +178,7 @@ public sealed class MetadataParser : IMetadataDocumentParser
 
             activity?.SetOutput(new { status = MetadataStatus.Valid, hasRepository = repository is not null, hasAccess = access is not null });
             return MetadataOutcome.Valid(new MetadataDocument(
-                Schema, navigation, repository, access, fingerprint));
+                Schema, navigation, repository, access, fingerprint, space));
         }
         catch (MetadataFormatException ex)
         {

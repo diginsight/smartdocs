@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "build:mermaid": "esbuild mermaid.js --bundle --minify --legal-comments=linked --format=esm --platform=browser --target=es2022 --outfile=../../src/Diginsight.SmartDocs.Web/wwwroot/js/mermaid.bundle.mjs"
+  },
+  "dependencies": {
+    "mermaid": "11.17.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

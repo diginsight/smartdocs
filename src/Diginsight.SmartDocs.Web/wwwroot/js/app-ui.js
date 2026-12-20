@@ -386,8 +386,8 @@ window.appUi = {
 
 // ---------------------------------------------------------------------------
 // Mermaid diagrams. The Markdown renderer emits ```mermaid fences as
-// <pre class="mermaid">…source…</pre>; here we lazily import Mermaid from the CDN
-// (same approach as the bootstrap-icons CDN) and turn those into SVG after each
+// <pre class="mermaid">…source…</pre>; here we lazily import the local bundle
+// and turn those into SVG after each
 // content render. Diagrams re-render on theme change so they match light/dark.
 (function () {
     var loadPromise = null;
@@ -404,7 +404,7 @@ window.appUi = {
 
     function load() {
         if (loadPromise) { return loadPromise; }
-        loadPromise = import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs')
+        loadPromise = import('/js/mermaid.bundle.mjs')
             .then(function (mod) {
                 var mermaid = mod.default;
                 mermaid.initialize({ startOnLoad: false, theme: isDark() ? 'dark' : 'default' });
@@ -419,8 +419,8 @@ window.appUi = {
             nodes.forEach(function (n) {
                 if (!n.hasAttribute('data-src')) { n.setAttribute('data-src', n.textContent); }
             });
-            try { mermaid.run({ nodes: nodes, suppressErrors: true }); } catch (e) { /* ignore */ }
-        }).catch(function () { /* ignore: leave the source visible if the CDN is unreachable */ });
+            return mermaid.run({ nodes: nodes, suppressErrors: true });
+        }).catch(function (error) { console.error('Could not render Mermaid diagram:', error); });
     }
 
     window.appUi = window.appUi || {};

@@ -1,5 +1,8 @@
 using System.Text;
+using Diginsight.SmartDocs.Web.Desktop;
 using Diginsight.SmartDocs.Web.Metadata;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Logging.Abstractions;
 
 internal static class MetadataRegressionChecks
 {
@@ -36,6 +39,20 @@ internal static class MetadataRegressionChecks
             "An explicit empty policy remains valid.");
         Assert(Parse("schema: smartdocs-metadata/v1\nnav-label: Alias", false).Document?.Navigation.Label == "Alias",
             "Documented versioned aliases remain supported.");
+        MetadataDocument withSpace = Parse("""
+            schema: smartdocs-metadata/v1
+            space:
+              title: Local documentation
+              icon: "📚"
+              description: Reads from disk
+              repository-url: https://github.com/diginsight/smartdocs
+            """).Document ?? throw new InvalidOperationException("Space presentation metadata must parse.");
+        Assert(withSpace.Space?.Title == "Local documentation" &&
+            withSpace.Space.RepositoryUrl == "https://github.com/diginsight/smartdocs" &&
+            !withSpace.Navigation.Values!.ContainsKey("space"),
+            "Root-only presentation remains separate from navigation.");
+        Assert(MetadataSnapshotEnvelope.From(MetadataOutcome.Valid(withSpace), "test", 0).ToOutcome()
+            .Document?.Space?.Title == "Local documentation", "Snapshots retain space presentation.");
 
         foreach (string legacy in new[] {
             "", "# empty legacy file", "label: Old", "---\nlabel: Old\n---",
@@ -56,6 +73,10 @@ internal static class MetadataRegressionChecks
             Invalid(invalid, "Strict schema and policy validation must remain enforced.");
         Invalid("schema: smartdocs-metadata/v1\naccess: {}", "Nested access must fail.", false);
         Invalid("schema: smartdocs-metadata/v1\nrepository: {id: example/docs}", "Nested classification must fail.", false);
+        Invalid("schema: smartdocs-metadata/v1\nspace: {title: Nested}", "Nested presentation must fail.", false);
+        Invalid("schema: smartdocs-metadata/v1\nspace: {source: Blob}", "Space metadata cannot change its content source.");
+        Invalid("schema: smartdocs-metadata/v1\nspace: {repository-url: 'javascript:alert(1)'}",
+            "Untrusted repository links cannot use executable schemes.");
         Assert(parser.Parse([0xff], true).Status == MetadataStatus.Invalid, "Invalid UTF-8 must fail.");
         Assert(parser.Parse(new byte[MetadataParser.MaxBytes + 1], true).Status == MetadataStatus.Invalid,
             "Oversize metadata must fail.");
@@ -77,6 +98,47 @@ internal static class MetadataRegressionChecks
             string metadata = Path.Combine(root, "metadata.yml");
             await File.WriteAllTextAsync(metadata, "schema: smartdocs-metadata/v1\naccess: {}");
             Assert((await MetadataTreeChecks.ValidateAsync(root, true)).Count == 0, "A canonical root passes publication.");
+            await File.WriteAllTextAsync(metadata, """
+                schema: smartdocs-metadata/v1
+                space:
+                  title: Local guides
+                  icon: "📚"
+                  description: From disk
+                """);
+            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                ContentRootPath = Path.GetFullPath("src/Diginsight.SmartDocs.Web")
+            });
+            DesktopViewer.FromArgs(["--desktop", root]).Configure(builder, NullLoggerFactory.Instance);
+            Assert(builder.Configuration["Site:Title"] == "Local guides" &&
+                builder.Configuration["Site:Spaces:0:Icon"] == "📚" &&
+                builder.Configuration["Site:Spaces:0:Description"] == "From disk",
+                "The local viewer applies root presentation to its site and space.");
+            string manifest = Path.Combine(root, "team.smartdocs-spaces");
+            await File.WriteAllTextAsync(manifest, """
+                version: 1
+                title: Team library
+                spaces:
+                  - id: guides
+                    title: Manifest guides
+                    root: .
+                """);
+            WebApplicationBuilder multi = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                ContentRootPath = Path.GetFullPath("src/Diginsight.SmartDocs.Web")
+            });
+            DesktopViewer.FromArgs(["--desktop", manifest]).Configure(multi, NullLoggerFactory.Instance);
+            Assert(multi.Configuration["Site:Title"] == "Team library" &&
+                multi.Configuration["Site:Spaces:0:Title"] == "Local guides" &&
+                multi.Configuration["Site:Spaces:0:RouteBase"] == "/guides",
+                "Root metadata overrides manifest presentation but not routing or site branding.");
+            await File.WriteAllTextAsync(metadata, "schema: smartdocs-metadata/v1\nspace: {source: Blob}");
+            try
+            {
+                DesktopViewer.FromArgs(["--desktop", root]);
+                throw new InvalidOperationException("The viewer must reject invalid root metadata.");
+            }
+            catch (InvalidDataException) { }
             await File.WriteAllTextAsync(metadata, "schema: smartdocs-metadata/v1\nlabel: Navigation only");
             Assert((await MetadataTreeChecks.ValidateAsync(root, true)).Count != 0, "Required policy cannot be replaced by navigation.");
             Assert((await MetadataTreeChecks.ValidateAsync(root, false)).Count == 0, "Optional policy preserves its floor-only behavior.");
