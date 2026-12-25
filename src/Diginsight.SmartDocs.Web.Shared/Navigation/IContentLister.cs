@@ -5,6 +5,28 @@ namespace Diginsight.SmartDocs.Web.Shared.Navigation;
 /// <summary>A raw child of a storage "folder": either a sub-folder or a file, path-addressed.</summary>
 public sealed record ChildEntry(string Name, bool IsFolder, string Path);
 
+public enum LookaheadEvidence { None, Metadata, Subfolder, Article }
+
+public sealed record ChildListing(IReadOnlyList<ChildEntry> Items, bool Complete);
+
+public sealed class FolderLookahead(Func<ChildEntry, LookaheadEvidence> classify)
+{
+    private bool hasMetadata;
+    private bool hasSubfolder;
+    private int articleCount;
+
+    public bool Observe(ChildEntry child)
+    {
+        switch (classify(child))
+        {
+            case LookaheadEvidence.Metadata: hasMetadata = true; break;
+            case LookaheadEvidence.Subfolder: hasSubfolder = true; break;
+            case LookaheadEvidence.Article: articleCount++; break;
+        }
+        return hasMetadata && (hasSubfolder || articleCount >= 2);
+    }
+}
+
 /// <summary>
 /// Implemented by server-side content sources (filesystem/blob) that can enumerate one level of
 /// the hierarchy and cheaply read a file's leading frontmatter. The WASM client never lists — it
@@ -14,6 +36,11 @@ public interface IContentLister
 {
     /// <summary>Lists the immediate children (folders + files) under <paramref name="prefix"/> (one level).</summary>
     Task<IReadOnlyList<ChildEntry>> ListChildrenAsync(string prefix, CancellationToken ct = default);
+
+    /// <summary>Lists up to the first conclusive lookahead, or returns the full level.</summary>
+    async Task<ChildListing> ListForLookaheadAsync(
+        string prefix, Func<ChildEntry, LookaheadEvidence> classify, CancellationToken ct = default) =>
+        new(await ListChildrenAsync(prefix, ct) ?? [], Complete: true);
 
     /// <summary>Reads just the leading frontmatter/header text of a file (no full download).</summary>
     Task<string?> ReadHeadAsync(string key, CancellationToken ct = default);
@@ -25,9 +52,9 @@ public interface IContentLister
     async Task<ArticleHead> ReadArticleHeadAsync(string key, CancellationToken ct = default) =>
         FrontMatter.ParseHead(await ReadHeadAsync(key, ct));
 
-    /// <summary>Reads a folder's <c>metadata.yml</c> and parses its overrides.</summary>
-    async Task<FolderMeta> ReadFolderMetaAsync(string key, CancellationToken ct = default) =>
-        FolderMeta.Parse(await ReadHeadAsync(key, ct));
+    /// <summary>Reads a folder's navigation projection through the server metadata provider.</summary>
+    Task<FolderMeta> ReadFolderMetaAsync(string key, CancellationToken ct = default) =>
+        throw new NotSupportedException("Folder metadata requires a metadata-aware server lister.");
 }
 
 /// <summary>One built menu node returned by the nav API for a single level.</summary>
@@ -56,6 +83,10 @@ public sealed record NavChild(
     /// </summary>
     [JsonIgnore]
     public string? SourceFolder { get; init; }
+
+    /// <summary>Source metadata for the server-side folder projection; never sent to the browser.</summary>
+    [JsonIgnore]
+    public FolderMeta? Metadata { get; init; }
 }
 
 /// <summary>A flattened navigable article (leaf) with its section breadcrumb — used by menu search.</summary>

@@ -24,6 +24,7 @@ public sealed class SiteOptions
 
     /// <summary>Introductory line of the generated space index, editable without a rebuild.</summary>
     public string IndexIntro { get; set; } = SiteShellOptions.DefaultIndexIntro;
+    public bool UseRootFolderLanding { get; set; }
 
     /// <summary>
     /// Palettes this deployment offers, replacing the product's built-in set when non-empty.
@@ -48,12 +49,114 @@ public sealed class SiteOptions
 
     /// <summary>Site-wide reader authorization: the default requirement and the session lifetime.</summary>
     public SiteAuthorizationOptions Authorization { get; set; } = new();
+
+    /// <summary>Persisted, publish-time rendered articles. Off by default: the read path is then exactly the render-on-miss path.</summary>
+    public SitePrerenderOptions Prerender { get; set; } = new();
+
+    public SiteSearchOptions Search { get; set; } = new();
+
+    /// <summary>Rendering-pipeline start-up behavior.</summary>
+    public SiteRenderingOptions Rendering { get; set; } = new();
+
+    /// <summary>
+    /// When true, the interactive client shows a saved, confirmed article immediately on revisit and
+    /// checks it with the server only after the reader has stayed on it for a second. False restores
+    /// blocking navigation, where every article selection waits for the server.
+    /// </summary>
+    public bool ArticlePreviewEnabled { get; set; } = true;
+}
+
+/// <summary>
+/// Rendered-article artifacts, bound from <c>Site:Prerender</c>. A publisher renders each article
+/// when it uploads it and stores the result under the reserved <c>.smartdocs/render</c> folder of the
+/// same container; a reader then loads that artifact instead of fetching and rendering the source. Every
+/// setting can be overridden for one space through <see cref="SpaceOptions.Prerender"/>.
+/// </summary>
+public sealed class SitePrerenderOptions
+{
+    /// <summary>
+    /// Read artifacts. When false, nothing about the read path changes: no artifact is requested and
+    /// the article is fetched and rendered as before.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// After rendering an article whose artifact was missing or unusable, store the result so later
+    /// cold reads don't pay the render again. Needs data-write permission for the host's identity on
+    /// the container; a write that is refused is logged and never affects the response. Requires
+    /// <see cref="Enabled"/>.
+    /// </summary>
+    public bool WriteBack { get; set; }
+
+    /// <summary>
+    /// Smallest source size, in bytes, worth persisting a rendering for. Governs what lazy write-back
+    /// stores and is the value a publisher uses by default; smaller articles are rendered on demand.
+    /// 0 persists every article.
+    /// </summary>
+    public long MinSourceBytes { get; set; }
+
+    /// <summary>Stops the host at start-up on a threshold it cannot honor.</summary>
+    public void Validate(string scope)
+    {
+        if (MinSourceBytes < 0)
+        {
+            throw new InvalidOperationException($"{scope}:MinSourceBytes must not be negative.");
+        }
+    }
+}
+
+/// <summary>Per-space overrides of <see cref="SitePrerenderOptions"/>; a null value inherits the site's.</summary>
+public sealed class SpacePrerenderOptions
+{
+    public bool? Enabled { get; set; }
+    public bool? WriteBack { get; set; }
+    public long? MinSourceBytes { get; set; }
+
+    public void Validate(string scope)
+    {
+        if (MinSourceBytes < 0)
+        {
+            throw new InvalidOperationException($"{scope}:MinSourceBytes must not be negative.");
+        }
+    }
+}
+
+public sealed class SiteSearchOptions
+{
+    public bool Enabled { get; set; }
+    public bool ClientEnabled { get; set; }
+    public long MaxIndexBytes { get; set; } = 512L * 1024 * 1024;
+    public long CacheBudgetBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+
+    public void Validate()
+    {
+        if (MaxIndexBytes is < 4096 or > int.MaxValue || CacheBudgetBytes < 3 * MaxIndexBytes)
+            throw new InvalidOperationException("Site:Search requires MaxIndexBytes between 4096 and 2147483647 and CacheBudgetBytes of at least three times MaxIndexBytes.");
+    }
+}
+
+public sealed class SpaceSearchOptions
+{
+    public bool? Enabled { get; set; }
+    public bool? ClientEnabled { get; set; }
+    /// <summary>Operator guarantees this unwatched directory is immutable until restart or explicit invalidation.</summary>
+    public bool ImmutableFileSystem { get; set; }
+}
+
+/// <summary>Rendering-pipeline behavior at process start, bound from <c>Site:Rendering</c>.</summary>
+public sealed class SiteRenderingOptions
+{
+    /// <summary>
+    /// Render a small built-in document once in the background at start-up, so the first reader does not
+    /// pay the one-time cost of preparing the Markdown pipeline. Off by default.
+    /// </summary>
+    public bool WarmupOnStart { get; set; }
 }
 
 /// <summary>
 /// Site-wide authorization settings, bound from <c>Site:Authorization</c>. Roles aren't configured
-/// here: each space's repository maps them in its own <c>access.metadata.yml</c>, and no setting
-/// grants every space, because a permission that opens every space would belong to no repository.
+/// here: each space maps them in its content-root metadata, and no setting grants every space,
+/// because a permission that opens every space would belong to no repository.
 /// </summary>
 public sealed class SiteAuthorizationOptions
 {
@@ -65,6 +168,9 @@ public sealed class SiteAuthorizationOptions
     /// to make the whole site private to signed-in readers.
     /// </summary>
     public string DefaultRequirement { get; set; } = string.Empty;
+
+    /// <summary>Skip the sign-in landing page and challenge anonymous page requests that need authentication.</summary>
+    public bool AutoRedirectToSignIn { get; set; }
 
     /// <summary>
     /// How long a sign-in lasts, without sliding. Roles refresh only at sign-in, so this bounds how
@@ -120,6 +226,8 @@ public sealed class SiteShellOptions
     public string Title { get; set; } = "Diginsight SmartDocs";
     public BrandingOptions Branding { get; set; } = new();
     public string IndexIntro { get; set; } = DefaultIndexIntro;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseRootFolderLanding { get; set; }
     public List<SpaceShellInfo> Spaces { get; set; } = new();
 
     /// <summary>
@@ -145,29 +253,48 @@ public sealed class SiteShellOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SignInEnabled { get; set; }
 
+    /// <summary>
+    /// True when <see cref="SiteOptions.ArticlePreviewEnabled"/> is off. Written only when true, so a
+    /// host with previews on sends the same <c>/_site</c> body as before.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ArticlePreviewDisabled { get; set; }
+
     public static SiteShellOptions From(SiteOptions site, string logoUrl = "", bool signInEnabled = false) => new()
     {
         Title = site.Title,
         Branding = site.Branding,
         IndexIntro = site.IndexIntro,
-        Spaces = site.Spaces.Select(SpaceShellInfo.From).ToList(),
+        UseRootFolderLanding = site.UseRootFolderLanding,
+        Spaces = site.Spaces.Select(space =>
+        {
+            SpaceShellInfo shell = SpaceShellInfo.From(space);
+            shell.SearchEnabled = space.Search?.Enabled ?? site.Search.Enabled;
+            return shell;
+        }).ToList(),
         LogoUrl = logoUrl,
         Themes = ThemeCatalog.Resolve(site.Themes).ToList(),
         SignInEnabled = signInEnabled,
+        ArticlePreviewDisabled = !site.ArticlePreviewEnabled,
     };
 }
 
 /// <summary>Public, display-only view of a <see cref="SpaceOptions"/>.</summary>
 public sealed class SpaceShellInfo
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SearchEnabled { get; set; }
     public string Id { get; set; } = string.Empty;
     public string RouteBase { get; set; } = "/";
     public string Title { get; set; } = string.Empty;
     public string Icon { get; set; } = string.Empty;
     /// <summary>Mounted content URL of the configured image, or empty to render Icon.</summary>
     public string IconUrl { get; set; } = string.Empty;
+    /// <summary>Mounted content URL of the space's own stylesheet, or empty when it has none.</summary>
+    public string StylesheetUrl { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string RepositoryUrl { get; set; } = string.Empty;
+    public string DefaultTheme { get; set; } = string.Empty;
 
     public static SpaceShellInfo From(SpaceOptions space) => new()
     {
@@ -175,12 +302,17 @@ public sealed class SpaceShellInfo
         RouteBase = space.RouteBase,
         Title = string.IsNullOrWhiteSpace(space.Title) ? space.Id : space.Title,
         Icon = space.Icon,
-        IconUrl = string.IsNullOrWhiteSpace(space.IconPath) ? string.Empty
-            : "/_content/" + string.Join("/", SpaceRegistry.ToRoute(space,
-                space.IconPath.Trim().Replace('\\', '/')).TrimStart('/').Split('/').Select(Uri.EscapeDataString)),
+        IconUrl = ContentUrl(space, space.IconPath),
+        StylesheetUrl = ContentUrl(space, space.StylesheetPath),
         Description = space.Description,
         RepositoryUrl = space.RepositoryUrl,
+        DefaultTheme = space.DefaultTheme,
     };
+
+    private static string ContentUrl(SpaceOptions space, string path) =>
+        string.IsNullOrWhiteSpace(path) ? string.Empty
+            : "/_content/" + string.Join("/", SpaceRegistry.ToRoute(space,
+                path.Trim().Replace('\\', '/')).TrimStart('/').Split('/').Select(Uri.EscapeDataString));
 
     [JsonIgnore]
     public bool IsRootMounted => string.IsNullOrWhiteSpace(RouteBase) || RouteBase.Trim() == "/";
@@ -199,6 +331,7 @@ public sealed class SiteShellState
     public string Title { get; private set; } = "Diginsight SmartDocs";
     public BrandingOptions Branding { get; private set; } = new();
     public string IndexIntro { get; private set; } = SiteShellOptions.DefaultIndexIntro;
+    public bool UseRootFolderLanding { get; private set; }
     public IReadOnlyList<SpaceShellInfo> Spaces { get; private set; } = Array.Empty<SpaceShellInfo>();
     public bool IsConfigured { get; private set; }
 
@@ -210,6 +343,9 @@ public sealed class SiteShellState
 
     /// <summary>True when the host signs readers in.</summary>
     public bool SignInEnabled { get; private set; }
+
+    /// <summary>True unless the host turned article previews off.</summary>
+    public bool ArticlePreviewEnabled { get; private set; } = true;
 
     /// <summary>True when this deployment has a brand mark to render in place of the icon.</summary>
     public bool HasLogo => !string.IsNullOrWhiteSpace(LogoUrl);
@@ -236,10 +372,12 @@ public sealed class SiteShellState
         Title = string.IsNullOrWhiteSpace(site.Title) ? "Diginsight SmartDocs" : site.Title;
         Branding = site.Branding ?? new BrandingOptions();
         IndexIntro = string.IsNullOrWhiteSpace(site.IndexIntro) ? SiteShellOptions.DefaultIndexIntro : site.IndexIntro;
+        UseRootFolderLanding = site.UseRootFolderLanding;
         Spaces = site.Spaces ?? new List<SpaceShellInfo>();
         LogoUrl = site.LogoUrl ?? string.Empty;
         Themes = ThemeCatalog.Resolve(site.Themes);
         SignInEnabled = site.SignInEnabled;
+        ArticlePreviewEnabled = !site.ArticlePreviewDisabled;
         IsConfigured = true;
         Changed?.Invoke();
     }
@@ -300,11 +438,23 @@ public sealed class SpaceOptions
     /// <summary>Image path relative to this space's content root; takes precedence over Icon.</summary>
     public string IconPath { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Stylesheet path relative to this space's content root, linked on this space's pages only. It
+    /// lets a documentation repository own the presentation of its content, such as screenshots.
+    /// </summary>
+    public string StylesheetPath { get; set; } = string.Empty;
+
     /// <summary>Optional one-line summary shown on the space's card in the generated index.</summary>
     public string Description { get; set; } = string.Empty;
 
     /// <summary>Repository this documentation was generated from, linked from the index.</summary>
     public string RepositoryUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional theme from the site's catalog. When set, this space has its own saved reader
+    /// preference; otherwise it inherits the site's theme and shared preference.
+    /// </summary>
+    public string DefaultTheme { get; set; } = string.Empty;
 
     /// <summary>Whether GPTBot may crawl this space's published content. Denied by default.</summary>
     public bool AllowGptBot { get; set; }
@@ -319,12 +469,14 @@ public sealed class SpaceOptions
     public string Access { get; set; } = string.Empty;
 
     /// <summary>
-    /// When true, the space is hidden while its <c>access.metadata.yml</c> is missing, and the host
-    /// logs an error. It closes the window in which a first publish uploads pages before the access
-    /// file, and the one in which deleting the file from the repository would turn the space public.
-    /// Off by default, so a space without an access file stays public. Set only by an environment overlay.
+    /// When true, the space is hidden unless a valid logical access policy is present. During
+    /// compatibility migration that policy may come from the legacy access file; otherwise it is
+    /// the <c>access</c> section of root <c>metadata.yml</c>. Off by default.
     /// </summary>
     public bool AccessFileRequired { get; set; }
+
+    /// <summary>Optional provider scope whose roles apply here, matched case-insensitively after trimming. Not sent to the shell.</summary>
+    public string? RoleScope { get; set; }
 
     /// <summary>Active content source for this space: <c>Blob</c> or <c>FileSystem</c>.</summary>
     public string Source { get; set; } = "Blob";
@@ -332,6 +484,11 @@ public sealed class SpaceOptions
     public SpaceBlobOptions Blob { get; set; } = new();
 
     public SpaceFileSystemOptions FileSystem { get; set; } = new();
+
+    /// <summary>Overrides of <c>Site:Prerender</c> for this space only. Null inherits the site's settings.</summary>
+    public SpacePrerenderOptions? Prerender { get; set; }
+
+    public SpaceSearchOptions? Search { get; set; }
 
     /// <summary>True when this space claims the site root.</summary>
     public bool IsRootMounted =>
@@ -353,4 +510,5 @@ public sealed class SpaceFileSystemOptions
     /// <summary>Root folder holding the Markdown content, resolved against the content root.</summary>
     public string RootPath { get; set; } = ".";
     public bool WatchForChanges { get; set; }
+    public bool SkipReparsePoints { get; set; }
 }

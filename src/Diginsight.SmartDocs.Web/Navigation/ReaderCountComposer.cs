@@ -62,16 +62,27 @@ public sealed class ReaderCountComposer(FolderMetricsIndex metrics, SpaceRegistr
     /// <summary><paramref name="record"/> with the counts of its root composed for the reader. Other records pass through.</summary>
     public FolderRecord ComposeRootRecord(FolderRecord record, ReaderVisibility visibility)
     {
-        if (record.Prefix.Length > 0 || visibility.SeesEverything || ComposeRoot(visibility) is not { } composed)
+        if (record.Prefix.Length > 0)
         {
             return record;
         }
 
-        return record with
+        FolderArticleStats? rootSpaceArticles = spaces.All.FirstOrDefault(static space => space.IsRootMounted) is { } space
+            && visibility.Spaces.TryGetValue(space.Id, out SpaceVisibility? verdict) && verdict.IsVisible
+            && metrics.TryGetRootOwn() is { } own
+            ? new FolderArticleStats(own.Count, own.Latest, null, own.Coverage)
+            : null;
+
+        if (!visibility.SeesEverything && ComposeRoot(visibility) is { } composed)
         {
-            ArticleCount = composed.Count,
-            LatestArticleUtc = composed.Latest,
-            Coverage = composed.Coverage,
-        };
+            record = record with
+            {
+                ArticleCount = composed.Count,
+                LatestArticleUtc = composed.Latest,
+                Coverage = composed.Coverage,
+            };
+        }
+
+        return record with { RootSpaceArticles = rootSpaceArticles };
     }
 }

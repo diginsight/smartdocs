@@ -48,7 +48,7 @@ public partial class TopMenu : IDisposable
         }
         else if (Bootstrap.TryGetLevel(scope, out IReadOnlyList<NavChild> bootstrapped))
         {
-            root = bootstrapped;
+            root = SpaceScope.ScopeRoot(Site, scope, bootstrapped);
         }
         else
         {
@@ -64,7 +64,6 @@ public partial class TopMenu : IDisposable
         _root = root.Where(c => c.IsSection || SpaceScope.IsHome(c, scope)).ToList();
         PersistedScope = scope;
         PersistedRoot = _root.ToArray();
-        Bootstrap.SetLevel(scope, root);
 
         StateHasChanged();
     }

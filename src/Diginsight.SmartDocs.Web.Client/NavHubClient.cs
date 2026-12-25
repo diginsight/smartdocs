@@ -20,8 +20,16 @@ public sealed class NavHubClient(NavigationManager nav) : IAsyncDisposable
     /// <summary>Raised once the server's startup warm-up has computed the root counts.</summary>
     public event Action<IReadOnlyList<FolderRecord>>? CountsReady;
 
+    /// <summary>Raised when a visible metadata scope changed and the view must be refreshed.</summary>
+    public event Action? RefreshRequired;
+
+    /// <summary>Raised with the space ids currently visible to this connection.</summary>
+    public event Action<IReadOnlyList<string>>? VisibleSpaces;
+
     /// <summary>Raised after the connection is re-established, so consumers can re-sync missed changes.</summary>
     public event Action? Reconnected;
+    public event Action? ConnectionLost;
+    public bool IsConnected => _connection?.State == HubConnectionState.Connected;
 
     /// <summary>Builds the connection (auto-reconnect) and starts it. Idempotent.</summary>
     public async Task StartAsync()
@@ -40,11 +48,16 @@ public sealed class NavHubClient(NavigationManager nav) : IAsyncDisposable
             NavHubContract.MetadataChanged, records => MetadataChanged?.Invoke(records));
         _connection.On<IReadOnlyList<FolderRecord>>(
             NavHubContract.CountsReady, records => CountsReady?.Invoke(records));
+        _connection.On(NavHubContract.RefreshRequired, () => RefreshRequired?.Invoke());
+        _connection.On<IReadOnlyList<string>>(
+            NavHubContract.VisibleSpaces, spaces => VisibleSpaces?.Invoke(spaces));
         _connection.Reconnected += _ =>
         {
             Reconnected?.Invoke();
             return Task.CompletedTask;
         };
+        _connection.Reconnecting += _ => { ConnectionLost?.Invoke(); return Task.CompletedTask; };
+        _connection.Closed += _ => { ConnectionLost?.Invoke(); return Task.CompletedTask; };
 
         try
         {

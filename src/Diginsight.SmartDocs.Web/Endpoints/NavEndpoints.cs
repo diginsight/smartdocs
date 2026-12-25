@@ -23,7 +23,7 @@ public static class NavEndpoints
     private static ILogger? cachedLogger;
     // Never null: a null logger reaches StartMethodActivity/SetOutput without a valid logger attached
     // and SetOutput throws "Invalid logger in activity" instead of silently no-op'ing.
-    private static ILogger logger => cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(NavEndpoints)) ?? NullLogger.Instance;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(NavEndpoints))) ?? NullLogger.Instance;
 
     public static IEndpointRouteBuilder MapNavEndpoints(this IEndpointRouteBuilder app)
     {
@@ -64,19 +64,15 @@ public static class NavEndpoints
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
-        // Only the children the reader may see, and folder records only for those.
+        // Include the authorized space aggregate with its top level, even when there are no child folders.
         IReadOnlyList<NavChild> children = await reader.FilterLevelAsync(
-            await nav.GetChildrenAsync(prefix ?? string.Empty, ct));
-        FolderRecord[] records = await Task.WhenAll(children
-            .Where(static child => child.IsSection && child.Prefix is not null)
-            .Select(child => reader.GetFolderAsync(child.Prefix!, ct)));
+            await nav.GetChildrenAsync(prefix ?? string.Empty, ct), ct);
+        FolderRecord[] records = await reader.ProjectLevelFoldersAsync(prefix ?? string.Empty, children, ct);
         var response = new NavLevelResponse(
             children.Select(static child => child.IsSection && child.Prefix is not null
                 ? NavLevelReference.Folder(child.Prefix)
                 : NavLevelReference.Article(child)).ToArray(),
             records);
-
-        warmup.EnqueueLevels(prefix ?? string.Empty, 3);
 
         activity?.SetOutput(new { count = children.Count });
 
@@ -89,6 +85,7 @@ public static class NavEndpoints
             return Results.StatusCode(StatusCodes.Status304NotModified);
         }
 
+        warmup.SuggestChildren(children);
         return Results.Bytes(body, "application/json; charset=utf-8");
     }
 
@@ -121,13 +118,13 @@ public static class NavEndpoints
         return Results.Json(new { version = CachedDynamicNavBuilder.Version });
     }
 
-    private static IResult GetNavTotal(ReaderAccess reader, HttpContext http)
+    private static async Task<IResult> GetNavTotal(ReaderAccess reader, HttpContext http)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
 
         // The total covers only the spaces the reader sees, so no shared cache may keep it.
         http.Response.Headers.CacheControl = HttpValidators.RevalidatePrivate;
-        return reader.GetTotal() is { } site
+        return await reader.GetTotalAsync(http.RequestAborted) is { } site
             ? Results.Json(new FolderArticleStats(site.Count, site.Latest, null, site.Coverage))
             : Results.NoContent();
     }
@@ -138,15 +135,15 @@ public static class NavEndpoints
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
 
         // Client-abort cancellation is handled centrally by the /_nav group endpoint filter.
-        IReadOnlyList<NavLeaf> leaves = await reader.FilterIndexAsync(await nav.GetIndexAsync(ct));
+        IReadOnlyList<NavLeaf> leaves = await reader.FilterIndexAsync(await nav.GetIndexAsync(ct), ct);
         http.Response.Headers.CacheControl = HttpValidators.RevalidatePrivate;
         return Results.Json(leaves);
     }
 
-    private static IResult InvalidateNavCache(
+    private static async Task<IResult> InvalidateNavCache(
         HttpContext http, string? path,
         IOptions<SiteOptions> siteOptions,
-        CachedDynamicNavBuilder nav, NavChangePublisher publisher, INavigationWarmupQueue warmup)
+        ContentChangeNotifier notifier)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { path });
 
@@ -165,24 +162,48 @@ public static class NavEndpoints
             }
         }
 
-        // No path → whole cache (content + nav, every node); a path → just that branch.
-        if (string.IsNullOrWhiteSpace(path))
+        // Changed paths come from the query (one path) and/or a JSON body { "paths": [...] } (a publish
+        // change set). The body is read only when it is declared as JSON, so the historical empty or
+        // form-less POST keeps meaning "everything". No path at all → whole cache on every node.
+        var paths = new List<string>();
+        if (!string.IsNullOrWhiteSpace(path))
         {
-            nav.Invalidate();
+            paths.Add(path);
         }
-        else
+
+        if (http.Request.HasJsonContentType())
         {
-            nav.Invalidate(path);
+            InvalidateRequest? body;
+            try
+            {
+                body = await http.Request.ReadFromJsonAsync<InvalidateRequest>(http.RequestAborted);
+            }
+            catch (JsonException ex)
+            {
+                // A caller error, not a server fault: the reader's position is enough, a stack trace isn't.
+                logger.LogWarning("Rejected nav invalidation: malformed JSON body ({Reason}).", ex.Message);
+                return Results.BadRequest(new { error = "Body must be { \"paths\": [\"...\"] }." });
+            }
+
+            if (body?.Paths is { } bodyPaths)
+            {
+                if (bodyPaths.Any(static p => p is null))
+                {
+                    return Results.BadRequest(new { error = "Paths must not be null." });
+                }
+                paths.AddRange(bodyPaths!);
+            }
         }
 
-        // Recompute the affected folder aggregates and push them to connected clients (debounced),
-        // so sidebar counts and the footer total update live without polling.
-        publisher.PublishChangeAsync(path ?? string.Empty);
+        // Evicts the changed branches, refreshes the affected folder aggregates for connected clients
+        // and queues a rebuild of what was dropped. The caller is a publish pipeline waiting on this
+        // response, so the warm-up runs behind it rather than inside it.
+        IReadOnlyList<string> applied = await notifier.NotifyAsync(paths);
+        string scope = applied.Count == 0 ? "all" : "paths";
+        activity?.SetOutput(new { scope, count = applied.Count });
 
-        // Rebuild what was just dropped before a reader asks for it. The caller is a publish
-        // pipeline waiting on this response, so the warm runs behind it rather than inside it.
-        warmup.EnqueueAll();
-
-        return Results.Ok(new { version = CachedDynamicNavBuilder.Version });
+        return Results.Ok(new { version = CachedDynamicNavBuilder.Version, scope, count = applied.Count });
     }
+
+    private sealed record InvalidateRequest(IReadOnlyList<string?>? Paths);
 }

@@ -1,31 +1,64 @@
-@implements IDisposable
+@using Diginsight.SmartDocs.Web.Shared.Search
+@using Diginsight.SmartDocs.Web.Shared.Sites
+@implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject SiteShellState Site
+@inject IServiceProvider Services
 
 @if (Open)
 {
-    <div class="search-overlay" @onclick="Close">
-        <div class="search-box" @onclick:stopPropagation="true">
-            <div class="search-input-row">
-                <i class="bi bi-search search-input-icon"></i>
-                <input class="search-input" placeholder="Search articles…" @ref="_input" @bind="_query"
-                       @bind:event="oninput" @onkeydown="OnKeyDown" />
-                <button class="search-cancel" type="button" @onclick="Close">Cancel</button>
-            </div>
-            <div class="search-results">
-                @if (string.IsNullOrWhiteSpace(_query))
-                {
-                    <p class="search-hint">Type to search the documentation — results will be ranked by the server.</p>
-                }
-                else
-                {
-                    <p class="search-hint">
-                        <i class="bi bi-hourglass-split"></i>
-                        Search is being wired to the server. You searched for
-                        <strong>“@_query”</strong>.
-                    </p>
-                }
-            </div>
+    <dialog class="search-box" aria-label="Search documentation" @ref="_dialog">
+        <div class="search-input-row">
+            <i class="bi bi-search search-input-icon" aria-hidden="true"></i>
+            <input class="search-input" type="search" aria-label="Search articles" placeholder="Search articles…"
+                   maxlength="128" autocomplete="off" spellcheck="false" value="@_text" @oninput="InputChanged" />
+            <button class="search-cancel" type="button" @onclick="Dismiss">Cancel</button>
         </div>
-    </div>
+        <label class="search-scope">Search in
+            <select value="@_scope" @onchange="ScopeChanged">
+                <option value="">All visible spaces</option>
+                @foreach (SpaceShellInfo space in Site.Spaces.Where(s => s.SearchEnabled))
+                {
+                    <option value="@space.Id">@space.Title</option>
+                }
+            </select>
+        </label>
+        <div class="search-results">
+            <p class="search-hint" role="status" aria-live="polite" aria-atomic="true">@StatusText</p>
+            @if (_status is Status.Unavailable or Status.Partial)
+            {
+                <button class="search-retry" type="button" disabled="@CoolingDown" @onclick="Retry">Retry</button>
+            }
+            @if (_articles.Length > 0)
+            {
+                <ol class="search-articles">
+                    @foreach (SearchArticle article in _articles)
+                    {
+                        <li>
+                            <div class="search-crumb">@SpaceTitle(article.SpaceId) · @article.Breadcrumb</div>
+                            <a class="search-title" href="@article.Href"
+                               data-search-hit="@(article.Matches.All(m => m.Heading is not null) && article.Matches.Length > 0 ? null : "")"
+                               @onclick="ResultClicked">@article.Title</a>
+                            @foreach (SearchMatch match in article.Matches)
+                            {
+                                <div class="search-passage">
+                                    @if (match.Heading is not null)
+                                    {
+                                        <a href="@match.Href" data-search-hit @onclick="ResultClicked">@match.Heading</a>
+                                    }
+                                    <p>@match.Excerpt</p>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ol>
+                @if (_continuation is not null)
+                {
+                    <button class="search-retry" type="button" disabled="@_loadingMore" @onclick="LoadMore">
+                        @(_loadingMore ? "Loading more…" : "Show more")
+                    </button>
+                }
+            }
+        </div>
+    </dialog>
 }
-

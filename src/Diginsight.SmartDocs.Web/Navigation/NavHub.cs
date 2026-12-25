@@ -1,3 +1,4 @@
+using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
@@ -20,20 +21,38 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 /// total would stay at the cold-start value.
 /// </para>
 /// </summary>
-public sealed class NavHub(NavChangePublisher publisher, ActiveRoleSets activeRoleSets) : Hub
+public sealed class NavHub(
+    NavChangePublisher publisher,
+    ActiveRoleSets activeRoleSets,
+    ForegroundRequestGate foreground,
+    ILogger<NavHub> logger) : Hub
 {
     public override async Task OnConnectedAsync()
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+        using IDisposable request = foreground.Enter();
+
         await base.OnConnectedAsync();
 
         RoleSet roles = RoleSet.FromPrincipal(Context.User);
         activeRoleSets.Add(Context.ConnectionId, roles);
-        await Groups.AddToGroupAsync(Context.ConnectionId, ActiveRoleSets.GroupOf(roles));
-        await publisher.SendCurrentCountsAsync(Clients.Caller, roles);
+        try
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, ActiveRoleSets.GroupOf(roles), Context.ConnectionAborted);
+            await publisher.SendCurrentCountsAsync(Clients.Caller, roles, Context.ConnectionAborted);
+        }
+        catch
+        {
+            activeRoleSets.Remove(Context.ConnectionId);
+            throw;
+        }
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(
+            logger, () => new { failureType = exception == null ? null : exception.GetType().Name });
+
         activeRoleSets.Remove(Context.ConnectionId);
         await base.OnDisconnectedAsync(exception);
     }

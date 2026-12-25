@@ -193,6 +193,68 @@ window.appUi = {
     }
 };
 
+// The native dialog traps focus without loading any search module, even on an empty open.
+(function () {
+    var lifetime;
+    appUi.openSearchDialog = function (element, receiver) {
+        if (!lifetime) {
+            lifetime = new AbortController();
+            var options = { signal: lifetime.signal };
+            function report(foreground) {
+                receiver.invokeMethodAsync('SearchEnvironmentChanged', foreground, navigator.onLine).catch(function () {});
+            }
+            function update() { report(!document.hidden); }
+            document.addEventListener('visibilitychange', update, options);
+            window.addEventListener('offline', update, options);
+            window.addEventListener('online', update, options);
+            window.addEventListener('pagehide', function () { report(false); }, options);
+            window.addEventListener('pageshow', update, options);
+            update();
+        }
+        var input = element.querySelector('input');
+        function dismiss() { receiver.invokeMethodAsync('Dismiss').catch(function () {}); }
+        element.addEventListener('cancel', function (event) { event.preventDefault(); dismiss(); });
+        element.addEventListener('click', function (event) {
+            if (event.target !== element) return;
+            var r = element.getBoundingClientRect();
+            if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dismiss();
+        });
+        element.addEventListener('keydown', function (event) {
+            if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+            // A nonempty input[type=search] otherwise consumes the first Escape to clear its text.
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                dismiss();
+                return;
+            }
+            var onInput = event.target === input;
+            if (!onInput && !event.target.matches('a[href]')) return;
+            var links = Array.from(element.querySelectorAll('a[data-search-hit]'));
+            if (!links.length) return;
+            if (event.key === 'Enter' && onInput) {
+                event.preventDefault();
+                links[0].click();
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                var index = links.indexOf(event.target);
+                var next = event.key === 'ArrowDown' ? Math.min(index + 1, links.length - 1) : index - 1;
+                (links[next] || input).focus();
+            }
+        });
+        if (!element.open) element.showModal();
+        input.focus();
+    };
+    appUi.closeSearchDialog = function () {
+        var dialog = document.querySelector('dialog.search-box');
+        if (dialog?.open) dialog.close();
+        document.querySelector('.topbar-search:not(:disabled)')?.focus({ preventScroll: true });
+    };
+    appUi.forgetSearchDialog = function () {
+        lifetime?.abort();
+        lifetime = null;
+    };
+})();
+
 // Space activates a focused link (anchors respond only to Enter by default), so Tabbing to a
 // menu/article link and pressing Space selects it — matching button-like keyboard behaviour.
 (function () {
@@ -324,8 +386,8 @@ window.appUi = {
 
 // ---------------------------------------------------------------------------
 // Mermaid diagrams. The Markdown renderer emits ```mermaid fences as
-// <pre class="mermaid">…source…</pre>; here we lazily import Mermaid from the CDN
-// (same approach as the bootstrap-icons CDN) and turn those into SVG after each
+// <pre class="mermaid">…source…</pre>; here we lazily import the local bundle
+// and turn those into SVG after each
 // content render. Diagrams re-render on theme change so they match light/dark.
 (function () {
     var loadPromise = null;
@@ -342,7 +404,7 @@ window.appUi = {
 
     function load() {
         if (loadPromise) { return loadPromise; }
-        loadPromise = import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs')
+        loadPromise = import('/js/mermaid.bundle.mjs')
             .then(function (mod) {
                 var mermaid = mod.default;
                 mermaid.initialize({ startOnLoad: false, theme: isDark() ? 'dark' : 'default' });
@@ -357,8 +419,8 @@ window.appUi = {
             nodes.forEach(function (n) {
                 if (!n.hasAttribute('data-src')) { n.setAttribute('data-src', n.textContent); }
             });
-            try { mermaid.run({ nodes: nodes, suppressErrors: true }); } catch (e) { /* ignore */ }
-        }).catch(function () { /* ignore: leave the source visible if the CDN is unreachable */ });
+            return mermaid.run({ nodes: nodes, suppressErrors: true });
+        }).catch(function (error) { console.error('Could not render Mermaid diagram:', error); });
     }
 
     window.appUi = window.appUi || {};
@@ -401,15 +463,28 @@ window.appUi = {
         return raw && raw.length > 1 && raw.charAt(0) === '#' ? raw.slice(1) : null;
     }
 
-    function find(id) {
-        var decoded;
-        try { decoded = decodeURIComponent(id); } catch (e) { decoded = id; }
-        return document.getElementById(decoded)
-            || document.getElementById(id)
-            || document.querySelector('[name="' + CSS.escape(decoded) + '"]');
+    function currentArticle() {
+        var article = document.querySelector('article[data-document-route]');
+        if (!article) return null;
+        var route = location.pathname.replace(/^\/+|\/+$/g, '');
+        var decoded = route;
+        try { decoded = decodeURIComponent(route); } catch (e) { /* use literal path */ }
+        var rendered = article.dataset.documentRoute.toLowerCase();
+        return rendered === route.toLowerCase() || rendered === decoded.toLowerCase() ? article : null;
     }
 
-    function reveal(target, id, smooth) {
+    function find(id) {
+        var rendered = document.querySelector('article[data-document-route]');
+        if (rendered && !currentArticle()) return null; // The previous article can have the very same ID.
+        var root = rendered || document;
+        var decoded;
+        try { decoded = decodeURIComponent(id); } catch (e) { decoded = id; }
+        return root.querySelector('#' + CSS.escape(decoded))
+            || root.querySelector('#' + CSS.escape(id))
+            || root.querySelector('[name="' + CSS.escape(decoded) + '"]');
+    }
+
+    function reveal(target, smooth) {
         target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
 
         // Move the caret so the heading is where keyboard and screen-reader users continue from.
@@ -417,12 +492,6 @@ window.appUi = {
         if (restore === null) { target.setAttribute('tabindex', '-1'); }
         target.focus({ preventScroll: true });
         if (restore === null) { target.removeAttribute('tabindex'); }
-
-        // replaceState, not the hash: assigning location.hash would hand the URL back to the
-        // router and undo the whole point. This keeps the address copyable.
-        try {
-            history.replaceState(null, '', location.pathname + location.search + '#' + id);
-        } catch (e) { /* ignore */ }
     }
 
     function scrollerOf(el) {
@@ -456,8 +525,15 @@ window.appUi = {
 
     function honour(id, budgetMs) {
         var done = false;
+        var destination = location.href;
         var deadline = Date.now() + budgetMs;
-        function stop() { done = true; }
+        var revealed = false;
+        function stop() {
+            done = true;
+            window.removeEventListener('wheel', stop);
+            window.removeEventListener('keydown', stop);
+            window.removeEventListener('touchstart', stop);
+        }
 
         // Only one section can be the destination: without this, clicking a second entry while the
         // first watch is still running leaves two watches fighting over the same scroller.
@@ -466,18 +542,43 @@ window.appUi = {
 
         function tick() {
             if (done) { return; }
+            if (location.href !== destination) { stop(); return; }
 
             var target = find(id);
-            if (target && !settled(target)) { reveal(target, id, false); }
+            if (target && (!revealed || !settled(target))) { reveal(target, false); revealed = true; }
 
             if (Date.now() > deadline) { stop(); } else { setTimeout(tick, 120); }
         }
 
         window.addEventListener('wheel', stop, { passive: true, once: true });
         window.addEventListener('keydown', stop, { once: true });
+        window.addEventListener('touchstart', stop, { passive: true, once: true });
 
         tick();
     }
+
+    var lastUrl, lastArticle;
+    function followCurrent(force) {
+        var article = currentArticle();
+        if (force || location.href !== lastUrl || article !== lastArticle) {
+            lastUrl = location.href;
+            lastArticle = article;
+            if (location.hash.length > 1) honour(location.hash.slice(1), 8000);
+            else if (cancelWatch) cancelWatch();
+        }
+    }
+    appUi.articleFragmentRendered = function () { followCurrent(false); };
+
+    // A saved copy replaces the previous article in place, without the loading placeholder that
+    // collapses the scroller, so a newly selected route has to be put back at the top explicitly.
+    appUi.articleShownFromCache = function () {
+        if (location.hash.length > 1) { followCurrent(false); return; }
+        var article = currentArticle();
+        var box = article && scrollerOf(article);
+        (box || document.scrollingElement || document.documentElement).scrollTop = 0;
+    };
+    window.addEventListener('popstate', function () { followCurrent(true); });
+    window.addEventListener('hashchange', function () { followCurrent(false); });
 
     // On window, not document: capture travels window -> document -> element, so a window-level
     // capture listener is guaranteed to see the click before the router's document-level one,
@@ -491,7 +592,15 @@ window.appUi = {
         if (!anchor || anchor.target === '_blank') { return; }
 
         var id = fragmentOf(anchor);
-        if (!id) { return; }
+        if (!id) {
+            // A rooted search result is a real navigation, including its back-stack entry.
+            // The renderer handles slow cross-page loads; same-page links may not render again.
+            if (anchor.hash && anchor.closest('.search-box')) {
+                var destination = anchor.href;
+                setTimeout(function () { if (location.href === destination) followCurrent(true); }, 0);
+            }
+            return;
+        }
 
         // Always take the click, even when the heading cannot be found this instant: the runtime
         // swaps the rendered article in and out, and during that gap the browser's own handling
@@ -500,18 +609,16 @@ window.appUi = {
         e.preventDefault();
         e.stopPropagation();
 
+        try { history.replaceState(history.state, '', location.pathname + location.search + '#' + id); } catch (err) { /* ignore */ }
         var target = find(id);
         if (target) {
-            reveal(target, id, true);
+            reveal(target, true);
             honour(id, 8000);
         } else {
-            try { history.replaceState(null, '', location.pathname + location.search + '#' + id); } catch (err) { /* ignore */ }
             honour(id, 8000);
         }
     }, true);
 
     // A pasted or reloaded "…#section" URL has to land on the section too.
-    if (location.hash && location.hash.length > 1) {
-        honour(location.hash.slice(1), 25000);
-    }
+    if (location.hash.length > 1) followCurrent(true);
 })();

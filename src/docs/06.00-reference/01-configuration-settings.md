@@ -8,25 +8,26 @@ source_sets:
   - composition-root
   - options-model
   - authn-authz-surface
+  - domain-model
 ---
 
 <!--
 verification_stamp:
-  generated: "2026-10-28"
-  verified: "2026-10-28"
+  generated: "2026-11-17"
+  verified: "2026-11-17"
   gate_outcome: "pass-with-gaps"
   evidence:
     - dossier: "_evidence/smartdocs-web/configuration.md"
-      observed: "2026-10-28"
+      observed: "2026-11-17"
     - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-10-28"
+      observed: "2026-11-17"
     - dossier: "_evidence/smartdocs-web/devops.md"
       observed: "2026-08-18"
     - dossier: "_evidence/smartdocs-web/environment.md"
       observed: "2026-08-18"
     - dossier: "_evidence/smartdocs-web/security.md"
-      observed: "2026-10-28"
-  open_gaps: 3
+      observed: "2026-11-02"
+  open_gaps: 5
 -->
 
 # Configuration settings
@@ -67,11 +68,17 @@ Values below are those declared **in this repository**. An empty value is not a 
 |---|---|---|
 | `Site:Title` | `Diginsight SmartDocs` | site title ^[configuration-05] |
 | `Site:NotFoundPath` | `404.html` | declared; what consumes it is not established — see below ^[configuration-05] |
-| `Site:InvalidateApiKey` | *(deployment-specific)* | Management protection for invalidation; verify the deployed guard independently ^[security-05,security-06] |
+| `Site:InvalidateApiKey` | *(deployment-specific)* | Opt-in management guard: when set, `POST /_nav/invalidate` requires a matching `X-Invalidate-Key` header and answers 401 otherwise; when empty, the endpoint is open ^[security-05,security-06] |
 | `Site:MetricsSnapshotPath` | *(not declared in the public base file)* | falls back to `nav-metrics-snapshot.json` beside the application binaries ^[code-37] |
+| `Site:NavigationWarmupEnabled` | `true` when absent | Set `Site__NavigationWarmupEnabled=false` for lean debugging: skip the startup navigation crawl, metrics snapshot load/save, queued navigation prefetch/refresh, automatic metrics folding, whole-site rediscovery and background metadata fingerprint scans, all in [NavigationWarmupService](../../Diginsight.SmartDocs.Web/Navigation/NavigationWarmupService.cs) and its collaborators. Content changes still evict caches, discard derived metrics and notify affected readers; authorization remains active. Content and requested menu levels load on demand, while recursive counts may be unavailable. It does not change `Site:Rendering:WarmupOnStart` (sample rendering warmup, off by default), which is set separately. |
+| `Site:NavigationListingProbeEnabled` | `false` | Experimental storage lookahead for visible menu classification. Allows an early stop only after the folder metadata file and enough evidence of a section are found. Expanding the section still requires a complete listing. Enable separately from warmup for controlled comparisons. |
+| `Site:ArticlePreviewEnabled` | `true` when absent | When a reader returns to an article this browser tab already loaded and confirmed, the interactive client shows the saved copy at once, labeled **Checking for updates…**, and asks the server for the current version only after the reader has stayed on it for one second. An unchanged answer clears the label, a changed one replaces the article, and a denial or a missing article reloads the route's normal entry page. Set `Site__ArticlePreviewEnabled=false` to restore blocking navigation, where every selection waits for the server. Server rendering, authorization and HTTP caching are unchanged either way. |
+| `Site:Search:Enabled` | `true` | The top-bar box searches article text using the existing host. Watched filesystem spaces build their index on first search; managed Blob spaces receive it on their next verified content publication. The host and publisher inherit this setting unless a site or space overrides it. The `cpucost` and `scale` benchmark profiles explicitly disable search. The sidebar title filter is independent. |
+| `Site:Search:ClientEnabled` | `false` | Allows a small **public** space to be searched in a dedicated browser worker. Per-space override supported. Requires compressed static assets and a gzip-capable client. In a development/build run, set `ReloadStaticAssetsAtRuntime: false` to use these bytes instead of the SDK's uncompressed hot-reload representation. Restricted or larger spaces and All visible spaces always use the host. A client reporting data-saver, a slow connection (3G or below), or under 2 GiB device memory also uses the host without downloading the index. |
+| `Site:Search:MaxIndexBytes` / `CacheBudgetBytes` | 536870912 / 2147483648 | Per-file byte ceiling and per-replica private disk budget. Reserve at least three times the file ceiling for staging and compaction. The cache is created on demand under the process's temporary directory, outside the content tree. |
 | `Site:Branding:ProductName` | `Diginsight SmartDocs` | ^[configuration-06] |
 | `Site:Branding:IconClass` | `bi-lightbulb-fill` | ^[configuration-06] |
-| `Site:Branding:LogoPath` | *(empty)* | ^[configuration-06] |
+| `Site:Branding:LogoPath` | *(empty)* | ^[configuration-06] Resolved once at startup and served at `/_branding/logo` to every caller with public caching, even from a protected space; a path naming an access file is refused with an `Error` log entry and the built-in icon is shown ^[security-44] |
 
 ### `Site:Spaces`
 
@@ -81,9 +88,13 @@ The base file declares an **empty array**. Each environment must supply complete
 |---|---|
 | `Id` | Required space identifier ^[configuration-17] |
 | `RouteBase` | Mount used by the registry ^[configuration-08] |
+| `IconPath` | Optional image path inside the space's content, shown instead of the emoji `Icon`; served through `/_content/` |
+| `StylesheetPath` | Optional stylesheet path inside the space's content, linked in the head of that space's pages only and served through `/_content/` with the space's access rules. It lets the documentation repository own its presentation, for example screenshot frames; other spaces and the shell are unaffected, and an empty value links nothing |
 | `Source` and physical-source options | Supplied by the environment ^[configuration-07,configuration-17] |
+| `Search:ImmutableFileSystem` | `false`. Use `FileSystem:WatchForChanges` for editable sources. Set this only for a genuinely immutable directory updated through explicit invalidation or host restart; an unwatched mutable space cannot offer verified search. |
 | `Access` | Empty by default; only empty or `authenticated`, additive to file requirements ^[configuration-36] |
 | `AccessFileRequired` | `false` by default; when true a missing root file hides the space ^[configuration-37] |
+| `RoleScope` | Optional explicit scope for provider assignments; trimmed, case-insensitive matching. No scope means only global roles apply. Scopes aren't derived from `Id`, `RouteBase`, or metadata ^[configuration-45,code-108] |
 
 The settings file states that a space's mount point is stated by `RouteBase` and nothing else, that at most one space may claim `/`, and that every other space reserves the first segment of its route base. ^[configuration-08] `SpaceRegistry` enforces that at least one space exists, that every space declares an id and that every route base is a single segment, and resolves a request path by longest matching route base. ^[code-07]
 
@@ -101,10 +112,52 @@ The `Development` overlay replaces the source for this space with `FileSystem`, 
 | `AzureAd:CallbackPath` | `/signin-oidc` | Identity callback, not the sign-in initiation route ^[configuration-31] |
 | `AzureAd:SignedOutCallbackPath` | `/signout-callback-oidc` | Identity sign-out callback ^[configuration-32] |
 | `Site:Authorization:DefaultRequirement` | Empty | Only empty or case-insensitive `authenticated`; additive to every space ^[configuration-34] |
-| `Site:Authorization:SessionLifetime` | `08:00:00` | Positive duration; fixed, non-sliding cookie lifetime, not replaced by token lifetime ^[configuration-35] |
+| `Site:Authorization:SessionLifetime` | `08:00:00` | Positive duration; fixed, non-sliding cookie lifetime, not replaced by token lifetime ^[configuration-35] An open session keeps its roles until this lifetime ends; the hub then closes the connection ^[security-38] |
 | `Diginsight:SmartCache:SmartDocs:Access` | `00:00:30` | Parsed access-file freshness, not a proven end-to-end revocation deadline ^[configuration-38] |
 
-The host retains token claim names and reads its configured roles/name claims. ^[configuration-40] Base settings don't explicitly select a response type or declare a client secret/certificate. ^[configuration-41] Local sequence 03 observed an ID-token development flow; it doesn't validate a deployed certificate-backed code flow. ^[code-59] Follow the [provisioning guide](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md) rather than putting credentials in public settings.
+The host retains token claim names and reads its configured roles/name claims. ^[configuration-40] Base settings don't explicitly select a response type or declare a client secret/certificate. ^[configuration-41] Local sequence 03 observed an ID-token development flow, and the 2026-11-02 local end-to-end run used the same kind of development registration; neither validates a deployed certificate-backed code flow. ^[code-59,code-63] Follow the [provisioning guide](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md) rather than putting credentials in public settings.
+
+### `Site:Authorization:RoleProvider`
+
+**Entra ID remains the default.** An absent, empty, or whitespace-only effective `Assembly` selects `EntraIdRoleProvider` without the plugin sign-in hook. Supplying `Type`, `Settings`, or `RoleScope` alone doesn't activate a plugin. Both modes retain the existing reader sign-in configuration. ^[configuration-42,configuration-43,code-106]
+
+| Key under `Site:Authorization:RoleProvider` | Model default | Contract |
+|---|---|---|
+| `Assembly` | Null | Existing relative DLL path inside the running host's `plugins` directory; rooted paths, parent traversal, colon-containing segments, and symbolic links/junctions are rejected ^[configuration-44] |
+| `Type` | Null | Required for a plugin; fully qualified name of a public concrete `IRoleProviderModule` with a public parameterless constructor, **not** the resolver class ^[configuration-43,configuration-44] |
+| `Settings` | Module-defined | Child configuration passed unchanged to the module, which owns its schema and validation ^[configuration-42] |
+| `TimeoutSeconds` | `10` | Plugin mode requires an integer from 1 to 30; the sign-in hook enforces cancellation and an await deadline ^[configuration-43,code-107] |
+| `MaxScopedRoles` | `100` | Positive count limit, applied after scoped-role deduplication and deterministic sorting; not a cookie-byte limit ^[configuration-43,configuration-46] |
+| `DegradedSessionLifetime` | `00:05:00` | Positive, no longer than `SessionLifetime`; resolution failure shortens expiry without extending an earlier expiry ^[configuration-43,configuration-46] |
+
+For example, after deploying a compatible provider and its dependencies, the private environment JSON can contain this **illustrative fragment**. Replace the sample assembly, module, and scopes with your own; it isn't a complete site configuration. The existing overlay mechanism supplies environment settings, so provider-specific App Service environment-variable duplicates aren't required. Exact precedence inside the external configuration extension remains unestablished. ^[configuration-04,configuration-42,configuration-44,configuration-45]
+
+```json
+{
+  "Site": {
+    "Authorization": {
+      "RoleProvider": {
+        "Assembly": "plugins\\example-roles\\Example.Roles.dll",
+        "Type": "Example.Roles.RoleProviderModule",
+        "TimeoutSeconds": 10,
+        "MaxScopedRoles": 100,
+        "DegradedSessionLifetime": "00:05:00",
+        "Settings": {}
+      }
+    },
+    "Spaces": [
+      { "Id": "guide", "RoleScope": "product-guide" },
+      { "Id": "reference", "RoleScope": "product-reference" }
+    ]
+  }
+}
+```
+
+The host loads one module at startup and requires exactly one resolver registration. An invalid configured module stops startup; it never silently falls back to Entra. The provider is trusted code running inside the host, not a sandbox. Keep its artifacts and configuration under deployment control. ^[code-106]
+
+On fresh sign-in, plugin roles **replace**, rather than augment, prior role claims across identities. Only valid roles and configured scopes survive. A resolver error or timeout logs a warning and leaves an authenticated-only, shortened session; it doesn't restore the old roles. Resolution isn't refreshed per request. After changing selection or assignments, restart when necessary and sign out/sign in again; don't use an old cookie to test a new provider. ^[code-107]
+
+**SmartDocs policies are the sole permission authority.** Each space evaluates global roles plus roles matching its explicit `RoleScope`, then unions only the grants in its own root policy. An external permission catalog or mapping isn't consulted by that evaluator. `authenticated` still allows a signed-in reader with no documentation roles when that is all the policy requires. See the [space access policy](08-unified-metadata-contract.md#-space-access-policy). ^[code-108]
 
 ### `Diginsight:SmartCache`
 
@@ -149,6 +202,9 @@ Concurrency tiers used by the parallel service. ^[configuration-12]
 | `ConsoleEnabled` | `true` ^[configuration-15] |
 | `DebugEnabled` | `false` ^[configuration-15] |
 | `Log4NetEnabled` | `true` ^[configuration-15] |
+| `DocumentRetrievalEnabled` | not declared (off by default); requires `OpenTelemetry:EnableTraces` |
+
+`Observability:DocumentRetrievalEnabled` switches on the `Smartdocs.Document.Retrieve` activity of the `Diginsight.SmartDocs.Documents` source, which records one trace per document retrieval with the failure codes `SOURCE_READ_FAILED`, `RENDER_FAILED`, `SERIALIZE_FAILED` and `DOCUMENT_RETRIEVAL_FAILED`. Host startup fails with an `InvalidOperationException` when the switch is on and traces are off. The Azure Monitor connection string falls back to `APPLICATIONINSIGHTS_CONNECTION_STRING`, and a warning is logged when neither is set. The deployed overlay of an operating repository decides whether to enable it.
 
 The log4net sink writes to `%USERPROFILE%\LogFiles\Diginsight\Diginsight.SmartDocs.Web.<date>.log`. ^[environment-13]
 
@@ -197,11 +253,15 @@ The composition root, for every service registration decision it makes. ^[code-0
 
 ## 🕳️ Open questions
 
+> **Not established**: the navigation warm-up, listing-probe, article-preview and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:ArticlePreviewEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`, `Observability:DocumentRetrievalEnabled`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
+
 > **Not established**: no consumer of `AzureKeyVault:Uri` was found in this repository. The key is declared, empty, in the settings file; the source tree was searched for `AzureKeyVault`, `SecretClient` and key-vault configuration extensions and none appeared. It may be consumed by the external Diginsight configuration extension, which was not read. ^[gap]
 
 > **Not established**: what consumes `Site:NotFoundPath`. The key and its `404.html` value are declared, but no record establishes the code path that serves it. ^[gap]
 
 > **Not established**: the effective configuration of either deployed environment. Space declarations, optional cache companions and telemetry settings depend on external overlays; this refresh isn't a deployed-configuration observation. ^[gap]
+
+> **Not established**: certificate-based code-flow sign-in in a deployed environment. Every recorded run used a development sign-in registration on a local host, and whether the sign-in registrations are deployed to production isn't established. ^[gap]
 
 ## 🔗 Related
 

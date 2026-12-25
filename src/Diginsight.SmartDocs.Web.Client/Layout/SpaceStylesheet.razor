@@ -1,0 +1,10 @@
+@if (!string.IsNullOrEmpty(Url))
+{
+    <HeadContent>
+        <link rel="stylesheet" href="@Url" />
+    </HeadContent>
+}
+
+@code {
+    [Parameter] public string? Url { get; set; }
+}

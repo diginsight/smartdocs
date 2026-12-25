@@ -34,8 +34,11 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 public sealed class FolderMetricsIndex(
    IServiceProvider services,
    SpaceRegistry spaces,
-   ILogger<FolderMetricsIndex> logger) : IDisposable
+   ILogger<FolderMetricsIndex> logger,
+   IConfiguration? configuration = null) : IDisposable
 {
+   internal bool WarmupEnabled { get; } = configuration?.GetValue("Site:NavigationWarmupEnabled", true) ?? true;
+
    private static readonly TimeSpan DebounceWindow = TimeSpan.FromMilliseconds(400);
 
    // Bumped whenever the snapshot's shape changes; a snapshot in another format is ignored.
@@ -105,9 +108,16 @@ public sealed class FolderMetricsIndex(
     /// <summary>
     /// Marks <paramref name="prefix"/> and every ancestor up to the root as needing a refold.
     /// Synchronous, lock-free, no I/O — safe to call from a request path or a file-watcher callback.
+    /// With warmup disabled, discards derived metrics instead of scheduling a rebuild.
     /// </summary>
     public void Invalidate(string prefix)
     {
+        if (!WarmupEnabled)
+        {
+            ForgetMetrics();
+            return;
+        }
+
         long stamp = NextStamp();
         string p = Normalize(prefix);
 
@@ -128,23 +138,17 @@ public sealed class FolderMetricsIndex(
         ScheduleDrain();
     }
 
-    /// <summary>
-    /// Like <see cref="Invalidate"/>, but only for a folder the index already tracks. A folder record
-    /// asked for a prefix that no content has (a mistyped or crafted route) must not make the index
-    /// track it: the next drain would fold the new cell and push a record for it, timed by whatever
-    /// change cleared the folder cache, hidden spaces included.
-    /// </summary>
-    public void InvalidateIfTracked(string prefix)
-    {
-        if (_cells.ContainsKey(Normalize(prefix)))
-        {
-            Invalidate(prefix);
-        }
-    }
-
-    /// <summary>Marks every tracked folder dirty (startup after loading a seed, or a manual rebuild).</summary>
+    /// <summary>Marks every tracked folder dirty, or discards metrics when warmup is disabled.</summary>
     public void InvalidateAll()
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
+        if (!WarmupEnabled)
+        {
+            ForgetMetrics();
+            return;
+        }
+
         long stamp = NextStamp();
         foreach (Cell cell in _cells.Values)
         {
@@ -152,6 +156,13 @@ public sealed class FolderMetricsIndex(
         }
 
         ScheduleDrain();
+    }
+
+    private void ForgetMetrics()
+    {
+        _cells.Clear();
+        _rootOwn = new(0, null, Coverage.None);
+        Version = NextStamp();
     }
 
     // Stamps the strict ancestors of a prefix (not the prefix itself).
@@ -168,6 +179,7 @@ public sealed class FolderMetricsIndex(
     /// <summary>Queues a debounced drain. Coalesces any number of invalidations into one pass.</summary>
     public void ScheduleDrain()
     {
+        if (!WarmupEnabled) return;
         lock (_timerGate)
         {
             _timer ??= new Timer(static state => _ = ((FolderMetricsIndex)state!).DrainAsync(), this, Timeout.Infinite, Timeout.Infinite);
@@ -180,13 +192,15 @@ public sealed class FolderMetricsIndex(
     /// Non-reentrant: a concurrent call waits, and anything that arrives mid-drain is picked up by
     /// the trailing re-schedule.
     /// </summary>
-    public async Task<IReadOnlyList<string>> DrainAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<string>> DrainAsync(CancellationToken ct = default) => DrainAsync(null, ct);
+
+    private async Task<IReadOnlyList<string>> DrainAsync(Dictionary<string, DiscoveredLevel>? levels, CancellationToken ct)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         await _drainGate.WaitAsync(ct);
         try
         {
-            using var activity = Observability.ActivitySource.StartMethodActivity(logger);
-
             List<string> dirty = _cells
                 .Where(kv => IsFoldable(kv.Value))
                 .Select(kv => kv.Key)
@@ -195,6 +209,7 @@ public sealed class FolderMetricsIndex(
 
             if (dirty.Count == 0)
             {
+                activity?.SetOutput(new { changedCount = 0 });
                 return Array.Empty<string>();
             }
 
@@ -208,7 +223,10 @@ public sealed class FolderMetricsIndex(
 
                 long observed = Interlocked.Read(ref cell.Invalidated);   // capture BEFORE
 
-                (int count, DateTimeOffset? latest, Coverage coverage, RootOwnValue? own) = await FoldAsync(prefix, ct);
+                IReadOnlyList<NavChild> level = levels is not null && levels.TryGetValue(prefix, out var discovered) &&
+                    discovered.Version == CachedDynamicNavBuilder.Version
+                    ? discovered.Children : await Nav.GetChildrenAsync(prefix, ct);
+                (int count, DateTimeOffset? latest, Coverage coverage, RootOwnValue? own) = Fold(prefix, level);
 
                 bool ownMoved = own is not null && Supersedes(own.Coverage, _rootOwn.Coverage) && _rootOwn != own;
 
@@ -257,6 +275,7 @@ public sealed class FolderMetricsIndex(
             }
 
             logger.LogDebug("Drain folded {Dirty} folders, {Changed} changed", dirty.Count, changed.Count);
+            activity?.SetOutput(new { dirtyCount = dirty.Count, changedCount = changed.Count });
             return changed;
         }
         finally
@@ -278,7 +297,10 @@ public sealed class FolderMetricsIndex(
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { root });
 
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await WalkAsync(Normalize(root), NextStamp(), visited, ct, beforeLevel);
+        var levels = new Dictionary<string, DiscoveredLevel>(StringComparer.OrdinalIgnoreCase);
+        await WalkAsync(Normalize(root), NextStamp(), visited, levels, ct, beforeLevel);
+        await DrainAsync(levels, ct);
+        activity?.SetOutput(new { visitedCount = visited.Count });
         return visited;
     }
 
@@ -288,6 +310,8 @@ public sealed class FolderMetricsIndex(
     /// </summary>
     public int PruneUnreachable(IReadOnlyCollection<string> reachable)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { reachableCount = reachable.Count });
+
         var keep = new HashSet<string>(reachable, StringComparer.OrdinalIgnoreCase) { string.Empty };
         int removed = 0;
         foreach (string prefix in _cells.Keys.Where(k => !keep.Contains(k)).ToArray())
@@ -303,6 +327,7 @@ public sealed class FolderMetricsIndex(
             logger.LogInformation("Pruned {Count} stale nav metric cells", removed);
         }
 
+        activity?.SetOutput(removed);
         return removed;
     }
 
@@ -310,6 +335,7 @@ public sealed class FolderMetricsIndex(
         string prefix,
         long stamp,
         HashSet<string> visited,
+        Dictionary<string, DiscoveredLevel> levels,
         CancellationToken ct,
         Func<CancellationToken, Task>? beforeLevel)
     {
@@ -339,11 +365,14 @@ public sealed class FolderMetricsIndex(
             await beforeLevel(ct);
         }
 
-        foreach (NavChild child in await Nav.GetChildrenAsync(prefix, ct))
+        long version = CachedDynamicNavBuilder.Version;
+        var level = await Nav.GetChildrenAsync(prefix, ct);
+        levels.Add(prefix, new DiscoveredLevel(version, level));
+        foreach (NavChild child in level)
         {
             if (child.IsSection && child.Prefix is not null)
             {
-                await WalkAsync(Normalize(child.Prefix), stamp, visited, ct, beforeLevel);
+                await WalkAsync(Normalize(child.Prefix), stamp, visited, levels, ct, beforeLevel);
             }
         }
     }
@@ -352,10 +381,8 @@ public sealed class FolderMetricsIndex(
     /// Recomputes one folder from its direct children: section children contribute their own cell
     /// (no I/O), article leaves contribute 1. Only this folder's level is listed.
     /// </summary>
-    private async Task<(int Count, DateTimeOffset? Latest, Coverage Coverage, RootOwnValue? Own)> FoldAsync(string prefix, CancellationToken ct)
+    private (int Count, DateTimeOffset? Latest, Coverage Coverage, RootOwnValue? Own) Fold(string prefix, IReadOnlyList<NavChild> level)
     {
-        IReadOnlyList<NavChild> level = await Nav.GetChildrenAsync(prefix, ct);
-
         int count = 0;
         DateTimeOffset? latest = null;
         bool allKnown = true;
@@ -477,6 +504,8 @@ public sealed class FolderMetricsIndex(
     /// </summary>
     public async Task SaveSnapshotAsync(string path, CancellationToken ct = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         try
         {
             var cells = _cells
@@ -492,10 +521,12 @@ public sealed class FolderMetricsIndex(
             string tmp = path + ".tmp";
             await File.WriteAllTextAsync(tmp, JsonSerializer.Serialize(payload), ct);
             File.Move(tmp, path, overwrite: true);
+            activity?.SetOutput(new { saved = true, cellCount = cells.Count });
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Nav metrics snapshot save failed");
+            activity?.SetOutput(new { saved = false });
         }
     }
 
@@ -509,10 +540,13 @@ public sealed class FolderMetricsIndex(
     /// </summary>
     public async Task<int> LoadSnapshotAsync(string path, CancellationToken ct = default)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         try
         {
             if (!File.Exists(path))
             {
+                activity?.SetOutput(0);
                 return 0;
             }
 
@@ -524,6 +558,7 @@ public sealed class FolderMetricsIndex(
                     "Nav metrics snapshot ignored: it is in format {Found}, this build reads format {Expected}. The crawl rebuilds it.",
                     payload?.Format ?? 0,
                     SnapshotFormat);
+                activity?.SetOutput(0);
                 return 0;
             }
 
@@ -545,11 +580,13 @@ public sealed class FolderMetricsIndex(
             }
 
             logger.LogInformation("Nav metrics seeded from snapshot: {Count} folders", payload.Cells.Count);
+            activity?.SetOutput(payload.Cells.Count);
             return payload.Cells.Count;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Nav metrics snapshot load failed");
+            activity?.SetOutput(0);
             return 0;
         }
     }
@@ -576,6 +613,7 @@ public sealed class FolderMetricsIndex(
     }
 
     private sealed record SnapshotEntry(int Count, DateTimeOffset? Latest, Coverage Coverage);
+    private sealed record DiscoveredLevel(long Version, IReadOnlyList<NavChild> Children);
 
     // The "$format" key can't be mistaken for a folder: an older snapshot, a bare map of folders, has no
     // such key and reads as format 0.

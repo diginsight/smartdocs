@@ -1,5 +1,6 @@
 using Diginsight.SmartDocs.Web.Shared;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
+using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
@@ -38,6 +39,7 @@ public partial class DynNav
     // every content change.
     private NavHubClient? _hub;
     private bool _hubInitialized;
+    private bool _refreshing;
 
     protected override async Task OnInitializedAsync()
     {
@@ -50,7 +52,7 @@ public partial class DynNav
         }
         else if (Bootstrap.TryGetLevel(_scope, out IReadOnlyList<NavChild> bootstrapped))
         {
-            _root = bootstrapped;
+            _root = SpaceScope.ScopeRoot(Site, _scope, bootstrapped);
         }
         else
         {
@@ -59,26 +61,32 @@ public partial class DynNav
 
         PersistedScope = _scope;
         PersistedRoot = _root.ToArray();
-        Bootstrap.SetLevel(_scope, _root);
         IEnumerable<string> recordPrefixes = _root
             .Where(static child => child.IsSection && child.Prefix is not null)
             .Select(static child => child.Prefix!)
-            .Prepend(string.Empty);
+            .Prepend(_scope)
+            .Prepend(string.Empty)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
         FolderRecord?[] records = await Task.WhenAll(
             recordPrefixes.Select(prefix => Provider.GetFolderAsync(prefix)));
         Bootstrap.SetFolderRecords(records.OfType<FolderRecord>());
+        foreach (FolderRecord record in records.OfType<FolderRecord>())
+        {
+            PublishSpaceStats(record);
+        }
         PublishRootStats();
         _scrollPending = true;
 
         // Subscribe to the metadata hub so folder counts and the footer total arrive by push — no
         // polling. Only in the browser; the server prerender has no hub registered.
+        FolderArticleStats? total = await Provider.GetTotalAsync();
+        if (total is { } site)
+        {
+            Stats.SetTotal(site);
+        }
+
         if (OperatingSystem.IsBrowser())
         {
-            FolderArticleStats? total = await Provider.GetTotalAsync();
-            if (total is { } site)
-            {
-                Stats.SetTotal(site);
-            }
         }
     }
 
@@ -96,11 +104,33 @@ public partial class DynNav
         if (_hub is not null)
         {
             _hub.MetadataChanged += OnAggregatesPushed;
+            _hub.MetadataChanged += OnPreviewsChanged;
             _hub.CountsReady += OnAggregatesPushed;
+            _hub.RefreshRequired += OnMetadataRefreshRequired;
+            _hub.VisibleSpaces += OnVisibleSpaces;
             _hub.Reconnected += OnHubReconnected;
             await _hub.StartAsync();
         }
     }
+
+    private void OnVisibleSpaces(IReadOnlyList<string> visible)
+    {
+        var shellSpaces = new HashSet<string>(Site.Spaces.Select(static space => space.Id), StringComparer.OrdinalIgnoreCase);
+        if (!shellSpaces.SetEquals(visible))
+        {
+            OnMetadataRefreshRequired();
+        }
+    }
+
+    private void OnMetadataRefreshRequired()
+        => _ = InvokeAsync(() =>
+        {
+            if (!_refreshing)
+            {
+                _refreshing = true;
+                NavMgr.NavigateTo(NavMgr.Uri, forceLoad: true, replace: true);
+            }
+        });
 
     // The footer total is the sum of the roots' own server-computed counts — never a sum of the
     // nodes the client happens to have rendered. One unknown root makes the total a lower bound.
@@ -118,6 +148,19 @@ public partial class DynNav
         }
     }
 
+    private void PublishSpaceStats(FolderRecord record)
+    {
+        if (record.Prefix.Length == 0)
+        {
+            Stats.SetSpaceCount(string.Empty, record.RootSpaceArticles);
+        }
+        else if (Site.IsMountSegment(record.Prefix))
+        {
+            Stats.SetSpaceCount(record.Prefix, new FolderArticleStats(
+                record.ArticleCount, record.LatestArticleUtc, null, record.Coverage));
+        }
+    }
+
     // Server pushed updated absolute folder aggregates (either a content change or the warm-up
     // CountsReady). Apply them to the cached tree locally (no refetch), seed the footer total from
     // the authoritative root values (works even when the tree isn't rendered), and nudge open
@@ -128,8 +171,14 @@ public partial class DynNav
             // The empty prefix is the site root — the authoritative whole-site total. Applied before
             // any await so the footer updates immediately instead of queueing behind a tree
             // re-render, which can span dozens of open sections.
-            foreach (FolderRecord record in records.Where(record => record.Prefix.Length == 0))
+            foreach (FolderRecord record in records)
             {
+                PublishSpaceStats(record);
+                if (record.Prefix.Length != 0)
+                {
+                    Stats.UpdateActiveSection(record.Prefix, record.Label, record.ArticleCount, record.Coverage);
+                    continue;
+                }
                 Stats.SetTotal(new FolderArticleStats(
                     record.ArticleCount,
                     record.LatestArticleUtc,
@@ -145,21 +194,14 @@ public partial class DynNav
             StateHasChanged();
         });
 
-    // Reconnected after a drop → messages may have been missed while offline, so re-pull the root
-    // level fresh from the origin and re-sync open sections. This is the only remaining fallback
-    // (no interval polling).
-    private void OnHubReconnected()
-        => _ = InvokeAsync(async () =>
-        {
-            if (await Provider.GetTotalAsync() is { } total)
-            {
-                Stats.SetTotal(total);
-            }
-            _root = await SpaceScope.LoadRootAsync(Provider, Site, _scope, refresh: true);
-            PublishRootStats();
-            Sidebar.RequestCountsRefresh();
-            StateHasChanged();
-        });
+    // A disconnected client may have missed metadata and access changes even when its visible
+    // space membership is unchanged.
+    private void OnHubReconnected() => OnMetadataRefreshRequired();
+
+    // Saved article copies under a changed folder are dropped, and a pending check on one of them is
+    // sent at once. Refresh, visibility and reconnect events reload the tab, which drops them all.
+    private void OnPreviewsChanged(IReadOnlyList<FolderRecord> records)
+        => _ = InvokeAsync(() => Services.GetService<ArticlePreviewCache>()?.RemoveChanged(records.Select(static r => r.Prefix)));
 
     private bool IsActiveRail(NavChild n) =>
         n.Prefix is not null && !string.IsNullOrEmpty(_current) &&
@@ -282,12 +324,17 @@ public partial class DynNav
             _ = InvokeAsync(async () =>
             {
                 IReadOnlyList<NavChild> root = await SpaceScope.LoadRootAsync(Provider, Site, scope);
+                FolderRecord? spaceRecord = await Provider.GetFolderAsync(scope);
                 if (!string.Equals(scope, _scope, OIC))
                 {
                     return; // a later navigation already re-rooted the tree
                 }
 
                 _root = root;
+                if (spaceRecord is not null)
+                {
+                    PublishSpaceStats(spaceRecord);
+                }
                 PublishRootStats();
                 _scrollPending = true;
                 StateHasChanged();
@@ -331,7 +378,10 @@ public partial class DynNav
         if (_hub is not null)
         {
             _hub.MetadataChanged -= OnAggregatesPushed;
+            _hub.MetadataChanged -= OnPreviewsChanged;
             _hub.CountsReady -= OnAggregatesPushed;
+            _hub.RefreshRequired -= OnMetadataRefreshRequired;
+            _hub.VisibleSpaces -= OnVisibleSpaces;
             _hub.Reconnected -= OnHubReconnected;
         }
     }

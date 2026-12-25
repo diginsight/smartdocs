@@ -1,7 +1,13 @@
+using Diginsight.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Diginsight.SmartDocs.Web.Navigation;
 
 public sealed class ForegroundRequestGate
 {
+    private static ILogger? cachedLogger;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(ForegroundRequestGate))) ?? NullLogger.Instance;
+
     private readonly object _sync = new();
     private readonly TaskCompletionSource _firstResponse =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -25,6 +31,8 @@ public sealed class ForegroundRequestGate
 
     public async Task WaitForFirstResponseOrGraceAsync(TimeSpan grace, CancellationToken cancellationToken)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { grace });
+
         await Task.WhenAny(_firstResponse.Task, Task.Delay(grace, cancellationToken));
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -37,7 +45,10 @@ public sealed class ForegroundRequestGate
             idle = _activeRequests == 0 ? Task.CompletedTask : _idle.Task;
         }
 
-        await Task.WhenAny(idle, Task.Delay(maximumPause, cancellationToken));
+        if (!idle.IsCompleted)
+        {
+            await Task.WhenAny(idle, Task.Delay(maximumPause, cancellationToken));
+        }
         cancellationToken.ThrowIfCancellationRequested();
     }
 

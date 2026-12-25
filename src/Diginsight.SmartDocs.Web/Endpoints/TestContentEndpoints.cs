@@ -17,18 +17,22 @@ public static class TestContentEndpoints
     private static ILogger? cachedLogger;
     // Never null: a null logger reaches StartMethodActivity/SetOutput without a valid logger attached
     // and SetOutput throws "Invalid logger in activity" instead of silently no-op'ing.
-    private static ILogger logger => cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(TestContentEndpoints)) ?? NullLogger.Instance;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(TestContentEndpoints))) ?? NullLogger.Instance;
 
     public static IEndpointRouteBuilder MapTestContentEndpoints(this IEndpointRouteBuilder app, IConfiguration configuration)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         if (!configuration.GetValue("Testing:ContentMutationEnabled", false))
         {
+            activity?.SetOutput(new { enabled = false });
             return app;
         }
 
         app.MapPost("/_test/article", AddArticleAsync);
         app.MapDelete("/_test/article", RemoveArticleAsync);
         app.MapGet("/_nav/metrics", DumpMetrics);
+        activity?.SetOutput(new { enabled = true });
         return app;
     }
 
@@ -78,10 +82,13 @@ public static class TestContentEndpoints
     private static async Task<IResult> ApplyAsync(
         CachedDynamicNavBuilder nav, FolderMetricsIndex metrics, NavChangePublisher publisher, string relative)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { relative });
+
         nav.Invalidate(relative);                 // structural: the parent level gained/lost a child
-        publisher.PublishChangeAsync(relative);   // metrics: stamp the ancestor spine
+        await publisher.PublishChangeAsync(relative); // metrics: stamp the ancestor spine
         await metrics.DrainAsync();               // fold + publish now (bypasses the debounce)
 
+        activity?.SetOutput(new { version = metrics.Version });
         return Results.Ok(new
         {
             path = relative,
@@ -92,8 +99,11 @@ public static class TestContentEndpoints
         });
     }
 
-    private static IResult DumpMetrics(FolderMetricsIndex metrics, string? prefix) =>
-        Results.Json(new
+    private static IResult DumpMetrics(FolderMetricsIndex metrics, string? prefix)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
+
+        return Results.Json(new
         {
             version = metrics.Version,
             cells = metrics.Dump()
@@ -101,6 +111,7 @@ public static class TestContentEndpoints
                 .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(kv => kv.Key, kv => kv.Value),
         });
+    }
 
     // Keeps the test writer inside the configured content root (same guard the readers apply).
     // Writes always target the root-mounted space: these endpoints exist to exercise the metrics

@@ -1,0 +1,3 @@
+sqlite3.mjs -text
+sqlite3.wasm binary
+*.txt text eol=lf

@@ -2,6 +2,7 @@ using Diginsight.Components;
 using Diginsight.Diagnostics;
 using Diginsight.SmartCache;
 using Diginsight.SmartDocs.Web.Caching;
+using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Microsoft.Extensions.Logging;
 using Diginsight.Runtime;
@@ -17,7 +18,6 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 public sealed class CachedDynamicNavBuilder(
     INavBuilder inner,
     ISmartCache smartCache,
-    BackgroundRevalidationCache revalidation,
     IParallelService parallelService,
     ContentFreshnessOptions freshness,
     ILogger<CachedDynamicNavBuilder> logger) : INavBuilder
@@ -42,7 +42,7 @@ public sealed class CachedDynamicNavBuilder(
     /// <see cref="WarmAllLevelsAsync"/> rebuild them with the now-computed counts.
     /// </summary>
     public void InvalidateLevels() =>
-        smartCache.Invalidate(new ContentPathInvalidationRule(string.Empty, Kind: "nav-level"));
+        smartCache.Invalidate(new ContentPathInvalidationRule(string.Empty, Kind: "nav-level-v3"));
 
     /// <summary>
     /// Invalidates just the branch touched by a content write at <paramref name="path"/>: the cached
@@ -54,8 +54,12 @@ public sealed class CachedDynamicNavBuilder(
 
     public void Invalidate(IEnumerable<string> paths)
     {
-        string[] normalized = paths
+        string[] changed = paths
             .Select(ContentPathCacheKey.Normalize)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        string[] normalized = changed
+            .Select(MetadataFiles.InvalidationScope)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         using var activity = Observability.ActivitySource.StartMethodActivity(
@@ -63,42 +67,57 @@ public sealed class CachedDynamicNavBuilder(
             () => new { paths = normalized });
 
         Interlocked.Increment(ref _version);
-        var rule = new ContentPathInvalidationRule(normalized);
-        revalidation.Invalidate(rule);
+        var rule = new ContentPathInvalidationRule(normalized, changedPaths: changed);
         smartCache.Invalidate(rule);
     }
 
+    /// <summary>Bumps the client-visible version after a companion invalidates the shared cache.</summary>
+    public void ReceiveInvalidation(ContentPathInvalidationRule rule)
+    {
+        Interlocked.Increment(ref _version);
+    }
+
+    internal bool IsLevelResident(string prefix) =>
+        smartCache.TryGetDirectFromMemory(new ContentPathCacheKey("nav-level-v3", prefix), out _, out object? value) &&
+        value is NavChildrenEnvelope level && freshness.Clock.GetUtcNow().UtcTicks < level.ValidUntilUtcTicks;
+
     public async Task<IReadOnlyList<NavChild>> GetChildrenAsync(string prefix, CancellationToken ct = default)
     {
-        using var activity = Observability.HotPathActivitySource.StartMethodActivity(logger, () => new { prefix });
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
         prefix = (prefix ?? string.Empty).Replace('\\', '/').Trim('/');
 
         // Path-addressed key: Invalidate(path) drops this level when the changed path is on its branch.
         // CoalesceRacingCacheMisses gives the cache-stampede protection that used to be a manual
-        // ConcurrentDictionary. One level is cheap to rebuild, so it carries a short freshness
-        // tolerance: it is what lets a newly published article reach the menu even if the
-        // invalidation call after publishing never arrived.
+        // ConcurrentDictionary. The level is refreshed by the change notification for its branch;
+        // its freshness tolerance (Site:ContentFreshness:NavLevel) is only a last-resort bound.
         var options = new SmartCacheOperationOptions
         {
             CoalesceRacingCacheMisses = true,
             MaxAge = freshness.NavLevel,
         };
-        var key = new ContentPathCacheKey("nav-level", prefix);
+        var key = new ContentPathCacheKey("nav-level-v3", prefix);
 
         string levelPrefix = prefix;
-        NavChildrenEnvelope envelope = await revalidation.GetAsync(
-            key,
-            freshness.NavLevel,
-            innerCt => smartCache.GetAsync(
-                key,
-                async cacheCt => new NavChildrenEnvelope((await inner.GetChildrenAsync(levelPrefix, cacheCt)).ToArray()),
+        Task<NavChildrenEnvelope> ReadAsync() => smartCache.GetAsync(
+                key, async cacheCt =>
+                {
+                    using var deadline = new LevelInputDeadline();
+                    LevelInputDeadline.Observe(freshness.Clock.GetUtcNow().UtcTicks, freshness.NavLevel);
+                    var items = (await inner.GetChildrenAsync(levelPrefix, cacheCt)).ToArray();
+                    return new NavChildrenEnvelope(items, deadline.UtcTicks);
+                },
                 options,
                 callerType: typeof(CachedDynamicNavBuilder),
-                cancellationToken: innerCt),
-            ct);
+                cancellationToken: ct);
 
-        activity?.SetOutput(new { count = envelope.Items.Count() });
+        NavChildrenEnvelope envelope = await ReadAsync();
+        if (freshness.Clock.GetUtcNow().UtcTicks >= envelope.ValidUntilUtcTicks)
+        {
+            options.MaxAge = TimeSpan.Zero;
+            envelope = await ReadAsync();
+        }
+        activity?.SetOutput(new { count = envelope.Items.Length });
         return envelope.Items;
     }
 
@@ -173,7 +192,7 @@ public sealed class CachedDynamicNavBuilder(
     }
 
     /// <summary>Serializable envelope so a built level round-trips through SmartCache (incl. Redis).</summary>
-    private sealed record NavChildrenEnvelope(NavChild[] Items) : ISizeableHeuristically
+    private sealed record NavChildrenEnvelope(NavChild[] Items, long ValidUntilUtcTicks) : ISizeableHeuristically
     {
         public HeuristicSizeResult GetSizeHeuristically(HeuristicSizeGetter innerGet) =>
             new(128L + Items.Sum(static item => 128L + 2L * (

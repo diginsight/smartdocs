@@ -133,10 +133,9 @@ public sealed class HttpNavProvider(
     }
 
     /// <summary>
-    /// Applies server-pushed absolute folder aggregates to the in-memory cache: for every already
-    /// loaded level, any child whose <c>Prefix</c> matches a delta has its <c>ArticleCount</c> and
-    /// <c>LatestArticleUtc</c> replaced (records copied via <c>with</c>). No HTTP — this is the live,
-    /// poll-free update path. Returns true if any cached entry changed.
+    /// Replaces complete folder records, including labels and icons, in the in-memory cache.
+    /// Loaded levels reference these records and use their latest values when materialized again.
+    /// No HTTP — this is the live, poll-free update path. Returns true if any cached entry changed.
     /// </summary>
     public bool ApplyFolderRecords(IReadOnlyList<FolderRecord> records)
     {

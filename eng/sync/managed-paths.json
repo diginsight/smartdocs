@@ -1,0 +1,25 @@
+{
+  "schema": "smartdocs-sync/v1",
+  "description": "Paths this repository owns for downstream checkouts that carry the product. Rules are evaluated in order and the last matching rule wins; a path matched by no rule is not managed. Globs: ** crosses folders, * and ? stay inside one folder segment.",
+  "rules": [
+    { "include": "src/Diginsight.SmartDocs.Web/**" },
+    { "include": "src/Diginsight.SmartDocs.Web.Client/**" },
+    { "include": "src/Diginsight.SmartDocs.Web.Shared/**" },
+    { "include": "src/Diginsight.SmartDocs.Authorization.Abstractions/**" },
+    { "include": "src/Directory.Build.props" },
+    { "include": "eng/metadata-checks/**" },
+    { "include": "eng/prerender/**" },
+    { "include": "eng/search-client-checks/**" },
+    { "include": "eng/fixtures/**" },
+    { "include": "eng/sample-role-provider/**" },
+    { "include": "src/docs/**" },
+
+    { "exclude": "src/docs/90.00-issues/**" },
+    { "exclude": "src/Diginsight.SmartDocs.Web/appsettings.*.json" },
+    { "include": "src/Diginsight.SmartDocs.Web/appsettings.Development.json" },
+    { "exclude": "**/Properties/launchSettings.json" },
+    { "exclude": "**/packages.lock.json" },
+    { "exclude": "**/bin/**" },
+    { "exclude": "**/obj/**" }
+  ]
+}

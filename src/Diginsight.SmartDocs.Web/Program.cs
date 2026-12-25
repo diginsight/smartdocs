@@ -11,7 +11,9 @@ using Diginsight.SmartDocs.Web.Authorization;
 using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.Components;
 using Diginsight.SmartDocs.Web.ContentSources;
+using Diginsight.SmartDocs.Web.Desktop;
 using Diginsight.SmartDocs.Web.Endpoints;
+using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Navigation;
 using Diginsight.SmartDocs.Web.Rendering;
 using Diginsight.SmartDocs.Web.Shared;
@@ -23,14 +25,36 @@ using Diginsight.SmartDocs.Web.Sites;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Components.Web;
+using Diginsight.Diagnostics.AspNetCore;
+using OpenTelemetry.Trace;
 
 namespace Diginsight.SmartDocs.Web;
 
-public class Program 
+public class Program
 {
     private static readonly string SmartCacheServiceBusSubscriptionName = Guid.NewGuid().ToString("N");
 
-    public static void Main(string[] args)
+    public static int Main(string[] args)
+    {
+        if (args is not [DesktopViewer.Switch, ..])
+        {
+            Run(args, null);
+            return 0;
+        }
+
+        try
+        {
+            Run([], DesktopViewer.FromArgs(args));
+            return 0;
+        }
+        catch (Exception ex) when (DesktopViewer.IsLaunchError(ex))
+        {
+            DesktopViewer.ShowError(ex);
+            return 1;
+        }
+    }
+
+    private static void Run(string[] args, DesktopViewer? desktop)
     {
         // Diginsight early logging (console + log4net to %USERPROFILE%\LogFiles\Diginsight\Diginsight.SmartDocs.Web.<date>.log).
         using var observabilityManager = new ObservabilityManager();
@@ -40,20 +64,50 @@ public class Program
         WebApplication app;
         using (var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { args }))
         {
-            var builder = WebApplication.CreateBuilder(args);
+            var builder = desktop is null ? WebApplication.CreateBuilder(args) :
+                WebApplication.CreateBuilder(new WebApplicationOptions
+                {
+                    ContentRootPath = AppContext.BaseDirectory,
+                    EnvironmentName = Environments.Production
+                });
 
             // Merge external/environment configuration (e.g. the Testmc overlay from the sibling
             // smartdocs.internal repo, selected via AppsettingsEnvironmentName + ExternalConfigurationFolder).
-            builder.Host.ConfigureAppConfiguration2(observabilityManager.LoggerFactory);
+            if (desktop is null)
+                builder.Host.ConfigureAppConfiguration2(observabilityManager.LoggerFactory);
+            else
+                desktop.Configure(builder, observabilityManager.LoggerFactory);
 
             IServiceCollection services = builder.Services;
             IConfiguration configuration = builder.Configuration;
             IWebHostEnvironment environment = builder.Environment;
 
+            bool documentTelemetryEnabled = configuration.GetValue<bool>("Observability:DocumentRetrievalEnabled");
+            if (documentTelemetryEnabled &&
+                string.IsNullOrWhiteSpace(configuration["OpenTelemetry:AzureMonitorConnectionString"]) &&
+                configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"] is { Length: > 0 } connectionString)
+            {
+                builder.Configuration.AddInMemoryCollection(
+                    [new KeyValuePair<string, string?>("OpenTelemetry:AzureMonitorConnectionString", connectionString)]);
+            }
+
             // Diginsight telemetry integrated with OpenTelemetry (+ log4net file logging).
             services.AddAspNetCoreObservability(configuration, environment, out IOpenTelemetryOptions openTelemetryOptions);
             observabilityManager.AttachTo(services);
             services.AddHttpObservability(openTelemetryOptions);
+
+            if (documentTelemetryEnabled)
+            {
+                if (!openTelemetryOptions.EnableTraces)
+                    throw new InvalidOperationException("Document retrieval telemetry requires OpenTelemetry:EnableTraces.");
+
+                services.AddOpenTelemetry().WithTracing(tracing => tracing
+                    .AddSource(DocumentTelemetry.SourceName)
+                    .SetHttpHeadersSampler(
+                        sp => new ParentBasedSampler(new TraceIdRatioBasedSampler(
+                            sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value.TracingSamplingRatio)),
+                        static (_, fallback) => new DocumentSampler(fallback)));
+            }
 
             services.TryAddSingleton<EarlyLoggingManager>(observabilityManager);
             services.AddHttpContextAccessor();
@@ -98,12 +152,34 @@ public class Program
             // A site default or session lifetime the host can't enforce stops it here, like a
             // misconfigured space; space floors are checked by SpaceRegistry below.
             siteOptions.Authorization.Validate();
+            siteOptions.Prerender.Validate("Site:Prerender");
+            siteOptions.Search.Validate();
+            bool searchEnabled = siteOptions.Spaces.Any(s => s.Search?.Enabled ?? siteOptions.Search.Enabled);
+            if (searchEnabled) services.AddSearch();
+            foreach (SpaceOptions space in siteOptions.Spaces)
+            {
+                space.Prerender?.Validate($"Site:Spaces:{space.Id}:Prerender");
+                if ((space.Search?.Enabled ?? siteOptions.Search.Enabled) && space.Source.Equals("FileSystem", StringComparison.OrdinalIgnoreCase)
+                    && !space.FileSystem.WatchForChanges && space.Search?.ImmutableFileSystem != true)
+                    logger.LogWarning("Search for {SpaceId} is unavailable: configure a content watcher or declare an immutable snapshot", space.Id);
+            }
+
+            IReadOnlyList<ThemeOption> themes = ThemeCatalog.Resolve(siteOptions.Themes);
+            foreach (SpaceOptions space in siteOptions.Spaces)
+            {
+                if (!string.IsNullOrWhiteSpace(space.DefaultTheme) && !themes.Any(t => t.Id == space.DefaultTheme))
+                {
+                    throw new InvalidOperationException(
+                        $"Space '{space.Id}' DefaultTheme '{space.DefaultTheme}' is not in the site's theme catalog.");
+                }
+            }
 
             // Entra sign-in, wired only when AzureAd:ClientId is set; otherwise the host stays
             // anonymous-only and registers no authentication service at all.
             SignInConfiguration signIn = SignInConfiguration.From(configuration);
             services.AddSingleton(signIn);
-            services.AddReaderSignIn(configuration, signIn, siteOptions.Authorization);
+            services.AddRoleProvider(configuration, siteOptions, signIn, logger, out var delegatedScopes);
+            services.AddReaderSignIn(configuration, signIn, siteOptions.Authorization, delegatedScopes);
             logger.LogInformation("Reader sign-in is {State}", signIn.Enabled ? "enabled" : "disabled");
 
             // Populated after the container is built (see BrandingAssetResolver), so the scoped
@@ -117,15 +193,17 @@ public class Program
                 // state the browser hydrates from, and the generated space index all follow it.
                 SiteShellOptions shell = SiteEndpoints.ForReader(
                     SiteShellOptions.From(siteOptions, brandingAssets.LogoUrl, signIn.Enabled),
-                    sp.GetRequiredService<ReaderAccess>());
+                    sp.GetRequiredService<ReaderAccess>().VisibleSpaces);
                 sp.GetRequiredService<NavigationBootstrapState>().Site = shell;
                 var state = new SiteShellState();
                 state.Apply(shell);
                 return state;
             });
-            services.AddScoped(_ => new ThemeState(ThemeCatalog.Resolve(siteOptions.Themes)));
+            services.AddScoped(_ => new ThemeState(themes));
             var spaceRegistry = new SpaceRegistry(siteOptions.Spaces);
             services.AddSingleton(spaceRegistry);
+            services.AddSingleton(sp => new DocumentTelemetry(
+                spaceRegistry, sp.GetRequiredService<IHttpContextAccessor>(), documentTelemetryEnabled));
             logger.LogInformation(
                 "Site '{Title}' publishes {Count} space(s): {Spaces}",
                 siteOptions.Title,
@@ -142,7 +220,7 @@ public class Program
                     IWebHostEnvironment env = sp.GetRequiredService<IWebHostEnvironment>();
                     string root = Path.GetFullPath(Path.Combine(env.ContentRootPath, space.FileSystem.RootPath));
                     return new FileSystemContentSource(root,
-                        sp.GetRequiredService<ILogger<FileSystemContentSource>>());
+                        sp.GetRequiredService<ILogger<FileSystemContentSource>>(), space.FileSystem.SkipReparsePoints);
                 }
 
                 return new BlobContentSource(space.Blob.AccountUri, space.Blob.ContainerName,
@@ -156,6 +234,7 @@ public class Program
             //   • Diginsight:SmartCache:Redis:Configuration → Redis passive backing store
             services.ConfigureClassAware<SmartCacheCoreOptions>(configuration.GetSection("Diginsight:SmartCache"));
 
+            services.AddSingleton(TimeProvider.System);
             SmartCacheBuilder smartCacheBuilder = services
                 .AddSmartCache(configuration, environment, observabilityManager.LoggerFactory)
                 .AddHttp();
@@ -198,6 +277,8 @@ public class Program
                 });
             }
 
+            SmartCacheCoordination.Register(services);
+
             // One physical source per space, joined into a single path namespace by the mounted
             // source (each prefixed space under its route-base segment), with one SmartCache
             // decorator in front of the whole namespace. Every cache key, nav level, metrics cell and
@@ -216,10 +297,37 @@ public class Program
                     IContentSource physical = CreatePhysicalContentSource(sp, space);
                     return new SpaceContentAccess(space, physical, (IContentLister)physical);
                 })));
+            services.AddSingleton<IMetadataDocumentParser, MetadataParser>();
+            services.AddSingleton(sp => new ContentMetadataProvider(
+                sp.GetRequiredService<SpaceContentRegistry>(),
+                spaceRegistry,
+                sp.GetRequiredService<ISmartCache>(),
+                sp.GetRequiredService<MetadataInvalidationTracker>(),
+                sp.GetRequiredService<IMetadataDocumentParser>(),
+                freshness,
+                sp.GetRequiredService<ILogger<ContentMetadataProvider>>()));
             services.AddSingleton(sp => new SpaceMountedContentSource(
                 spaceRegistry,
                 sp.GetRequiredService<SpaceContentRegistry>(),
                 sp.GetRequiredService<ILogger<SpaceMountedContentSource>>()));
+            // Stored renderings are opt-in: with Site:Prerender off (the default) the policy answers
+            // "off" for every key and the read path is the one without them. The write-back queue is
+            // only registered when some space can use it.
+            services.AddSingleton(new PrerenderPolicy(siteOptions, spaceRegistry));
+            if ((siteOptions.Prerender.Enabled && siteOptions.Prerender.WriteBack) ||
+                siteOptions.Spaces.Any(static s => s.Prerender?.WriteBack == true))
+            {
+                services.AddSingleton<ArtifactWriteBackService>();
+                services.AddSingleton<IArtifactWriteBackScheduler>(
+                    sp => sp.GetRequiredService<ArtifactWriteBackService>());
+                services.AddHostedService(sp => sp.GetRequiredService<ArtifactWriteBackService>());
+            }
+
+            if (siteOptions.Rendering.WarmupOnStart)
+            {
+                services.AddHostedService<RenderingWarmupService>();
+            }
+
             services.AddSingleton(sp =>
             {
                 SpaceMountedContentSource mounted = sp.GetRequiredService<SpaceMountedContentSource>();
@@ -227,15 +335,19 @@ public class Program
                     mounted,
                     mounted,
                     sp.GetRequiredService<ISmartCache>(),
-                    sp.GetRequiredService<BackgroundRevalidationCache>(),
+                    sp.GetRequiredService<MetadataInvalidationTracker>(),
                     freshness,
-                    sp.GetRequiredService<ILogger<CachedContentSource>>());
+                    sp.GetRequiredService<ContentMetadataProvider>(),
+                    sp.GetRequiredService<IMarkdownRenderer>(),
+                    sp.GetRequiredService<ILogger<CachedContentSource>>(),
+                    sp.GetRequiredService<PrerenderPolicy>(),
+                    sp.GetService<IArtifactWriteBackScheduler>(),
+                    sp.GetRequiredService<DocumentTelemetry>());
             });
             services.AddSingleton<IContentSource>(sp => sp.GetRequiredService<CachedContentSource>());
             services.AddSingleton<IContentLister>(sp => sp.GetRequiredService<CachedContentSource>());
 
-            // Each space's access.metadata.yml, read from its physical source and cached as a content
-            // fact keyed by the space's mount, so navigation's invalidation clears it too.
+            // Authorization and navigation project the same cached root metadata snapshot.
             services.AddSingleton<AccessFileProvider>();
             // Effective requirements: the site default, a space's floor, and its access file, combined
             // per check so no cache entry ever holds one.
@@ -249,6 +361,15 @@ public class Program
             services.AddSingleton<SpaceVisibilityEvaluator>();
             services.AddSingleton<ReaderCountComposer>();
             services.AddSingleton<ActiveRoleSets>();
+            services.AddSingleton(sp => new VisibleMetadataFingerprint(
+                sp.GetRequiredService<IContentLister>(),
+                sp.GetRequiredService<ContentMetadataProvider>(),
+                spaceRegistry,
+                siteOptions,
+                sp.GetRequiredService<MetadataInvalidationTracker>(),
+                freshness,
+                TimeProvider.System,
+                sp.GetRequiredService<ILogger<VisibleMetadataFingerprint>>()));
             services.AddScoped<ReaderAccess>();
 
             services.AddSingleton<IMarkdownRenderer, MarkdigMarkdownRenderer>();
@@ -264,9 +385,6 @@ public class Program
             // IMemoryCache is registered here: SmartCache's builder registers its own, and SmartCache
             // itself keeps a private memory cache, so nothing in this application resolves one.
             services.AddSingleton<FolderMetricsIndex>();
-            services.AddSingleton<BackgroundRevalidationCache>();
-            services.AddHostedService(
-                sp => sp.GetRequiredService<BackgroundRevalidationCache>());
             // The inner builder gets a lazy handle on the decorator that wraps it, so the whole-tree
             // walk behind GetIndexAsync reads each level through the cache instead of re-listing the
             // tree. Lazy breaks the cycle: it is never forced in the constructor, only on first walk.
@@ -277,11 +395,11 @@ public class Program
                 new Lazy<INavBuilder>(() => sp.GetRequiredService<CachedDynamicNavBuilder>()),
                 sp.GetRequiredService<ILogger<DynamicNavBuilder>>(),
                 spaceRegistry,
-                siteOptions.AssetFolders));
+                siteOptions.AssetFolders,
+                configuration.GetValue<bool>("Site:NavigationListingProbeEnabled")));
             services.AddSingleton<CachedDynamicNavBuilder>(sp => new CachedDynamicNavBuilder(
                 sp.GetRequiredService<DynamicNavBuilder>(),
                 sp.GetRequiredService<ISmartCache>(),
-                sp.GetRequiredService<BackgroundRevalidationCache>(),
                 sp.GetRequiredService<IParallelService>(),
                 freshness,
                 sp.GetRequiredService<ILogger<CachedDynamicNavBuilder>>()));
@@ -290,10 +408,8 @@ public class Program
                 sp.GetRequiredService<INavBuilder>(),
                 sp.GetRequiredService<IContentLister>(),
                 sp.GetRequiredService<FolderMetricsIndex>(),
-                sp.GetRequiredService<ISmartCache>(),
-                sp.GetRequiredService<BackgroundRevalidationCache>(),
-                freshness,
                 siteOptions,
+                spaceRegistry,
                 sp.GetRequiredService<ILogger<FolderRecordProvider>>()));
             services.AddScoped<INavProvider, ServerNavProvider>();
 
@@ -301,30 +417,60 @@ public class Program
             // aggregates on content change and once the startup warm-up has computed the counts.
             services.AddSignalR();
             services.AddSingleton<NavChangePublisher>();
+            services.AddHostedService(sp => sp.GetRequiredService<NavChangePublisher>());
             services.AddSingleton<ForegroundRequestGate>();
             services.AddSingleton<NavigationWarmupService>();
             services.AddSingleton<INavigationWarmupQueue>(
                 sp => sp.GetRequiredService<NavigationWarmupService>());
             services.AddHostedService(
                 sp => sp.GetRequiredService<NavigationWarmupService>());
+            services.AddHostedService<RemoteNavigationInvalidationService>();
+            // One path for every content change: the publish endpoint (Blob spaces) and the local
+            // file watcher (FileSystem spaces with WatchForChanges) both report through it.
+            services.AddSingleton<ContentChangeNotifier>();
+            services.AddHostedService<FileSystemContentWatcher>();
 
             builder.UseDiginsightServiceProvider(true);
 
             app = builder.Build();
             logger.LogDebug("Host built");
+            desktop?.Protect(app);
+
+            if (documentTelemetryEnabled &&
+                string.IsNullOrWhiteSpace(configuration["OpenTelemetry:AzureMonitorConnectionString"]))
+                app.Logger.LogWarning("Document retrieval telemetry is enabled without an Azure Monitor connection string; the Azure dashboard will not receive these observations.");
 
             if (!app.Environment.IsDevelopment())
             {
                 app.UseExceptionHandler("/error", createScopeForErrors: true);
-                app.UseHsts();
-                app.UseHttpsRedirection();
+                if (desktop is null)
+                {
+                    app.UseHsts();
+                    app.UseHttpsRedirection();
+                }
             }
 
             app.UseResponseCompression();
+            if (searchEnabled) app.UseSearch();
 
-            // What this request's reader may see, evaluated once, ahead of everything that serves
-            // content, so every later component and endpoint reads initialized verdicts.
-            // Authentication runs immediately before it, so the verdicts follow the signed-in reader.
+            app.Use(async (context, next) =>
+            {
+                try
+                {
+                    await next(context);
+                }
+                catch (BlobPublicationUnavailableException) when (!context.Response.HasStarted)
+                {
+                    context.Response.Clear();
+                    context.Response.Headers.CacheControl = HttpValidators.NoStorePrivate;
+                    context.Response.Headers.RetryAfter = "5";
+                    await Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                        title: "Content publication is temporarily unavailable.").ExecuteAsync(context);
+                }
+            });
+
+            // Capture the principal before any content is served. Full component pages also need the
+            // global space list for their shell; point APIs resolve only the scopes they touch.
             if (signIn.Enabled)
             {
                 app.UseAuthentication();
@@ -332,15 +478,17 @@ public class Program
 
             app.Use(static async (context, next) =>
             {
-                await context.RequestServices.GetRequiredService<ReaderAccess>().InitializeAsync(context);
+                ReaderAccess reader = context.RequestServices.GetRequiredService<ReaderAccess>();
+                await reader.InitializeAsync(context);
                 await next(context);
             });
 
-            app.UseMiddleware<NavigationBootstrapMiddleware>();
-
             app.Use(async (context, next) =>
             {
-                using IDisposable request = app.Services.GetRequiredService<ForegroundRequestGate>().Enter();
+                // The hub tracks its short connection setup, not the lifetime of a transport.
+                using IDisposable? request = context.Request.Path.StartsWithSegments(NavHubContract.Route)
+                    ? null
+                    : app.Services.GetRequiredService<ForegroundRequestGate>().Enter();
                 await next(context);
             });
 
@@ -348,6 +496,7 @@ public class Program
             // or a crawler's misresolved relative link — is answered with a 404 here, before the page
             // router would prerender a "Not found" page for it with status 200.
             app.UsePageRouteGuard();
+            app.UseMiddleware<NavigationBootstrapMiddleware>();
 
             app.UseAntiforgery();
 
@@ -358,6 +507,7 @@ public class Program
             // Content passthrough + dynamic navigation APIs (see the *Endpoints classes).
             app.MapContentEndpoints();
             app.MapNavEndpoints();
+            if (searchEnabled) app.MapSearch();
             app.MapSiteEndpoints();
             app.MapAuthEndpoints(signIn);
             app.MapTestContentEndpoints(app.Configuration);
@@ -380,6 +530,9 @@ public class Program
         // carries it. One read of one asset; a space that cannot answer is skipped with a warning.
         BrandingAssetResolver.Resolve(app.Services, logger);
 
-        app.Run();
+        if (desktop is null)
+            app.Run();
+        else
+            desktop.RunAsync(app).GetAwaiter().GetResult();
     }
 }

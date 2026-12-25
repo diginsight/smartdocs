@@ -19,6 +19,10 @@ builder.Services.AddScoped(_ => new HttpClient { BaseAddress = new Uri(builder.H
 builder.Services.AddScoped<HttpContentSource>();
 builder.Services.AddScoped<IContentSource>(sp => sp.GetRequiredService<HttpContentSource>());
 builder.Services.AddScoped<IRenderedPageResolver>(sp => sp.GetRequiredService<HttpContentSource>());
+// Revisited articles show from this tab's saved copies while a delayed check runs; the server host
+// registers neither, so prerendering always renders fresh.
+builder.Services.AddScoped<IArticleFetcher>(sp => sp.GetRequiredService<HttpContentSource>());
+builder.Services.AddScoped(_ => new ArticlePreviewCache());
 builder.Services.AddScoped<PageLoader>();
 builder.Services.AddScoped<TocState>();
 builder.Services.AddScoped<ThemeState>();

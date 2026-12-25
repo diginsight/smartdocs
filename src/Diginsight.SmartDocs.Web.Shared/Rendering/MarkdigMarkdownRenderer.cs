@@ -17,6 +17,19 @@ namespace Diginsight.SmartDocs.Web.Shared.Rendering;
 /// </summary>
 public sealed class MarkdigMarkdownRenderer : IMarkdownRenderer
 {
+    /// <summary>
+    /// Version of this renderer's own output rules (URL rewriting, table of contents, word count,
+    /// title). Raise it with any change to those, or to the pipeline below, that alters rendered output:
+    /// stored renderings carry it and are not reused across a change. The pinned-output check in the
+    /// regression suite fails when output changes without it.
+    /// </summary>
+    public const int PipelineVersion = 1;
+
+    private static readonly string PipelineIdentity =
+        $"p{PipelineVersion}-markdig-{typeof(Markdown).Assembly.GetName().Version}";
+
+    public string? PipelineId => PipelineIdentity;
+
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseAdvancedExtensions()
         .UseAutoIdentifiers() // stable heading ids so the on-page TOC can link to them

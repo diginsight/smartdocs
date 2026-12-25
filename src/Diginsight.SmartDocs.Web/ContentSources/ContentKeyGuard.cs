@@ -12,8 +12,9 @@ public static class ContentKeyGuard
 {
     /// <summary>
     /// True when <paramref name="key"/>, with <c>\</c> read as <c>/</c> and outer slashes ignored, has
-    /// no empty segment, no segment made only of dots and spaces (<c>.</c>, <c>..</c>, <c>...</c>), and
-    /// no <c>%</c>, which a store could decode into either. The empty key, the site root, is safe.
+    /// no empty segment, no segment made only of dots and spaces (<c>.</c>, <c>..</c>, <c>...</c>), no
+    /// segment naming a reserved folder (<see cref="StorageLayout.ReservedFolders"/>), and no <c>%</c>,
+    /// which a store could decode into either. The empty key, the site root, is safe.
     /// </summary>
     public static bool IsSafe(string? key)
     {
@@ -30,7 +31,7 @@ public static class ContentKeyGuard
 
         foreach (string segment in normalized.Split('/'))
         {
-            if (segment.Trim('.', ' ').Length == 0)
+            if (segment.Trim('.', ' ').Length == 0 || StorageLayout.IsReservedSegment(segment))
             {
                 return false;
             }

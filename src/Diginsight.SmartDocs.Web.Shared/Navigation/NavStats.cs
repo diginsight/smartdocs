@@ -27,6 +27,7 @@ public readonly record struct FolderArticleStats(
 public sealed class NavStats
 {
     private readonly Dictionary<string, (string Label, FolderArticleStats Stats)> _roots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, FolderArticleStats> _spaces = new(StringComparer.OrdinalIgnoreCase);
     private bool _refreshPending;
 
     // The footer's section line resolves by priority:
@@ -104,6 +105,24 @@ public sealed class NavStats
     /// <summary>Raised (debounced) after the aggregate or active section changes.</summary>
     public event Action? Changed;
 
+    public FolderArticleStats? GetSpaceCount(string prefix) =>
+        _spaces.TryGetValue(prefix, out FolderArticleStats value) ? value : null;
+
+    public void SetSpaceCount(string prefix, FolderArticleStats? value)
+    {
+        if (value is not { } count)
+        {
+            if (!_spaces.Remove(prefix)) return;
+        }
+        else
+        {
+            if (_spaces.TryGetValue(prefix, out FolderArticleStats current) && current == count) return;
+            _spaces[prefix] = count;
+        }
+
+        ScheduleRefresh();
+    }
+
     /// <summary>
     /// Records (or overwrites) a root node's recursive subtree count and recomputes the aggregate.
     /// A single <see cref="Changed"/> event fires after the burst settles (50 ms quiet window).
@@ -144,25 +163,23 @@ public sealed class NavStats
         LatestAuthor = author ?? LatestAuthor;
         HasData = true;
 
-        // Keep whichever tier(s) reference this root in sync with its freshly reported count/label.
-        if (key is not null)
-        {
-            if (string.Equals(key, _hovKey, StringComparison.OrdinalIgnoreCase))
-            {
-                changed |= _hovLabel != label || _hovCount != value.Count || _hovCoverage != value.Coverage;
-                _hovLabel = label;
-                _hovCount = value.Count;
-                _hovCoverage = value.Coverage;
-            }
-            if (string.Equals(key, _selKey, StringComparison.OrdinalIgnoreCase))
-            {
-                changed |= _selLabel != label || _selCount != value.Count || _selCoverage != value.Coverage;
-                _selLabel = label;
-                _selCount = value.Count;
-                _selCoverage = value.Coverage;
-            }
-        }
+        if (key is not null) UpdateActiveSection(key, label, value.Count, value.Coverage);
+        if (changed) ScheduleRefresh();
+    }
 
+    public void UpdateActiveSection(string key, string label, int? count, Coverage coverage)
+    {
+        bool changed = false;
+        if (string.Equals(key, _hovKey, StringComparison.OrdinalIgnoreCase))
+        {
+            changed |= (_hovLabel, _hovCount, _hovCoverage) != (label, count, coverage);
+            (_hovLabel, _hovCount, _hovCoverage) = (label, count, coverage);
+        }
+        if (string.Equals(key, _selKey, StringComparison.OrdinalIgnoreCase))
+        {
+            changed |= (_selLabel, _selCount, _selCoverage) != (label, count, coverage);
+            (_selLabel, _selCount, _selCoverage) = (label, count, coverage);
+        }
         if (changed) ScheduleRefresh();
     }
 

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 
 namespace Diginsight.SmartDocs.Web.Shared.Navigation;
 
@@ -32,18 +31,9 @@ public sealed record FolderMeta(
     /// <summary>No overrides — every field falls back to the code defaults.</summary>
     public static readonly FolderMeta None = new(null, null, null, null, false, false, null);
 
-    // Flat "key: value" lines only (no nesting needed). Tolerates surrounding --- fences.
-    private static readonly Regex KeyRx = new(
-        @"(?m)^\s*(?<k>[A-Za-z0-9_-]+)\s*:\s*(?<v>.*?)\s*$", RegexOptions.Compiled);
-
-    /// <summary>Parses the flat YAML of a folder's <c>metadata.yml</c>. Null/empty → <see cref="None"/>.</summary>
-    public static FolderMeta Parse(string? yaml)
+    /// <summary>Projects already-parsed navigation values without parsing the source document again.</summary>
+    public static FolderMeta FromValues(IReadOnlyDictionary<string, string> values)
     {
-        if (string.IsNullOrWhiteSpace(yaml))
-        {
-            return None;
-        }
-
         string? label = null, shortLabel = null, icon = null;
         double? order = null;
         bool hidden = false;
@@ -51,15 +41,10 @@ public sealed record FolderMeta(
         string? topbarAlign = null;
         int? articleCount = null;
         DateTimeOffset? latestArticle = null;
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (Match m in KeyRx.Matches(yaml))
+        foreach ((string key, string value) in values)
         {
-            string key = m.Groups["k"].Value.ToLowerInvariant();
-            string value = Unquote(m.Groups["v"].Value);
-            values[key] = value;
-
-            switch (key)
+            switch (key.ToLowerInvariant())
             {
                 case "label" or "nav-label":
                     label = NullIfEmpty(value);
@@ -113,17 +98,6 @@ public sealed record FolderMeta(
             articleCount,
             latestArticle,
             values);
-    }
-
-    private static string Unquote(string v)
-    {
-        v = v.Trim();
-        if (v.Length >= 2 && ((v[0] == '"' && v[^1] == '"') || (v[0] == '\'' && v[^1] == '\'')))
-        {
-            v = v[1..^1];
-        }
-
-        return v.Trim();
     }
 
     private static string? NullIfEmpty(string v) => string.IsNullOrWhiteSpace(v) ? null : v;

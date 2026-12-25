@@ -11,15 +11,15 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-10-28"
-  verified: "2026-10-28"
+  generated: "2026-11-02"
+  verified: "2026-11-02"
   gate_outcome: "pass-with-gaps"
   evidence:
     - dossier: "_evidence/smartdocs-web-shared/code.md"
       observed: "2026-10-28"
     - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-10-28"
-  open_gaps: 1
+      observed: "2026-11-02"
+  open_gaps: 3
 -->
 
 # Navigation rules
@@ -65,6 +65,61 @@ Pure functions in a Razor Class Library referenced by both the host and the clie
 The group comes from the name alone — the function is given no folder or depth context — so a date-prefixed name is ordered newest-first wherever in the tree it sits. ^[smartdocs-web-shared/code-28]
 
 At the root, and only at the root, a Home entry is inserted at index 0. ^[smartdocs-web/code-31]
+
+### Space mount identity and live updates
+
+> **Not established**: this section describes behaviour added after the last evidence capture and has no dossier records yet. The focused regression checks named below are the only verification. ^[gap]
+
+At the generated site index, each prefixed space is a section whose label comes from
+`Site:Spaces[].Title` (or its route segment when the title is blank). Its route and default
+icon also come from the mount projection, not the content root's metadata.
+
+The same mount projection is used for individual folder records and navigation-level
+responses. It does not depend on finding a matching node in a cached parent level.
+Ordinary folders still use their authored metadata; inaccessible-folder responses remain
+indistinguishable from missing folders.
+
+The browser caches complete folder records, not just counts. A `CountsReady` or
+`MetadataChanged` push can replace labels and icons as well as aggregates. The sidebar
+materializes these records again on an update or a return to Home, so a generic content
+label such as "Documentation" must never replace a configured mount title.
+
+Regression checks covering unavailable/stale parent nodes, metadata fallback and the
+client return-to-Home path run with:
+
+```powershell
+dotnet run --project eng\metadata-checks\MetadataChecks.csproj -- test
+```
+
+### Optional startup work and lean debugging
+
+> **Not established**: this subsection describes behaviour added after the last evidence capture and has no dossier records yet. The disabled-warmup regression check named below is the only verification. ^[gap]
+
+The sample renderer warmup renders one small built-in Markdown document and round-trips
+its JSON once, so the first reader does not pay pipeline/serializer initialization.
+It is not a content crawl and is optional (`Site:Rendering:WarmupOnStart`, off by default).
+Speculative navigation prefetch (`Site:NavigationPrefetch`, off by default) caches child
+section levels before the reader expands them. Neither is required for correctness.
+
+Setting `Site__NavigationWarmupEnabled=false` for lean debugging disables the full startup
+navigation/metrics crawl, queued navigation refresh and prefetch, automatic metrics folding,
+whole-site rediscovery and background metadata fingerprint reconciliation. It does not turn
+off the sample renderer warmup; set `Site__Rendering__WarmupOnStart=false` as well when that
+is wanted. Cache invalidation and access checks remain active: edits evict stale entries and
+notify affected readers rather than eagerly rebuilding the tree. Derived counts are discarded
+on change and may remain unavailable in this mode.
+
+The host still loads configuration, prepares services and resolves the branding asset.
+Filesystem change watching still establishes file stamps to distinguish real edits.
+Requested pages, visible menu levels and active branches still load normally.
+Sidebar search and Expand All can still traverse the tree when explicitly used;
+content search retains its existing on-demand behavior.
+
+Focused checks for normal navigation and disabled-warmup behavior:
+
+```powershell
+dotnet run --project eng\metadata-checks\MetadataChecks.csproj -- test-navigation
+```
 
 ### Exclusions
 
@@ -117,6 +172,8 @@ A name excluded at step 1 is never read, so neither its metadata nor its front m
 
 **Authorization follows provenance, not that link.** `NavChild` and `NavLeaf` retain nonserialized `SourceFolder`; the server uses it to find the owning space and removes unplaceable entries when filtering is required. The shared unfiltered tree remains reusable, but every reader response filters its level/index and composes visible counts. ^[smartdocs-web-shared/code-30,smartdocs-web/code-49,smartdocs-web/code-50]
 
+**The root's Home entry follows the root-mounted space.** When filtering is required, the generated Home entry is kept whenever the reader can see the space mounted at the root, or entries outside any space are visible. A hidden root-mounted space therefore yields the same root level as a site with none, and its presence can't be inferred from a missing Home entry. Every other entry is still decided by its `SourceFolder`. ^[smartdocs-web/code-62] A manual run on a local host on 2026-11-02 confirmed the equivalence after this rule was added. ^[smartdocs-web/code-68]
+
 **A hidden single article falls back to the index.** When the one article is hidden by front matter, the folder still yields a link to the folder path if an index or readme exists, and yields nothing otherwise. ^[smartdocs-web/code-45]
 
 **Scoring is concurrent.** A level's children are scored at the medium concurrency tier rather than one at a time. ^[smartdocs-web/code-23]
@@ -127,7 +184,7 @@ A name excluded at step 1 is never read, so neither its metadata nor its front m
 
 ## 🕳️ Open questions
 
-> **Not established**: these rules have no test coverage. Unit tests for `NavRules`, `FrontMatter`, `PageLoader` and `SpaceRegistry` were sought across the solution and none was found, so the label, ordering and classification behaviours above are established from source rather than from executed cases. ^[gap]
+> **Coverage gap**: the focused regression checks above cover space mount identity, ordinary-folder metadata fallback and client record updates when returning Home. They do not establish comprehensive coverage for `NavRules`, `FrontMatter`, `PageLoader` or `SpaceRegistry`; the other label, ordering and classification behaviours above remain documented primarily from source. ^[gap]
 
 ## 🔗 Related
 

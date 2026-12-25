@@ -1,6 +1,7 @@
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 
 namespace Diginsight.SmartDocs.Web.Shared.Components;
@@ -14,16 +15,57 @@ public partial class ContentView
 
     private RenderedPage? _page;
     private bool _loading = true;
+    private int _load;
     private IReadOnlyList<Crumb> _trail = Array.Empty<Crumb>();
     private NavLeaf? _prev;
     private NavLeaf? _next;
     private IReadOnlyList<NavChild>? _sectionChildren;
 
+    // The normalized route of the article on screen, which may be a saved copy still being checked.
+    private string? _displayedRoute;
+
+    // Saved article copies, in the browser only: the server registers no fetcher, so prerendering
+    // always renders fresh. Created on first use; consulted only while the site switch allows it.
+    private ArticlePreviewController? _previews;
+    private bool _previewsResolved;
+
+    // The saved copy on screen and its pending update check, or null for a confirmed page.
+    private ArticleSelection? _selection;
+    private bool _checking;
+    private bool _checkFailed;
+
+    // Set when a saved copy is rendered for a new selection, which skips the loading placeholder.
+    private bool _shownFromCache;
+
     // True at the site root when no space claims it: the root then shows the generated space index.
     private bool _isSpaceIndex;
 
+    private ArticlePreviewController? Previews
+    {
+        get
+        {
+            if (!_previewsResolved)
+            {
+                _previewsResolved = true;
+                if (Services.GetService<IArticleFetcher>() is { } fetcher &&
+                    Services.GetService<ArticlePreviewCache>() is { } cache)
+                {
+                    _previews = new ArticlePreviewController(fetcher, cache);
+                }
+            }
+
+            return Site.ArticlePreviewEnabled ? _previews : null;
+        }
+    }
+
     protected override async Task OnParametersSetAsync()
     {
+        int load = ++_load;
+        _previews?.Cancel();
+        _selection = null;
+        _checking = false;
+        _checkFailed = false;
+        _shownFromCache = false;
         _loading = true;
         _prev = _next = null;
         _trail = Array.Empty<Crumb>();
@@ -34,12 +76,14 @@ public partial class ContentView
         if (_isSpaceIndex)
         {
             _page = null;
+            _displayedRoute = null;
             _loading = false;
             Article.Clear();
             return;
         }
 
         string requestedRoute = Norm(Path);
+        ArticlePreviewController? previews;
         if (string.Equals(PersistedPageRoute, requestedRoute, StringComparison.OrdinalIgnoreCase))
         {
             _page = PersistedPage;
@@ -48,19 +92,103 @@ public partial class ContentView
         {
             _page = Bootstrap.Page;
         }
+        else if ((previews = Previews) is not null)
+        {
+            ArticleSelection selection = previews.Select(Path);
+            if (selection.SavedPage is { } saved)
+            {
+                _page = saved;
+                _selection = selection;
+                _checking = true;
+                _shownFromCache = true;
+            }
+            else
+            {
+                ArticleFetchResult result;
+                try
+                {
+                    result = await previews.LoadAsync(selection);
+                }
+                catch (OperationCanceledException) when (selection.Token.IsCancellationRequested)
+                {
+                    return; // superseded by a newer selection
+                }
+
+                if (load != _load) return;
+                if (result.Status == ArticleFetchStatus.HostEntry)
+                {
+                    // A full document request uses the host's branded entry page and real HTTP status.
+                    Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                }
+
+                _page = result.Status == ArticleFetchStatus.Page ? result.Page : null;
+            }
+        }
         else
         {
-            _page = await Loader.LoadAsync(Path);
+            var page = await Loader.LoadAsync(Path);
+            if (load != _load) return;
+            _page = page;
         }
 
-        PersistedPageRoute = requestedRoute;
-        PersistedPage = _page;
-        Bootstrap.PageRoute = requestedRoute;
-        Bootstrap.Page = _page;
+        // Only a page the server has just confirmed may answer a later visit to the same route
+        // without a request. A saved copy clears the slot instead, so it can never be reused unchecked.
+        Confirm(_selection is null ? requestedRoute : null, _page);
+        _displayedRoute = requestedRoute;
         _loading = false;
         Toc.SetEntries(_page?.Toc ?? Array.Empty<TocEntry>());
+        PublishArticle();
 
-        // Push current article metadata to the footer status bar.
+        if (_selection is { } pending)
+        {
+            // Show the saved copy before anything else is awaited, then check it once the reader has
+            // stayed on it for the delay.
+            StateHasChanged();
+            _ = RunCheckAsync(load, pending, immediate: false);
+        }
+
+        // When no markdown content exists, check if this is a section with children
+        // and show a section landing page instead of "Not found".
+        bool rootLanding = requestedRoute.Length == 0 && Site.UseRootFolderLanding;
+        if (_page is null && (!string.IsNullOrEmpty(Path) || rootLanding))
+        {
+            string prefix = rootLanding ? "" : Path!.Replace('\\', '/').Trim('/') + "/";
+            var children = await NavProvider.GetChildrenAsync(prefix);
+            if (load != _load) return;
+            if (rootLanding)
+                _sectionChildren = children.Where(child => child.Route is null || Norm(child.Route).Length != 0).ToArray();
+            else if (children.Count > 0)
+                _sectionChildren = children;
+        }
+
+        // Breadcrumb is built from cheap per-level nav (the active-branch levels are already cached)
+        // plus the article title — no dependency on the whole-tree flat index, so first paint (and
+        // prerender) is never blocked by a cold index walk.
+        var trail = requestedRoute.Length == 0 ? Array.Empty<Crumb>() : await BuildTrailFromRouteAsync(requestedRoute);
+        if (load != _load) return;
+        _trail = trail;
+
+        // Prev/next only for an article that exists — a route that rendered nothing has no place in
+        // the reading order. It loads in the background so it never blocks the article.
+        if (_page is not null)
+        {
+            _ = LoadPrevNextAsync(Path, load);
+        }
+    }
+
+    // The persisted and bootstrap slots answer a revisit without any request, so they hold only what
+    // the server confirmed for the route on screen; null clears them.
+    private void Confirm(string? route, RenderedPage? page)
+    {
+        PersistedPageRoute = route;
+        PersistedPage = route is null ? null : page;
+        Bootstrap.PageRoute = route;
+        Bootstrap.Page = route is null ? null : page;
+    }
+
+    // Push current article metadata to the footer status bar.
+    private void PublishArticle()
+    {
         if (_page is not null && !string.IsNullOrWhiteSpace(_page.Title))
         {
             Article.Set(_page.Title, _page.WordCount);
@@ -69,31 +197,97 @@ public partial class ContentView
         {
             Article.Clear();
         }
+    }
 
-        // When no markdown content exists, check if this is a section with children
-        // and show a section landing page instead of "Not found".
-        if (_page is null && !string.IsNullOrEmpty(Path))
+    private async Task RunCheckAsync(int load, ArticleSelection selection, bool immediate)
+    {
+        try
         {
-            string prefix = Path.Replace('\\', '/').Trim('/') + "/";
-            var children = await NavProvider.GetChildrenAsync(prefix);
-            if (children.Count > 0)
-            {
-                _sectionChildren = children;
-            }
+            ArticleCheckResult result = await _previews!.CheckAsync(selection, immediate);
+            await InvokeAsync(() => ApplyCheckAsync(load, selection, result));
+        }
+        catch (OperationCanceledException) when (selection.Token.IsCancellationRequested)
+        {
+            return; // superseded, or the view left
+        }
+        catch (Exception ex)
+        {
+            await DispatchExceptionAsync(ex);
+        }
+    }
+
+    private async Task ApplyCheckAsync(int load, ArticleSelection selection, ArticleCheckResult result)
+    {
+        if (load != _load || !ReferenceEquals(_selection, selection))
+        {
+            return; // a newer selection owns the view
         }
 
-        // Breadcrumb is built from cheap per-level nav (the active-branch levels are already cached)
-        // plus the article title — no dependency on the whole-tree flat index, so first paint (and
-        // prerender) is never blocked by a cold index walk.
         string route = Norm(Path);
-        _trail = route.Length == 0 ? Array.Empty<Crumb>() : await BuildTrailFromRouteAsync(route);
-
-        // Prev/next only for an article that exists — a route that rendered nothing has no place in
-        // the reading order. It loads in the background so it never blocks the article.
-        if (_page is not null)
+        _checking = false;
+        switch (result.Outcome)
         {
-            _ = LoadPrevNextAsync(Path);
+            case ArticleCheckOutcome.Unchanged:
+                _selection = null;
+                Confirm(route, _page);
+                StateHasChanged();
+                return;
+
+            case ArticleCheckOutcome.Changed:
+                _selection = null;
+                _page = result.Page;
+                Confirm(route, _page);
+                Toc.SetEntries(_page?.Toc ?? Array.Empty<TocEntry>());
+                PublishArticle();
+                StateHasChanged();
+
+                IReadOnlyList<Crumb> trail = await BuildTrailFromRouteAsync(route);
+                if (load != _load) return;
+                _trail = trail;
+                StateHasChanged();
+                _ = LoadPrevNextAsync(Path, load);
+                return;
+
+            case ArticleCheckOutcome.NoContent:
+                _selection = null;
+                _page = null;
+                _prev = _next = null;
+                Confirm(route, null);
+                Toc.SetEntries(Array.Empty<TocEntry>());
+                PublishArticle();
+                if (!string.IsNullOrEmpty(Path))
+                {
+                    var children = await NavProvider.GetChildrenAsync(Path.Replace('\\', '/').Trim('/') + "/");
+                    if (load != _load) return;
+                    _sectionChildren = children.Count > 0 ? children : null;
+                }
+
+                StateHasChanged();
+                return;
+
+            case ArticleCheckOutcome.HostEntry:
+                _selection = null;
+                Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                return;
+
+            default:
+                // The saved copy stays on screen, labeled, until a retry or a new selection.
+                _checkFailed = true;
+                StateHasChanged();
+                return;
         }
+    }
+
+    private void RetryCheck()
+    {
+        if (_selection is not { } selection || !_checkFailed)
+        {
+            return;
+        }
+
+        _checkFailed = false;
+        _checking = true;
+        _ = RunCheckAsync(_load, selection, immediate: true);
     }
 
     // After each render on the interactive client, turn any ```mermaid blocks into SVG. OnAfterRender
@@ -105,8 +299,14 @@ public partial class ContentView
             return;
         }
 
+        bool shownFromCache = _shownFromCache;
+        _shownFromCache = false;
         try
         {
+            if (shownFromCache)
+                await JS.InvokeVoidAsync("appUi.articleShownFromCache");
+            else if (Navigation.Uri.Contains('#'))
+                await JS.InvokeVoidAsync("appUi.articleFragmentRendered");
             await global::Microsoft.JSInterop.JSRuntimeExtensions.InvokeVoidAsync(JS, "appUi.renderMermaid");
         }
         catch
@@ -119,12 +319,12 @@ public partial class ContentView
     // index used to list — but are computed from levels instead of the whole-tree index: the levels
     // of the active branch, already loaded for the breadcrumb and the sidebar, plus, at a folder's
     // edge, the neighbouring section's levels. The walk stays inside the reader's space.
-    private async Task LoadPrevNextAsync(string? forPath)
+    private async Task LoadPrevNextAsync(string? forPath, int load)
     {
         try
         {
             (NavLeaf? prev, NavLeaf? next) = await FindNeighboursAsync(Norm(forPath));
-            if (Norm(forPath) != Norm(Path))
+            if (load != _load || _page is null)
             {
                 return; // navigated away while the neighbours were loading
             }
@@ -292,6 +492,8 @@ public partial class ContentView
     private string SectionTitle()
     {
         string path = (Path ?? string.Empty).Replace('\\', '/').Trim('/');
+        if (path.Length == 0 && Site.UseRootFolderLanding)
+            return Site.Title;
 
         // A space's own landing, when its content has no index page: the space title.
         if (Site.ResolveSpace(path) is { IsRootMounted: false } space &&
@@ -308,5 +510,10 @@ public partial class ContentView
             .ToTitleCase(raw.Replace('-', ' ').Replace('_', ' '));
     }
 
-    public void Dispose() => Toc.SetEntries(Array.Empty<TocEntry>());
+    public void Dispose()
+    {
+        ++_load;
+        _previews?.Dispose();
+        Toc.SetEntries(Array.Empty<TocEntry>());
+    }
 }

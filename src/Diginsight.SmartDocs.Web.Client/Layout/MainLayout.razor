@@ -10,6 +10,10 @@
 @inject SiteShellState Site
 @inject NavigationBootstrapState Bootstrap
 @inject HttpClient Http
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Logging.ILogger<MainLayout> Logger
+
+<SpaceStylesheet Url="@_stylesheetUrl" />
 
 <div class="page theme-@Theme.ThemeId">
     <header class="topbar">
@@ -28,7 +32,8 @@
         <div class="topbar-spacer"></div>
         <AboutMenu />
         <SignInMenu />
-        <button class="topbar-search" type="button" title="Search" @onclick="() => _searchOpen = true">
+        <button class="topbar-search" type="button" title="@(HasSearch ? "Search documentation" : "Article search is not available")"
+                disabled="@(!HasSearch)" aria-haspopup="dialog" @onclick="() => _searchOpen = true">
             <i class="bi bi-search"></i>
             <span class="topbar-search-label">Search</span>
         </button>
@@ -41,11 +46,14 @@
     </header>
 
     <nav class="tabbar">
-        <TopMenu Placement="TopMenu.Group.Left" />
-        <TopMenu Placement="TopMenu.Group.Right" />
+        <TopMenu @key="TopMenu.Group.Left" Placement="TopMenu.Group.Left" />
+        <TopMenu @key="TopMenu.Group.Right" Placement="TopMenu.Group.Right" />
     </nav>
 
-    <SearchOverlay Open="_searchOpen" OnClose="() => _searchOpen = false" />
+    @if (HasSearch)
+    {
+        <SearchOverlay Open="_searchOpen" CurrentSpace="_currentSpace" OnClose="() => _searchOpen = false" />
+    }
     <NotificationPanel Open="_notifyOpen" OnClose="() => _notifyOpen = false" />
 
     <div class="body">
@@ -60,7 +68,10 @@
     </div>
 
     <footer class="bottombar">
-        <span class="bottombar-left">@SectionLine<br />Total: @TotalArticlesText</span>
+        <span class="bottombar-left">
+            @SectionLine<br />
+            Total: @TotalArticlesText@(SpaceLine is { } spaceLine ? $", {spaceLine}" : null)
+        </span>
         <span class="bottombar-right">@ArticleLine<br />@ArticleMetaLine</span>
     </footer>
 </div>

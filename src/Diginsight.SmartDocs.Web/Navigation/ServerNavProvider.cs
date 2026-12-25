@@ -21,32 +21,35 @@ public sealed class ServerNavProvider(
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
 
         IReadOnlyList<NavChild> level = NavRules.WithoutEmptySections(
-            await reader.FilterLevelAsync(await builder.GetChildrenAsync(prefix, ct)));
+            await reader.FilterLevelAsync(await builder.GetChildrenAsync(prefix, ct), ct));
+        FolderRecord[] records = await reader.ProjectLevelFoldersAsync(prefix, level, ct);
+        bootstrap.SetFolderRecords(records);
         bootstrap.SetLevel(prefix, level);
-        FolderRecord?[] records = await Task.WhenAll(level
-            .Where(static child => child.IsSection && child.Prefix is not null)
-            .Select(child => GetFolderAsync(child.Prefix!, ct)));
-        bootstrap.SetFolderRecords(records.OfType<FolderRecord>());
         return level;
     }
 
-    public Task<FolderArticleStats?> GetTotalAsync(CancellationToken ct = default)
+    public async Task<FolderArticleStats?> GetTotalAsync(CancellationToken ct = default)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
 
-        FolderArticleStats? total = reader.GetTotal() is { } site
-            ? new FolderArticleStats(site.Count, site.Latest, null, site.Coverage)
-            : null;
-        return Task.FromResult(total);
+        FolderRecord root = await reader.GetFolderAsync(string.Empty, ct);
+        bootstrap.SetFolderRecords([root]);
+        return new FolderArticleStats(root.ArticleCount, root.LatestArticleUtc, null, root.Coverage);
     }
 
-    public async Task<FolderRecord?> GetFolderAsync(string prefix, CancellationToken ct = default) =>
-        await reader.GetFolderAsync(prefix, ct);
+    public async Task<FolderRecord?> GetFolderAsync(string prefix, CancellationToken ct = default)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { prefix });
+
+        return bootstrap.FolderRecords.TryGetValue((prefix ?? string.Empty).Replace('\\', '/').Trim('/'), out FolderRecord? record)
+            ? record
+            : await reader.GetFolderAsync(prefix, ct);
+    }
 
     public async Task<IReadOnlyList<NavLeaf>> GetIndexAsync(CancellationToken ct = default)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
 
-        return await reader.FilterIndexAsync(await builder.GetIndexAsync(ct));
+        return await reader.FilterIndexAsync(await builder.GetIndexAsync(ct), ct);
     }
 }

@@ -25,10 +25,12 @@ public static class ContentEndpoints
     private static ILogger? cachedLogger;
     // Never null: a null logger reaches StartMethodActivity/SetOutput without a valid logger attached
     // and SetOutput throws "Invalid logger in activity" instead of silently no-op'ing.
-    private static ILogger logger => cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(ContentEndpoints)) ?? NullLogger.Instance;
+    private static ILogger logger => (cachedLogger ??= Observability.LoggerFactory?.CreateLogger(typeof(ContentEndpoints))) ?? NullLogger.Instance;
 
     public static IEndpointRouteBuilder MapContentEndpoints(this IEndpointRouteBuilder app)
     {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
         app.MapGet("/_content/{**key}", GetContentRawAsync);
         app.MapGet("/_page", (IRenderedPageResolver pages, HttpContext http, CancellationToken ct) =>
             ResolvePageAsync(null, pages, http, ct));
@@ -38,15 +40,15 @@ public static class ContentEndpoints
 
     private static async Task<IResult> GetContentRawAsync(
         string key, IContentSource source, ContentFreshnessOptions freshness,
-        AccessRequirementResolver requirements, ReaderAccess reader,
+        ReaderAccess reader,
         HttpContext http, CancellationToken ct)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { key });
 
         // Checked before the read and before any entity tag, so a key the reader can't see answers
         // exactly as a missing key does — never a 304, whatever If-None-Match the request carries.
-        AccessRequirement requirement = await requirements.ForContentKeyAsync(key, ct);
-        if (!reader.IsVisible(requirement))
+        PathAccessDecision access = await reader.ResolvePathAccessAsync(key, ct);
+        if (!access.IsVisible)
         {
             activity?.SetOutput(new { found = false });
             return Results.NotFound();
@@ -59,15 +61,15 @@ public static class ContentEndpoints
             return Results.NotFound();
         }
 
-        // Images and attachments: the browser may reuse its copy for the same tolerance the server
-        // applies to content, and revalidates it afterwards instead of downloading it again. Markdown
+        // Server invalidation cannot evict an unversioned URL from a browser cache. Public assets
+        // have a separate HTTP lifetime and revalidate afterwards. Markdown
         // read here — the client's fallback when it can't resolve a route — revalidates every time,
         // because an article invalidated by a publish must not linger in the browser. Bytes of a
         // restricted space are kept by no cache at all.
         string etag = HttpValidators.Tag(key, result.ETag);
-        string cacheControl = !requirement.IsEmpty ? HttpValidators.NoStorePrivate
+        string cacheControl = !access.IsPublic ? HttpValidators.NoStorePrivate
             : NavRules.IsMarkdown(key) ? HttpValidators.Revalidate
-            : $"public, max-age={(int)freshness.Content.TotalSeconds}";
+            : freshness.PublicAssetCacheControl;
         if (HttpValidators.IsNotModified(http, etag, cacheControl))
         {
             return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -84,7 +86,9 @@ public static class ContentEndpoints
     /// <para>
     /// Pages are read through <see cref="IRenderedPageResolver"/>, which checks the reader's access,
     /// so whether a route answers depends on the reader: every answer is <c>private, no-cache</c>, and a
-    /// page the reader can't see answers <c>204</c>, exactly as a missing one does.
+    /// restricted route answers 401 before sign-in or 403 afterward, an unusable policy answers 503,
+    /// and a missing route answers 404. A visible folder with no
+    /// page still answers 204 so the client can show its section landing page.
     /// </para>
     /// </summary>
     private static async Task<IResult> ResolvePageAsync(
@@ -97,12 +101,15 @@ public static class ContentEndpoints
         {
             activity?.SetOutput(new { found = false });
             http.Response.Headers.CacheControl = HttpValidators.RevalidatePrivate;
-            return Results.NoContent();
+            int status = await PageRouteGuard.GetStatusCodeAsync(http, new PathString(
+                "/" + (path ?? string.Empty).Trim('/')));
+            return status == StatusCodes.Status200OK ? Results.NoContent() : Results.StatusCode(status);
         }
 
-        byte[] body = JsonSerializer.SerializeToUtf8Bytes(page);
+        byte[] body = resolution.ResponseBytes ?? JsonSerializer.SerializeToUtf8Bytes(page);
+        string etag = resolution.ResponseETag ?? HttpValidators.Tag(body);
         activity?.SetOutput(new { found = true });
-        if (HttpValidators.IsNotModified(http, HttpValidators.Tag(body), HttpValidators.RevalidatePrivate))
+        if (HttpValidators.IsNotModified(http, etag, HttpValidators.RevalidatePrivate))
         {
             return Results.StatusCode(StatusCodes.Status304NotModified);
         }
