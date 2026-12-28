@@ -1,7 +1,11 @@
 using System.Text;
+using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Desktop;
 using Diginsight.SmartDocs.Web.Metadata;
+using Diginsight.SmartDocs.Web.Shared.Sites;
+using Diginsight.SmartDocs.Web.Sites;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 internal static class MetadataRegressionChecks
@@ -25,6 +29,9 @@ internal static class MetadataRegressionChecks
               permissions: {Read: Read documentation, Write: Contribute}
               requires: [Read, authenticated]
               roles: {Reader: [Read], Contributor: [Read, Write]}
+            future-section:
+              nested: {enabled: true}
+              items: [one, two]
             """).Document ?? throw new InvalidOperationException("Combined canonical metadata must parse.");
         Assert(combined.Navigation.Label == "Example # literal" && combined.Navigation.Short == "null",
             "Quoted legacy literals survive conversion.");
@@ -35,6 +42,16 @@ internal static class MetadataRegressionChecks
             "Canonical policy retains case-insensitive requirements and grants.");
         Assert(combined.Navigation.Values?.Keys.All(key => !MetadataParser.IsReservedNavigationKey(key)) == true,
             "Policies and classification never enter navigation projections.");
+        Assert(combined.Navigation.Values?.ContainsKey("future-section") == false,
+            "A future top-level section is ignored and never projected.");
+        MetadataDocument folderFields = Parse("""
+            schema: smartdocs-metadata/v1
+            custom-value: old
+            futureItems: [one, two]
+            nav-label: Alias
+            """, false).Document ?? throw new InvalidOperationException("Unknown folder fields must be ignored.");
+        Assert(folderFields.Navigation.Label == "Alias" && folderFields.Navigation.Values?.Count == 1,
+            "Unknown folder fields are ignored while known fields still apply.");
         Assert(Parse("schema: smartdocs-metadata/v1\naccess: {}").Document?.Access is not null,
             "An explicit empty policy remains valid.");
         Assert(Parse("schema: smartdocs-metadata/v1\nnav-label: Alias", false).Document?.Navigation.Label == "Alias",
@@ -53,6 +70,43 @@ internal static class MetadataRegressionChecks
             "Root-only presentation remains separate from navigation.");
         Assert(MetadataSnapshotEnvelope.From(MetadataOutcome.Valid(withSpace), "test", 0).ToOutcome()
             .Document?.Space?.Title == "Local documentation", "Snapshots retain space presentation.");
+        Assert(Parse("schema: smartdocs-metadata/v1\nspace: {title: Future, future-field: y, future-map: {a: 1}}")
+            .Document?.Space?.Title == "Future", "Unknown presentation fields are ignored.");
+        MetadataDocument described = Parse("""
+            schema: smartdocs-metadata/v1
+            space:
+              id: " team.guides "
+              route-base: guides/
+              allow-gpt-bot: true
+              access: Authenticated
+              access-file-required: false
+              role-scope: " guides "
+              prerender: {enabled: true, write-back: false, min-source-bytes: 0, future: [1, 2]}
+              search: {enabled: false, client-enabled: true, immutable-file-system: false, future: {x: y}}
+            """).Document ?? throw new InvalidOperationException("Space identity metadata must parse.");
+        Assert(described.Space is { Id: "team.guides", RouteBase: "/guides", AllowGptBot: true, Access: "authenticated",
+            AccessFileRequired: false, RoleScope: "guides" }, "Space identity, mount and access fields are normalized.");
+        Assert(described.Space is
+            {
+                Prerender: { Enabled: true, WriteBack: false, MinSourceBytes: 0 },
+                Search: { Enabled: false, ClientEnabled: true, ImmutableFileSystem: false }
+            }, "Space overrides retain false and zero and ignore future fields.");
+        Assert(MetadataSnapshotEnvelope.From(MetadataOutcome.Valid(described), "test", 0).ToOutcome().Document?.Space
+            == described.Space, "Snapshots retain space identity, mount, access and feature overrides.");
+        Assert(Parse("schema: smartdocs-metadata/v1\nspace: {route-base: ''}").Document?.Space?.RouteBase == "/" &&
+            Parse("schema: smartdocs-metadata/v1\nspace: {route-base: /}").Document?.Space?.RouteBase == "/" &&
+            Parse("schema: smartdocs-metadata/v1\nspace: {route-base: null, access: ''}").Document?.Space is
+                { RouteBase: null, Access: "" },
+            "An empty route base claims the root, null leaves it unset, and an empty access is kept as empty.");
+        foreach (string invalid in new[] {
+            "space: {id: ''}", "space: {id: }", "space: {route-base: a/b}", "space: {route-base: _x}",
+            "space: {allow-gpt-bot: maybe}", "space: {access: admin}", "space: {role-scope: \"a\\x01\"}",
+            "space: {routeBase: x}", "space: {role_scope: x}", "space: {allowGptBot: true}", "space: {Id: x}",
+            "space: {prerender: true}", "space: {search: []}", "space: {search: {Enabled: true}}",
+            "space: {prerender: {min-source-bytes: -1}}", "space: {prerender: {min-source-bytes: 1.5}}",
+            "space: {prerender: {min-source-bytes: 9223372036854775808}}", "space: {prerender: {write-back: yes}}",
+            "space: {search: {client-enabled: maybe}}", "space: {search: {immutable-file-system: 1}}" })
+            Invalid($"schema: smartdocs-metadata/v1\n{invalid}", $"Malformed space settings must fail: {invalid}");
 
         foreach (string legacy in new[] {
             "", "# empty legacy file", "label: Old", "---\nlabel: Old\n---",
@@ -61,7 +115,13 @@ internal static class MetadataRegressionChecks
             Invalid(legacy, "Schema-less and retired formats must be rejected.");
         foreach (string invalid in new[] {
             "schema: smartdocs-metadata/v2", "schema: smartdocs-metadata/v1\n---",
-            "schema: smartdocs-metadata/v1\nLabel: Wrong", "schema: smartdocs-metadata/v1\ncustom-value: old",
+            "schema: smartdocs-metadata/v1\nLabel: Wrong", "schema: smartdocs-metadata/v1\nrequires: [authenticated]",
+            "schema: smartdocs-metadata/v1\nAccess: {}", "schema: smartdocs-metadata/v1\nrepository: {unexpected: true}",
+            "schema: smartdocs-metadata/v1\nSpace: {title: X}", "schema: smartdocs-metadata/v1\nspace: {Title: X}",
+            "schema: smartdocs-metadata/v1\nspace: {Source: Blob}",
+            "schema: smartdocs-metadata/v1\nspace: {file-system: {root-path: x}}",
+            "schema: smartdocs-metadata/v1\nspace: {access: {requires: [authenticated]}}",
+            "schema: smartdocs-metadata/v1\nspace: {access_file_required: false}",
             "schema: smartdocs-metadata/v1\nlabel: A\nnav-label: B",
             "schema: smartdocs-metadata/v1\nhidden: perhaps", "schema: smartdocs-metadata/v1\norder: .inf",
             "schema: smartdocs-metadata/v1\naccess: null",
@@ -104,6 +164,12 @@ internal static class MetadataRegressionChecks
                   title: Local guides
                   icon: "📚"
                   description: From disk
+                  icon-path: images/book.svg
+                  stylesheet-path: styles/books.css
+                  repository-url: https://example.org/books
+                  default-theme: cosmo
+                  future-presentation: ignored
+                future-section: {enabled: true}
                 """);
             WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
             {
@@ -111,6 +177,8 @@ internal static class MetadataRegressionChecks
             });
             DesktopViewer.FromArgs(["--desktop", root]).Configure(builder, NullLoggerFactory.Instance);
             Assert(builder.Configuration["Site:Title"] == "Local guides" &&
+                builder.Configuration["Site:Spaces:0:Id"] == "local" &&
+                builder.Configuration["Site:Spaces:0:RouteBase"] == "/" &&
                 builder.Configuration["Site:Spaces:0:Icon"] == "📚" &&
                 builder.Configuration["Site:Spaces:0:Description"] == "From disk",
                 "The local viewer applies root presentation to its site and space.");
@@ -130,8 +198,27 @@ internal static class MetadataRegressionChecks
             DesktopViewer.FromArgs(["--desktop", manifest]).Configure(multi, NullLoggerFactory.Instance);
             Assert(multi.Configuration["Site:Title"] == "Team library" &&
                 multi.Configuration["Site:Spaces:0:Title"] == "Local guides" &&
+                multi.Configuration["Site:Spaces:0:Icon"] == "📚" &&
+                multi.Configuration["Site:Spaces:0:Description"] == "From disk" &&
+                multi.Configuration["Site:Spaces:0:IconPath"] == "images/book.svg" &&
+                multi.Configuration["Site:Spaces:0:StylesheetPath"] == "styles/books.css" &&
+                multi.Configuration["Site:Spaces:0:RepositoryUrl"] == "https://example.org/books" &&
+                multi.Configuration["Site:Spaces:0:DefaultTheme"] == "cosmo" &&
                 multi.Configuration["Site:Spaces:0:RouteBase"] == "/guides",
                 "Root metadata overrides manifest presentation but not routing or site branding.");
+            string namedDirectory = Directory.CreateDirectory(Path.Combine(root, "demo.spaces")).FullName;
+            Assert(DesktopViewer.FromArgs(["--desktop", namedDirectory]) is not null, "A directory wins over its suffix.");
+            const string legacy = "version: 1\ntitle: Team\nspaces: [{id: guides, title: Guides, root: ., routeBase: /other}]";
+            await File.WriteAllTextAsync(manifest, legacy);
+            DesktopViewer.FromArgs(["--desktop", manifest]).Configure(multi, NullLoggerFactory.Instance);
+            Assert(multi.Configuration["Site:Spaces:0:RouteBase"] == "/other", "Version 1 honors explicit routes.");
+            await File.WriteAllTextAsync(manifest, legacy.Replace("id: guides", "id: example.guides"));
+            try
+            {
+                DesktopViewer.FromArgs(["--desktop", manifest]);
+                throw new InvalidOperationException("Version 1 must reject dotted IDs.");
+            }
+            catch (InvalidDataException) { }
             await File.WriteAllTextAsync(metadata, "schema: smartdocs-metadata/v1\nspace: {source: Blob}");
             try
             {
@@ -141,6 +228,14 @@ internal static class MetadataRegressionChecks
             catch (InvalidDataException) { }
             await File.WriteAllTextAsync(metadata, "schema: smartdocs-metadata/v1\nlabel: Navigation only");
             Assert((await MetadataTreeChecks.ValidateAsync(root, true)).Count != 0, "Required policy cannot be replaced by navigation.");
+            await File.WriteAllTextAsync(metadata, """
+                schema: smartdocs-metadata/v1
+                label: Navigation only
+                future:
+                  access: {requires: [authenticated]}
+                """);
+            Assert((await MetadataTreeChecks.ValidateAsync(root, true)).Count != 0,
+                "A policy inside an ignored section cannot satisfy a required policy.");
             Assert((await MetadataTreeChecks.ValidateAsync(root, false)).Count == 0, "Optional policy preserves its floor-only behavior.");
             string retired = Path.Combine(root, "access.metadata.yml");
             await File.WriteAllTextAsync(retired, "schema: 1\nrequires: [authenticated]");
@@ -158,10 +253,126 @@ internal static class MetadataRegressionChecks
             Directory.Delete(root, recursive: true);
         }
 
+        DesktopCollectionChecks.Run();
+        await SpaceCompositionChecksAsync();
         await MetadataProviderChecks.RunAsync();
         if (!metadataOnly) await PrerenderChecks.RunAsync();
         if (!metadataOnly) await NavigationRegressionChecks.RunAsync();
         Console.WriteLine("PASS: strict metadata parser, policy, tree and provider regression checks.");
+    }
+
+    private static async Task SpaceCompositionChecksAsync()
+    {
+        var parser = new MetadataParser();
+        MetadataOutcome Meta(string space) =>
+            parser.Parse(Encoding.UTF8.GetBytes($"schema: smartdocs-metadata/v1\nspace: {space}"), true);
+        List<SpaceOptions> Compose(Dictionary<string, string?> settings, Func<SpaceOptions, MetadataOutcome> read) =>
+            SpaceMetadataComposer.Compose(
+                new ConfigurationBuilder().AddInMemoryCollection(settings).Build().GetSection("Site:Spaces"),
+                (space, _) => Task.FromResult(read(space)), theme => theme == "cosmo", NullLogger.Instance);
+
+        int unreadableReads = 0;
+        var metadata = new Dictionary<string, MetadataOutcome>
+        {
+            ["a"] = Meta("{id: alpha, route-base: alpha, title: Alpha, access: authenticated, access-file-required: true, role-scope: alpha, allow-gpt-bot: true, default-theme: unknown}"),
+            ["b"] = Meta("{id: other, route-base: b, title: Meta, access: '', access-file-required: true, allow-gpt-bot: true, role-scope: meta}"),
+            ["c"] = MetadataOutcome.Missing,
+            ["d"] = Meta("{id: alpha, route-base: delta}"),
+            ["e"] = Meta("{id: epsilon, route-base: /}"),
+            ["g"] = Meta("{id: gamma, default-theme: cosmo}"),
+        };
+        List<SpaceOptions> spaces = Compose(new()
+        {
+            ["Site:Spaces:0:Blob:ContainerName"] = "a",
+            ["Site:Spaces:1:Blob:ContainerName"] = "b",
+            ["Site:Spaces:1:Id"] = "beta",
+            ["Site:Spaces:1:RouteBase"] = "",
+            ["Site:Spaces:1:Title"] = "Configured",
+            ["Site:Spaces:1:Access"] = "authenticated",
+            ["Site:Spaces:1:AccessFileRequired"] = "false",
+            ["Site:Spaces:1:AllowGptBot"] = "false",
+            ["Site:Spaces:2:Blob:ContainerName"] = "c",
+            ["Site:Spaces:3:Blob:ContainerName"] = "d",
+            ["Site:Spaces:4:Blob:ContainerName"] = "e",
+            ["Site:Spaces:5:Blob:ContainerName"] = "f",
+            ["Site:Spaces:5:Id"] = "zeta",
+            ["Site:Spaces:5:RouteBase"] = "/zeta",
+            ["Site:Spaces:6:Blob:ContainerName"] = "g",
+            ["Site:Spaces:6:RouteBase"] = "/gamma",
+        }, space => space.Blob.ContainerName == "f"
+            ? throw new IOException($"read {++unreadableReads}")
+            : metadata[space.Blob.ContainerName]);
+
+        Assert(string.Join(",", spaces.Select(static s => s.Id)) == "alpha,beta,zeta,gamma",
+            "Spaces without an id or with a colliding id or route from content are skipped; configured ones keep their order.");
+        Assert(spaces[0] is { RouteBase: "/alpha", Title: "Alpha", Access: "authenticated", AccessFileRequired: true,
+            RoleScope: "alpha", AllowGptBot: true, DefaultTheme: "" }, "Metadata fills everything configuration leaves out, except an unknown theme.");
+        Assert(spaces[1] is { RouteBase: "", Title: "Configured", Access: "authenticated", AccessFileRequired: true,
+            AllowGptBot: false, RoleScope: "meta" },
+            "Configured values win even when empty or false; access settings take the stricter value.");
+        Assert(spaces[2] is { RouteBase: "/zeta", Title: "" } && unreadableReads == 3,
+            "Unreadable metadata is retried, then a configured space mounts from configuration alone.");
+        Assert(spaces[3] is { RouteBase: "/gamma", DefaultTheme: "cosmo" }, "A configured route base wins over the default.");
+        new SpaceRegistry(spaces);
+
+        List<SpaceOptions> features = Compose(new()
+        {
+            ["Site:Spaces:0:Source"] = "FileSystem",
+            ["Site:Spaces:0:FileSystem:RootPath"] = "a",
+            ["Site:Spaces:1:Source"] = "FileSystem",
+            ["Site:Spaces:1:FileSystem:RootPath"] = "b",
+            ["Site:Spaces:1:Prerender:WriteBack"] = "false",
+            ["Site:Spaces:1:Prerender:MinSourceBytes"] = "0",
+            ["Site:Spaces:1:Search:ClientEnabled"] = "false",
+            ["Site:Spaces:1:Search:ImmutableFileSystem"] = "false",
+        }, s => s.FileSystem.RootPath == "a"
+            ? Meta("{id: a, route-base: a, prerender: {enabled: true, min-source-bytes: 123}, search: {enabled: false, immutable-file-system: true}}")
+            : Meta("{id: b, route-base: b, prerender: {enabled: true, write-back: true, min-source-bytes: 321}, search: {enabled: true, client-enabled: true, immutable-file-system: true}}"));
+        var site = new SiteOptions { Spaces = features, Prerender = { WriteBack = true }, Search = { Enabled = true } };
+        var policy = new PrerenderPolicy(site, new SpaceRegistry(features));
+        Assert(policy.For("a/index.md") is { Read: true, WriteBack: true, MinSourceBytes: 123 } &&
+            features[0].Search is { ImmutableFileSystem: true, ClientEnabled: null } &&
+            !SiteShellOptions.From(site).Spaces[0].SearchEnabled,
+            "Metadata overrides site defaults and omitted nested keys still inherit.");
+        Assert(policy.For("b/index.md") is { Read: true, WriteBack: false, MinSourceBytes: 0 } &&
+            features[1].Search is { Enabled: true, ClientEnabled: false, ImmutableFileSystem: false },
+            "Explicit configuration wins per leaf, including false and zero, without replacing sibling metadata.");
+
+        List<SpaceOptions> legacy = Compose(new()
+        {
+            ["Site:Spaces:0:Id"] = "one",
+            ["Site:Spaces:0:Blob:ContainerName"] = "one",
+            ["Site:Spaces:1:Id"] = "two",
+            ["Site:Spaces:1:Blob:ContainerName"] = "two",
+        }, _ => MetadataOutcome.Missing);
+        Assert(legacy.Count == 2, "Two configured spaces that both default to the root are both kept.");
+        try
+        {
+            new SpaceRegistry(legacy);
+            throw new IOException("The registry must still reject two configured root claims.");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("site root")) { }
+
+        string root = Path.Combine(Path.GetTempPath(), $"smartdocs-space-compose-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "metadata.yml"),
+                "schema: smartdocs-metadata/v1\nspace: {id: from.disk, route-base: disk}");
+            var read = SpaceMetadataComposer.CreateReader(Path.GetTempPath(), NullLoggerFactory.Instance);
+            MetadataOutcome fromDisk = await read(new SpaceOptions { Source = "FileSystem", FileSystem = { RootPath = root } }, default);
+            Assert(fromDisk.Document?.Space is { Id: "from.disk", RouteBase: "/disk" }, "The startup reader parses a FileSystem root.");
+            MetadataOutcome absent = await read(
+                new SpaceOptions { Source = "FileSystem", FileSystem = { RootPath = Path.Combine(root, "missing") } }, default);
+            Assert(absent.Status is MetadataStatus.Missing or MetadataStatus.Unreadable && absent.Document is null,
+                "A missing FileSystem root yields no metadata.");
+            Assert((await read(new SpaceOptions { Source = "Blob" }, default)).Status == MetadataStatus.Unreadable,
+                "A Blob space without a location is unreadable rather than throwing.");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     internal static void Assert(bool condition, string message)

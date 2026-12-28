@@ -148,10 +148,10 @@ internal static class NavigationRegressionChecks
             await cachedNav.GetChildrenAsync("docs", deadline.Token);
             Assert(nav.Reads == 1, "Lean mode must still cache requested navigation levels.");
             int pushes = groups.Pushes;
-            await notifier.NotifyAsync(["docs/article.md"]);
+            await notifier.NotifyAsync(["docs/article.md.tmp", "docs/article.md"]);
             await cachedNav.GetChildrenAsync("docs", deadline.Token);
-            Assert(nav.Reads == 2 && groups.Pushes == pushes + 1,
-                "A content edit must evict the cache and refresh readers without eagerly rebuilding it.");
+            Assert(nav.Reads == 2 && groups.Pushes == pushes && groups.Articles.SequenceEqual(["docs/article.md"]),
+                "An atomic Markdown save must evict the cache and refresh readers once without a document reload or eager rebuild.");
             pushes = groups.Pushes;
             await notifier.NotifyAsync(null);
             Assert(groups.Pushes == pushes + 1, "Whole-site invalidation must still notify visible readers.");
@@ -240,6 +240,14 @@ internal static class NavigationRegressionChecks
             FolderRecord guestRoot = await guest.GetFolderAsync("");
             Assert(guestRoot.ArticleCount == 7 && guestRoot.RootSpaceArticles is null,
                 "A guest receives only the mounted space's contribution to the site total, not the protected root-space count.");
+
+            var author = new RoleProviderChecks.AllFilesSource();
+            var local = new ReaderAccess(spaces, evaluator, requirements, folders, counts, NullLogger<ReaderAccess>.Instance, author);
+            await local.InitializeAsync(new DefaultHttpContext());
+            Assert((await local.GetFolderAsync("")).ArticleCount == 10 && !local.Roles.IsSignedIn &&
+                ActiveRoleSets.GroupOf(local.Roles) != ActiveRoleSets.GroupOf(guest.Roles) &&
+                ActiveRoleSets.GroupOf(local.Roles) != ActiveRoleSets.GroupOf(RoleSet.SignedIn([])),
+                "All files includes protected root counts and uses a distinct live group, not a signed-in identity.");
 
             var signedIn = new ReaderAccess(spaces, evaluator, requirements, folders, counts, NullLogger<ReaderAccess>.Instance);
             await signedIn.InitializeAsync(new DefaultHttpContext
@@ -444,6 +452,11 @@ internal static class NavigationRegressionChecks
                 "A second reader must not wait for an in-flight fingerprint.");
             await publisher.PublishChangeAsync("hidden/metadata.yml").WaitAsync(deadline.Token);
             Assert(groups.Pushes == 0, "A hidden-only change must neither wait for verification nor refresh this group.");
+            await publisher.PublishChangeAsync("hidden/secret.md").WaitAsync(deadline.Token);
+            await publisher.PublishChangeAsync("public/nested/page.md").WaitAsync(deadline.Token);
+            await publisher.PublishChangeAsync("public/image.png").WaitAsync(deadline.Token);
+            Assert(groups.Articles.SequenceEqual(["public/nested/page.md"]),
+                "A body-only edit notifies the visible group without leaking hidden keys or waiting for metrics.");
             invalidations.Invalidate(new ContentPathInvalidationRule("public/nested"));
             source.Release.TrySetResult();
             await groups.Refresh.WaitAsync(deadline.Token);
@@ -461,6 +474,8 @@ internal static class NavigationRegressionChecks
             var revoked = new Inbox();
             await publisher.SendCurrentCountsAsync(revoked, anonymous, deadline.Token).WaitAsync(deadline.Token);
             Assert(revoked.Visibility is { Length: 0 }, "A later connection must not receive the revoked space.");
+            await publisher.PublishChangeAsync("public/revoked.md").WaitAsync(deadline.Token);
+            Assert(groups.Articles.Count == 1, "A reader that lost visibility receives no article keys.");
 
             source.Policy = "schema: smartdocs-metadata/v1\naccess: {}";
             metadata.Invalidate(["public/metadata.yml"]);
@@ -582,6 +597,7 @@ internal static class NavigationRegressionChecks
     {
         private readonly Broadcast broadcast = new();
         public int Pushes => broadcast.Pushes;
+        public IReadOnlyList<string> Articles => broadcast.Articles;
         public Task Refresh => broadcast.Refresh.Task;
         public IHubClients Clients => broadcast;
         public IGroupManager Groups => throw new NotSupportedException();
@@ -589,10 +605,12 @@ internal static class NavigationRegressionChecks
         private sealed class Broadcast : IHubClients, IClientProxy
         {
             public int Pushes { get; private set; }
+            public List<string> Articles { get; } = [];
             public TaskCompletionSource Refresh { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public IClientProxy Group(string name) => this;
             public Task SendCoreAsync(string method, object?[] args, CancellationToken ct = default)
             {
+                if (method == NavHubContract.ArticleChanged && args is [string path]) Articles.Add(path);
                 if (method == NavHubContract.RefreshRequired)
                 {
                     Pushes++;

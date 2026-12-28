@@ -25,3 +25,9 @@ public interface IUserDelegatedRoleProviderModule : IRoleProviderModule
 {
     IReadOnlyList<string> GetDelegatedScopes(IConfiguration settings);
 }
+
+/// <summary>Acquires a reader token during role resolution for scopes declared by the module.</summary>
+public interface IDelegatedTokenSource
+{
+    Task<string> GetAccessTokenAsync(IReadOnlyCollection<string> scopes, CancellationToken cancellationToken);
+}

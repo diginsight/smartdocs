@@ -417,6 +417,11 @@ public sealed class SiteShellState
 /// One published documentation set. <see cref="Id"/> and <see cref="BlobOptions.ContainerName"/>
 /// are configured independently and are never derived from one another: identifiers read naturally
 /// with dots, container names must satisfy Azure's lowercase-and-hyphen rule.
+/// <para>
+/// In the web host, only the storage settings (<see cref="Source"/>, <see cref="Blob"/>,
+/// <see cref="FileSystem"/>) must be configured. Every other setting the deployment leaves out is
+/// filled at startup from the <c>space</c> block of the space's root <c>metadata.yml</c>.
+/// </para>
 /// </summary>
 public sealed class SpaceOptions
 {
@@ -464,14 +469,16 @@ public sealed class SpaceOptions
     /// readers whatever the space's repository declares. It adds to the space's access file and the
     /// site default, and never lifts either. Any other value stops the host at startup, because a
     /// floor naming a repository's permission could be satisfied by that repository's own mappings.
-    /// Set only by an environment overlay.
+    /// Set by an environment overlay or, when the overlay leaves it empty, by <c>space.access</c> in the
+    /// space's root <c>metadata.yml</c> (read at startup).
     /// </summary>
     public string Access { get; set; } = string.Empty;
 
     /// <summary>
     /// When true, the space is hidden unless a valid logical access policy is present. During
     /// compatibility migration that policy may come from the legacy access file; otherwise it is
-    /// the <c>access</c> section of root <c>metadata.yml</c>. Off by default.
+    /// the <c>access</c> section of root <c>metadata.yml</c>. Off by default; turned on by either the
+    /// deployment or <c>space.access-file-required</c> in root metadata.
     /// </summary>
     public bool AccessFileRequired { get; set; }
 

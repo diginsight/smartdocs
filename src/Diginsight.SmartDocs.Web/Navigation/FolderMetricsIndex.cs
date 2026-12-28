@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Diginsight.Diagnostics;
 using System.Text.Json.Serialization;
+using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 using Microsoft.Extensions.Logging;
@@ -35,7 +36,8 @@ public sealed class FolderMetricsIndex(
    IServiceProvider services,
    SpaceRegistry spaces,
    ILogger<FolderMetricsIndex> logger,
-   IConfiguration? configuration = null) : IDisposable
+   IConfiguration? configuration = null,
+   BlobRevisionCoordinator? revisions = null) : IDisposable
 {
    internal bool WarmupEnabled { get; } = configuration?.GetValue("Site:NavigationWarmupEnabled", true) ?? true;
 
@@ -84,9 +86,12 @@ public sealed class FolderMetricsIndex(
     public FolderMetrics? TryGet(string prefix)
     {
         prefix = Normalize(prefix);
-        return _cells.TryGetValue(prefix, out Cell? c) && c.Coverage != Coverage.None
-            ? new FolderMetrics(c.Count, c.Latest, c.Coverage)
-            : null;
+        if (!_cells.TryGetValue(prefix, out Cell? c)) return null;
+        string? version = null;
+        if (revisions?.TryImmutableVersion(prefix, out version) == false) return null;
+        if (version is not null)
+            return c.Published is { } published && published.Version == version ? published.Metrics : null;
+        return c.Published is null && c.Coverage != Coverage.None ? new FolderMetrics(c.Count, c.Latest, c.Coverage) : null;
     }
 
     /// <summary>
@@ -94,8 +99,17 @@ public sealed class FolderMetricsIndex(
     /// part of the root cell's value; a reader who doesn't see everything adds it to the cells of the
     /// mounted spaces they see.
     /// </summary>
-    public FolderMetrics? TryGetRootOwn() =>
-        _rootOwn is { Coverage: not Coverage.None } own ? new FolderMetrics(own.Count, own.Latest, own.Coverage) : null;
+    public FolderMetrics? TryGetRootOwn()
+    {
+        string? version = null;
+        if (revisions?.TryImmutableVersion("", out version) == false) return null;
+        RootOwnValue? value = _rootOwn;
+        if (version is not null)
+            value = _cells.TryGetValue("", out var root) && root.Published is { } published &&
+                published.Version == version ? published.Own : null;
+        else if (_cells.TryGetValue("", out var cell) && cell.Published is not null) return null;
+        return value is { Coverage: not Coverage.None } own ? new FolderMetrics(own.Count, own.Latest, own.Coverage) : null;
+    }
 
     /// <summary>Snapshot of every tracked folder — used by the diagnostics endpoint.</summary>
     public IReadOnlyDictionary<string, FolderCellView> Dump() =>
@@ -182,7 +196,11 @@ public sealed class FolderMetricsIndex(
         if (!WarmupEnabled) return;
         lock (_timerGate)
         {
-            _timer ??= new Timer(static state => _ = ((FolderMetricsIndex)state!).DrainAsync(), this, Timeout.Infinite, Timeout.Infinite);
+            if (_timer is null)
+            {
+                using var flow = ExecutionContext.IsFlowSuppressed() ? default : ExecutionContext.SuppressFlow();
+                _timer = new Timer(static state => _ = ((FolderMetricsIndex)state!).DrainAsync(), this, Timeout.Infinite, Timeout.Infinite);
+            }
             _timer.Change(DebounceWindow, Timeout.InfiniteTimeSpan);
         }
     }
@@ -192,7 +210,20 @@ public sealed class FolderMetricsIndex(
     /// Non-reentrant: a concurrent call waits, and anything that arrives mid-drain is picked up by
     /// the trailing re-schedule.
     /// </summary>
-    public Task<IReadOnlyList<string>> DrainAsync(CancellationToken ct = default) => DrainAsync(null, ct);
+    public async Task<IReadOnlyList<string>> DrainAsync(CancellationToken ct = default)
+    {
+        if (revisions is null) return await DrainAsync(null, ct);
+        try
+        {
+            var capture = await revisions.CaptureAsync("", ct);
+            return await revisions.RunPinnedAsync(capture, token => DrainAsync(null, token), ct);
+        }
+        catch (BlobPublicationUnavailableException ex)
+        {
+            logger.LogWarning(ex, "Skipping folder metrics until publication can be verified");
+            return [];
+        }
+    }
 
     private async Task<IReadOnlyList<string>> DrainAsync(Dictionary<string, DiscoveredLevel>? levels, CancellationToken ct)
     {
@@ -228,9 +259,10 @@ public sealed class FolderMetricsIndex(
                     ? discovered.Children : await Nav.GetChildrenAsync(prefix, ct);
                 (int count, DateTimeOffset? latest, Coverage coverage, RootOwnValue? own) = Fold(prefix, level);
 
-                bool ownMoved = own is not null && Supersedes(own.Coverage, _rootOwn.Coverage) && _rootOwn != own;
-
-                if (Supersedes(coverage, cell.Coverage) &&
+                string? version = revisions?.ImmutableVersion(prefix);
+                bool switched = cell.Published?.Version != version;
+                bool ownMoved = own is not null && (switched || Supersedes(own.Coverage, _rootOwn.Coverage) && _rootOwn != own);
+                if (switched || Supersedes(coverage, cell.Coverage) &&
                     (ownMoved || cell.Count != count || cell.Latest != latest || cell.Coverage != coverage))
                 {
                     if (ownMoved)
@@ -240,6 +272,8 @@ public sealed class FolderMetricsIndex(
                     cell.Count = count;
                     cell.Latest = latest;
                     cell.Coverage = coverage;
+                    cell.Published = version is null ? null :
+                        new PublishedMetrics(version, new FolderMetrics(count, latest, coverage), own);
                     changed.Add(prefix);
 
                     // Our value moved, so every ancestor's is now suspect. Deepest-first ordering
@@ -296,11 +330,18 @@ public sealed class FolderMetricsIndex(
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { root });
 
+        if (revisions is null) return await DiscoverPinnedAsync(root, ct, beforeLevel);
+        var capture = await revisions.CaptureAsync("", ct);
+        return await revisions.RunPinnedAsync(capture, token => DiscoverPinnedAsync(root, token, beforeLevel), ct);
+    }
+
+    private async Task<IReadOnlyCollection<string>> DiscoverPinnedAsync(string root, CancellationToken ct,
+        Func<CancellationToken, Task>? beforeLevel)
+    {
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var levels = new Dictionary<string, DiscoveredLevel>(StringComparer.OrdinalIgnoreCase);
         await WalkAsync(Normalize(root), NextStamp(), visited, levels, ct, beforeLevel);
         await DrainAsync(levels, ct);
-        activity?.SetOutput(new { visitedCount = visited.Count });
         return visited;
     }
 
@@ -348,15 +389,17 @@ public sealed class FolderMetricsIndex(
         {
             ScheduleDrain();
         }
-        else if (_cells.TryGetValue(prefix, out Cell? known) && !known.Discovered)
+        else if (_cells.TryGetValue(prefix, out Cell? known))
         {
             // A cell seeded from the snapshot becomes foldable once the crawl reaches it: folding it
             // earlier would build its level ahead of the crawl, which is how the first drain used to
             // build every other space's menus before discovering them.
-            known.Discovered = true;
-            if (IsFoldable(known))
+            if (known.Published?.Version != revisions?.ImmutableVersion(prefix))
+                InterlockedMax(ref known.Invalidated, stamp);
+            if (!known.Discovered)
             {
-                ScheduleDrain();
+                known.Discovered = true;
+                if (IsFoldable(known)) ScheduleDrain();
             }
         }
 
@@ -411,7 +454,7 @@ public sealed class FolderMetricsIndex(
                     continue;
                 }
 
-                if (sub.Coverage == Coverage.None)
+                if (sub.Coverage == Coverage.None || sub.Published?.Version != revisions?.ImmutableVersion(childPrefix))
                 {
                     allKnown = false;         // unknown child contributes NOTHING (not zero)
                     ownAllKnown &= !isOwn;
@@ -599,6 +642,7 @@ public sealed class FolderMetricsIndex(
 
     private sealed class Cell
     {
+        public volatile PublishedMetrics? Published;
         public int Count;
         public DateTimeOffset? Latest;
         public Coverage Coverage = Coverage.None;
@@ -612,6 +656,7 @@ public sealed class FolderMetricsIndex(
         public volatile bool Discovered = true;
     }
 
+    private sealed record PublishedMetrics(string Version, FolderMetrics Metrics, RootOwnValue? Own);
     private sealed record SnapshotEntry(int Count, DateTimeOffset? Latest, Coverage Coverage);
     private sealed record DiscoveredLevel(long Version, IReadOnlyList<NavChild> Children);
 

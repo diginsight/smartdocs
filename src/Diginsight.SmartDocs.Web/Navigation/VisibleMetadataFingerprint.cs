@@ -18,13 +18,14 @@ public sealed class VisibleMetadataFingerprint(
     MetadataInvalidationTracker invalidations,
     ContentFreshnessOptions freshness,
     TimeProvider clock,
-    ILogger<VisibleMetadataFingerprint> logger)
+    ILogger<VisibleMetadataFingerprint> logger,
+    BlobRevisionCoordinator? revisions = null)
 {
     private readonly HashSet<string> assetFolders =
         new(NavRules.AssetFolderNames.Concat(site.AssetFolders), StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
     // At most one successful comparison point per configured space, even during a new traversal.
-    private readonly ConcurrentDictionary<string, (long Generation, Fingerprint Result)> verified =
+    private readonly ConcurrentDictionary<string, (long Generation, string? Release, Fingerprint Result)> verified =
         new(StringComparer.OrdinalIgnoreCase);
 
     private TimeSpan MaxAge => freshness.Access < freshness.Structure ? freshness.Access : freshness.Structure;
@@ -38,7 +39,7 @@ public sealed class VisibleMetadataFingerprint(
     internal MetadataBaseline BaselineFor(SpaceOptions space, out bool needsReconciliation)
     {
         long generation = GenerationFor(space);
-        if (!verified.TryGetValue(space.Id, out var previous))
+        if (!verified.TryGetValue(space.Id, out var previous) || previous.Release != revisions?.CurrentManifest(space.Id))
         {
             needsReconciliation = true;
             return new MetadataBaseline(null, generation);
@@ -64,17 +65,19 @@ public sealed class VisibleMetadataFingerprint(
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id });
 
         string root = space.NormalizedRouteBase.Trim('/');
+        var capture = revisions is null ? null : await revisions.CaptureAsync(root, ct);
+        string? release = capture?.Snapshots.GetValueOrDefault(space.Id)?.ManifestSha256;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             long generation = GenerationFor(space);
             Entry entry = entries.AddOrUpdate(space.Id,
                 _ => NewEntry(),
-                (_, previous) => previous.Generation > generation ||
+                (_, previous) => previous.Release == release && (previous.Generation > generation ||
                     (previous.Generation == generation &&
                         (!previous.Value.IsValueCreated || !previous.Value.Value.IsCompleted ||
                          (previous.Value.Value.IsCompletedSuccessfully &&
-                          clock.GetElapsedTime(previous.Value.Value.Result.CompletedAt) < MaxAge)))
+                          clock.GetElapsedTime(previous.Value.Value.Result.CompletedAt) < MaxAge))))
                     ? previous : NewEntry());
 
             Fingerprint result;
@@ -104,25 +107,26 @@ public sealed class VisibleMetadataFingerprint(
             }
             else
             {
-                verified.AddOrUpdate(space.Id, (entry.Generation, result),
+                verified.AddOrUpdate(space.Id, (entry.Generation, entry.Release, result),
                     (_, prior) => prior.Generation > entry.Generation ||
                         (prior.Generation == entry.Generation && prior.Result.CompletedAt >= result.CompletedAt)
-                        ? prior : (entry.Generation, result));
+                        ? prior : (entry.Generation, entry.Release, result));
             }
             return result;
 
-            Entry NewEntry() => new(generation,
-                new Lazy<Task<Fingerprint>>(() => ComputeAsync(space, root)));
+            Entry NewEntry() => new(generation, release, new Lazy<Task<Fingerprint>>(() =>
+                capture is null ? ComputeAsync(space, root, default) :
+                    revisions!.RunPinnedAsync(capture, token => ComputeAsync(space, root, token), CancellationToken.None)));
         }
     }
 
-    private async Task<Fingerprint> ComputeAsync(SpaceOptions space, string root)
+    private async Task<Fingerprint> ComputeAsync(SpaceOptions space, string root, CancellationToken ct)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id, root });
 
         bool cacheable = true;
         var records = new List<string>();
-        Add(root, await metadata.GetForSpaceAsync(space.Id));
+        Add(root, await metadata.GetForSpaceAsync(space.Id, ct));
         var pending = new Queue<string>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         pending.Enqueue(root);
@@ -134,7 +138,7 @@ public sealed class VisibleMetadataFingerprint(
                 continue;
             }
 
-            IReadOnlyList<ChildEntry> children = await content.ListChildrenAsync(folder);
+            IReadOnlyList<ChildEntry> children = await content.ListChildrenAsync(folder, ct);
             foreach (ChildEntry child in children)
             {
                 if (child.IsFolder)
@@ -148,7 +152,7 @@ public sealed class VisibleMetadataFingerprint(
                 }
                 else if (folder != root && MetadataFiles.IsCanonicalKey(child.Name))
                 {
-                    Add(child.Path, await metadata.GetForMetadataKeyAsync(child.Path));
+                    Add(child.Path, await metadata.GetForMetadataKeyAsync(child.Path, ct));
                 }
             }
         }
@@ -170,9 +174,10 @@ public sealed class VisibleMetadataFingerprint(
 
     private sealed record Fingerprint(string Value, bool Cacheable, long CompletedAt);
 
-    private sealed class Entry(long generation, Lazy<Task<Fingerprint>> value)
+    private sealed class Entry(long generation, string? release, Lazy<Task<Fingerprint>> value)
     {
         public long Generation { get; } = generation;
+        public string? Release { get; } = release;
         public Lazy<Task<Fingerprint>> Value { get; } = value;
     }
 }

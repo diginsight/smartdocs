@@ -1,4 +1,5 @@
 @using Diginsight.SmartDocs.Web.Shared
+@using Diginsight.SmartDocs.Web.Shared.Navigation
 @using Diginsight.SmartDocs.Web.Shared.Sites
 @using Diginsight.SmartDocs.Web.Sites
 @using Microsoft.Extensions.Options
@@ -31,6 +32,11 @@
                 }
                 <span>@Site.Value.Title</span>
             </a>
+            @if (Desktop is { RbacEnabled: false })
+            {
+                <div class="topbar-spacer"></div>
+                <span class="desktop-access" title="Access rules are bypassed. Reopen with RBAC enabled to apply them.">All files</span>
+            }
         </header>
         <main class="route-status-main" aria-labelledby="status-heading">
             <section class="route-status-card">
@@ -76,7 +82,11 @@
                     <p class="route-status-help">Check the address, or return to the home page to find the documentation you're looking for.</p>
                 }
                 <nav class="route-status-actions" aria-label="Next steps">
-                    @if (StatusCode == 401)
+                    @if (Desktop is { IsSignedIn: false })
+                    {
+                        <button type="button" class="route-status-button primary" id="desktop-signin">Sign in</button>
+                    }
+                    else if (Desktop is null && StatusCode == 401)
                     {
                         <a class="route-status-button primary" href="@SignInUrl">Sign in with Microsoft</a>
                     }
@@ -92,14 +102,23 @@
                         <a class="route-status-button" href="@HomeUrl">Go to the home page</a>
                     }
                 </nav>
+                @if (Desktop is { IsSignedIn: false })
+                {
+                    <p id="desktop-signin-error" role="alert"></p>
+                }
             </section>
         </main>
     </div>
+    @if (Desktop is { IsSignedIn: false })
+    {
+        <script src="/js/desktop-signin.js"></script>
+    }
 </body>
 </html>
 
 @code {
     [Parameter] public int StatusCode { get; set; } = 404;
+    [Parameter] public DesktopReaderState? Desktop { get; set; }
     [Parameter] public bool SignInUnavailable { get; set; }
     [Parameter] public string SignInUrl { get; set; } = string.Empty;
     [Parameter] public string SignOutUrl { get; set; } = string.Empty;

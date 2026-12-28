@@ -17,12 +17,15 @@ using Diginsight.SmartDocs.Web.Shared;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Diginsight.SmartDocs.Web.Shared.Sites;
+using Diginsight.SmartDocs.Web.Sites;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 internal static class BlobReplicaChecks
@@ -42,13 +45,19 @@ internal static class BlobReplicaChecks
           roles: {Reader: []}
         """;
 
-    public static async Task RunAsync(Action<bool, string> assert, bool serve)
+    internal static string EmulatorConnection()
     {
         string connection = Environment.GetEnvironmentVariable("SMARTDOCS_TEST_BLOB_CONNECTION")
             ?? "UseDevelopmentStorage=true";
-        var storage = new BlobServiceClient(connection);
-        if (!storage.Uri.IsLoopback)
+        if (!new BlobServiceClient(connection).Uri.IsLoopback)
             throw new InvalidOperationException("Replica checks only write to a loopback Blob emulator.");
+        return connection;
+    }
+
+    public static async Task RunAsync(Action<bool, string> assert, bool serve)
+    {
+        string connection = EmulatorConnection();
+        var storage = new BlobServiceClient(connection);
         BlobContainerClient container = storage.GetBlobContainerClient("replica-check-" + Guid.NewGuid().ToString("N"));
         await container.CreateAsync();
         WebApplication? a = null;
@@ -218,7 +227,8 @@ internal static class BlobReplicaChecks
         }
     }
 
-    private static async Task<WebApplication> StartAsync(int port, string connection, string containerName, ReadCounter reads)
+    internal static async Task<WebApplication> StartAsync(int port, string connection, string containerName, ReadCounter reads,
+        string? controlName = null, Action<WebApplication>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", Args = [] });
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
@@ -232,20 +242,49 @@ internal static class BlobReplicaChecks
             options.SlidingExpiration = false;
         });
         services.AddSingleton(new SignInConfiguration(true));
-        var space = new SpaceOptions
+        bool paired = controlName is not null;
+        var blobOptions = new BlobClientOptions();
+        blobOptions.AddPolicy(reads, HttpPipelinePosition.PerCall);
+        using var config = new ConfigurationManager();
+        var startup = new Dictionary<SpaceOptions, string>();
+        void Configure(int index, string id, string route, string name)
         {
-            Id = "test", RouteBase = "/test", Source = "Blob", AccessFileRequired = true,
-            Blob = new() { AccountUri = "http://127.0.0.1:10000/devstoreaccount1", ContainerName = containerName },
+            var section = config.GetSection($"Spaces:{index}");
+            section["Id"] = id;
+            section["RouteBase"] = "/" + route;
+            section["Title"] = route == "test" ? "Protected space" : "Control space";
+            section["Source"] = "Blob";
+            section["AccessFileRequired"] = "true";
+            section["Blob:AccountUri"] = new BlobServiceClient(connection).Uri.AbsoluteUri;
+            section["Blob:ContainerName"] = name;
+        }
+        Configure(0, paired ? "a" : "test", "test", containerName);
+        if (controlName is not null)
+        {
+            Configure(1, "control", "control", controlName);
+            config["Spaces:0:Access"] = "authenticated";
+            config["Spaces:0:Search:Enabled"] = "true";
+            config["Spaces:0:Prerender:Enabled"] = "true";
+            config["Spaces:0:Prerender:WriteBack"] = "true";
+            builder.Configuration["Site:NavigationWarmupEnabled"] = "false";
+            services.AddSearch();
+        }
+        BlobContentSource Source(SpaceOptions s) => new(new BlobContainerClient(connection, s.Blob.ContainerName, blobOptions),
+            NullLogger<BlobContentSource>.Instance) { StartupSha256 = startup.GetValueOrDefault(s) };
+        var site = new SiteOptions
+        {
+            Spaces = SpaceMetadataComposer.Compose(config.GetSection("Spaces"),
+                (s, ct) => SpaceMetadataComposer.ReadBlobRootAsync(s, Source(s), new MetadataParser(), ct),
+                _ => true, NullLogger.Instance, startup),
         };
-        var site = new SiteOptions { Spaces = [space] };
         services.AddSingleton(site);
         services.AddSingleton<IOptions<SiteOptions>>(Options.Create(site));
         services.AddSingleton(new SpaceRegistry(site.Spaces));
-        var blobOptions = new BlobClientOptions();
-        blobOptions.AddPolicy(reads, HttpPipelinePosition.PerCall);
-        var physical = new BlobContentSource(new BlobContainerClient(connection, containerName, blobOptions),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<BlobContentSource>.Instance);
-        services.AddSingleton(new SpaceContentRegistry([new(space, physical, physical)]));
+        services.AddSingleton(new SpaceContentRegistry(site.Spaces.Select(s =>
+        {
+            var physical = Source(s);
+            return new SpaceContentAccess(s, physical, physical);
+        })));
         services.AddSingleton(TimeProvider.System);
         services.AddSmartCache(builder.Configuration, builder.Environment);
         services.AddParallelService(builder.Configuration);
@@ -255,29 +294,58 @@ internal static class BlobReplicaChecks
         services.AddSingleton<ContentMetadataProvider>();
         services.AddSingleton<SpaceMountedContentSource>();
         services.AddSingleton<IMarkdownRenderer, MarkdigMarkdownRenderer>();
+        services.AddSingleton<PrerenderPolicy>();
         services.AddSingleton(sp => new CachedContentSource(
             sp.GetRequiredService<SpaceMountedContentSource>(), sp.GetRequiredService<SpaceMountedContentSource>(),
             sp.GetRequiredService<ISmartCache>(), sp.GetRequiredService<MetadataInvalidationTracker>(),
             sp.GetRequiredService<ContentFreshnessOptions>(), sp.GetRequiredService<ContentMetadataProvider>(),
-            sp.GetRequiredService<IMarkdownRenderer>(), sp.GetRequiredService<ILogger<CachedContentSource>>()));
+            sp.GetRequiredService<IMarkdownRenderer>(), sp.GetRequiredService<ILogger<CachedContentSource>>(),
+            sp.GetRequiredService<PrerenderPolicy>(), reads));
         services.AddSingleton<IContentSource>(sp => sp.GetRequiredService<CachedContentSource>());
         services.AddSingleton<IContentLister>(sp => sp.GetRequiredService<CachedContentSource>());
         services.AddSingleton<AccessFileProvider>();
         services.AddSingleton(sp => new AccessRequirementResolver(sp.GetRequiredService<SpaceRegistry>(),
             sp.GetRequiredService<AccessFileProvider>(), site.Authorization, sp.GetRequiredService<ILogger<AccessRequirementResolver>>()));
         services.AddSingleton<SpaceVisibilityEvaluator>();
-        services.AddSingleton<INavBuilder, EmptyNav>();
         services.AddSingleton<FolderMetricsIndex>();
+        services.AddSingleton(sp => new DynamicNavBuilder(sp.GetRequiredService<IContentLister>(),
+            sp.GetRequiredService<FolderMetricsIndex>(), sp.GetRequiredService<IParallelService>(),
+            new Lazy<INavBuilder>(sp.GetRequiredService<INavBuilder>), sp.GetRequiredService<ILogger<DynamicNavBuilder>>(),
+            sp.GetRequiredService<SpaceRegistry>(), site.AssetFolders));
+        services.AddSingleton(sp => new CachedDynamicNavBuilder(sp.GetRequiredService<DynamicNavBuilder>(),
+            sp.GetRequiredService<ISmartCache>(), sp.GetRequiredService<IParallelService>(),
+            sp.GetRequiredService<ContentFreshnessOptions>(), sp.GetRequiredService<ILogger<CachedDynamicNavBuilder>>()));
+        services.AddSingleton<INavBuilder>(sp => sp.GetRequiredService<CachedDynamicNavBuilder>());
         services.AddSingleton<FolderRecordProvider>();
         services.AddSingleton<ReaderCountComposer>();
+        if (paired)
+        {
+            services.AddSignalR();
+            services.AddSingleton<ActiveRoleSets>();
+            services.AddSingleton<ForegroundRequestGate>();
+            services.AddSingleton<VisibleMetadataFingerprint>();
+            services.AddSingleton<NavChangePublisher>();
+            services.AddSingleton<INavigationWarmupQueue, NavigationWarmupService>();
+            services.AddSingleton<ContentChangeNotifier>();
+        }
         services.AddScoped<ReaderAccess>();
         services.AddSingleton<RenderedPageProvider>();
         services.AddScoped<IRenderedPageResolver, AuthorizingRenderedPageResolver>();
         WebApplication app = builder.Build();
+        if (paired) app.UseSearch();
         app.UseAuthentication();
         app.Use(async (http, next) =>
         {
             await http.RequestServices.GetRequiredService<ReaderAccess>().InitializeAsync(http);
+            if (paired)
+            {
+                http.Response.OnStarting(() =>
+                {
+                    if (http.RequestServices.GetRequiredService<BlobRevisionCoordinator>().CurrentManifest("a") is { } digest)
+                        http.Response.Headers["Fixture-Manifest"] = digest;
+                    return Task.CompletedTask;
+                });
+            }
             try { await next(http); }
             catch (BlobPublicationUnavailableException)
             {
@@ -294,7 +362,28 @@ internal static class BlobReplicaChecks
                 new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30) });
             return Results.Redirect("/");
         });
-        app.MapGet("/", () => Results.Content("""
+        if (paired)
+        {
+            app.MapNavEndpoints();
+            app.MapSearch();
+            app.MapGet("/_fixture/unassigned", async (HttpContext http) =>
+            {
+                await http.SignInAsync("fixture", new ClaimsPrincipal(new ClaimsIdentity("fixture")));
+                return Results.NoContent();
+            });
+            foreach (string route in new[] { "/", "/test", "/control" })
+            {
+                app.MapGet(route, async (HttpContext http, ReaderAccess reader, INavBuilder nav, CancellationToken ct) =>
+                {
+                    int status = await PageRouteGuard.GetStatusCodeAsync(http, http.Request.Path);
+                    if (status != StatusCodes.Status200OK) return Results.StatusCode(status);
+                    var visible = await reader.GetVisibleSpacesAsync(ct);
+                    var level = await reader.FilterLevelAsync(await nav.GetChildrenAsync(route.Trim('/'), ct), ct);
+                    return Results.Json(new { spaces = visible.Select(s => s.Id), items = level.Select(child => child.Text) });
+                });
+            }
+        }
+        else app.MapGet("/", () => Results.Content("""
             <!doctype html><html lang="en"><meta charset="utf-8"><title>Blob replica validation</title>
             <style>body{font:20px system-ui;margin:3rem;max-width:65rem}button,a{margin:1rem;padding:.5rem}pre{white-space:pre-wrap}</style>
             <h1>Blob replica validation</h1><p id="replica"></p>
@@ -310,21 +399,21 @@ internal static class BlobReplicaChecks
             read();
             </script></html>
             """, "text/html"));
+        configure?.Invoke(app);
         await app.StartAsync();
         return app;
     }
 
-    private sealed class EmptyNav : INavBuilder
-    {
-        public Task<IReadOnlyList<NavChild>> GetChildrenAsync(string prefix, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<NavChild>>([]);
-        public Task<IReadOnlyList<NavLeaf>> GetIndexAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<NavLeaf>>([]);
-    }
-
-    private sealed class ReadCounter : HttpPipelineSynchronousPolicy
+    internal sealed class ReadCounter : HttpPipelineSynchronousPolicy, IArtifactWriteBackScheduler
     {
         private readonly ConcurrentDictionary<string, int> counts = new();
+        private int writeBacks;
+        public int WriteBacks => writeBacks;
+        public bool TryEnqueue(Func<CancellationToken, Task> work)
+        {
+            Interlocked.Increment(ref writeBacks);
+            return false;
+        }
         public override void OnSendingRequest(HttpMessage message)
         {
             if (message.Request.Method != RequestMethod.Get) return;
@@ -334,6 +423,6 @@ internal static class BlobReplicaChecks
         public int MarkerReads => Count(StorageLayout.Current.MarkerBlob);
         public int ContentReads => counts.Where(pair => pair.Key != StorageLayout.Current.MarkerBlob).Sum(pair => pair.Value);
         public int Count(string key) => counts.GetValueOrDefault(key);
-        public void Reset() => counts.Clear();
+        public void Reset() { counts.Clear(); writeBacks = 0; }
     }
 }

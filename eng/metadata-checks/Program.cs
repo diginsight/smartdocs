@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Diginsight.SmartDocs.Web.Authorization;
+using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 
@@ -62,6 +63,12 @@ internal static class MetadataChecks
                 return 0;
             }
 
+            if (args is ["test-blob-recovery", "--releases", var packet])
+            {
+                await BlobReleaseReplicaChecks.RunAsync(packet);
+                return 0;
+            }
+
             if (args is ["test-blob-recovery"] or ["test-blob-recovery", "--serve"])
             {
                 await BlobReplicaChecks.RunAsync(Assert, args.Length == 2);
@@ -86,6 +93,11 @@ internal static class MetadataChecks
 
                 Console.WriteLine($"PASS: canonical metadata validated at '{Path.GetFullPath(file)}'.");
                 return 0;
+            }
+
+            if (args is ["describe-space", _, ..])
+            {
+                return await DescribeSpaceAsync(args[1..]);
             }
 
             if (args is ["test-metadata"])
@@ -113,7 +125,7 @@ internal static class MetadataChecks
                 return 0;
             }
 
-            Console.Error.WriteLine("Usage: MetadataChecks test | test-document-telemetry | measure-document-telemetry | test-authorization | test-login | test-navigation | test-blob-recovery [--serve] | test-metadata | test-prerender | test-search | measure-search <articles:1..100000> | validate-tree <content-root> [--require-access] | validate-file <metadata.yml> [--root]");
+            Console.Error.WriteLine("Usage: MetadataChecks test | test-document-telemetry | measure-document-telemetry | test-authorization | test-login | test-navigation | test-blob-recovery [--serve | --releases <packet.json>] | test-metadata | test-prerender | test-search | measure-search <articles:1..100000> | validate-tree <content-root> [--require-access] | validate-file <metadata.yml> [--root] | describe-space <metadata.yml>...");
             return 2;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
@@ -160,7 +172,9 @@ internal static class MetadataChecks
         Invalid("  label: A\n  label: B\n  schema: smartdocs-metadata/v1", true, "indented versioned duplicate before schema");
         Invalid("  label: A\n  label: B\n  access: {requires: [authenticated]}", true, "indented duplicate with structured legacy policy");
         Invalid("schema: smartdocs-metadata/v1\nhidden: perhaps", true, "invalid navigation value");
-        Invalid("schema: smartdocs-metadata/v1\nunknown: value", true, "unknown versioned key");
+        MetadataDocument? unknown = Parse("schema: smartdocs-metadata/v1\nunknown: value\nlabel: Kept").Document;
+        Assert(unknown?.Navigation.Values is { Count: 1 } unknownValues && unknownValues["label"] == "Kept", "unknown versioned key is ignored");
+        Invalid("schema: smartdocs-metadata/v1\nrequires: [authenticated]", true, "misplaced top-level policy key");
         Invalid("schema: smartdocs-metadata/v1\nLabel: wrong case", true, "versioned key casing");
         Invalid("access: {requires: [authenticated]}", true, "unversioned structured policy");
         Invalid("schema: smartdocs-metadata/v1\naccess: {}", false, "nested access");
@@ -177,6 +191,48 @@ internal static class MetadataChecks
             Parse(beyondHead).Document?.Access?.Requires.Contains("authenticated") == true, "policy after 8 KiB");
         Assert(Parser.Parse(new byte[MetadataParser.MaxBytes + 1], true).Status == MetadataStatus.Invalid, "oversized input");
         await ExistingMetadataIsValidAsync();
+        string describeRoot = Directory.CreateTempSubdirectory("smartdocs-describe-").FullName;
+        try
+        {
+            string describeFile = Path.Combine(describeRoot, MetadataParser.FileName);
+            await File.WriteAllTextAsync(describeFile, """
+                schema: smartdocs-metadata/v1
+                space:
+                  id: example.docs
+                  route-base: docs
+                  access-file-required: true
+                  prerender: {enabled: true, min-source-bytes: 4294967296}
+                  search: {enabled: false}
+                """);
+            string missingFile = Path.Combine(describeRoot, "absent", MetadataParser.FileName);
+            using var described = new StringWriter();
+            Assert(await DescribeSpaceAsync([describeFile], described) == 0, "describe-space accepts a valid root");
+            using JsonDocument describedJson = JsonDocument.Parse(described.ToString());
+            Assert(describedJson.RootElement.GetProperty("id").GetString() == "example.docs" &&
+                describedJson.RootElement.GetProperty("routeBase").GetString() == "/docs" &&
+                describedJson.RootElement.GetProperty("accessFileRequired").GetBoolean(), "describe-space reports id, normalized route and access requirement");
+            Assert(describedJson.RootElement.GetProperty("prerender").GetProperty("enabled").GetBoolean() &&
+                describedJson.RootElement.GetProperty("prerender").GetProperty("minSourceBytes").GetInt64() == 4294967296 &&
+                !describedJson.RootElement.GetProperty("search").GetProperty("enabled").GetBoolean(),
+                "describe-space reports publisher overrides without truncating the byte threshold");
+            using var batch = new StringWriter();
+            Assert(await DescribeSpaceAsync([missingFile, describeFile], batch) == 1, "describe-space fails a batch with a missing root");
+            string[] batchLines = batch.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            Assert(batchLines.Length == 2 &&
+                JsonDocument.Parse(batchLines[0]).RootElement.GetProperty("status").GetString() == "Missing" &&
+                JsonDocument.Parse(batchLines[1]).RootElement.GetProperty("id").GetString() == "example.docs",
+                "describe-space describes every file in argument order");
+            Assert(await ValidateTreeAsync(describeRoot, quiet: true) != 0, "space.access-file-required requires a root access policy");
+            await File.WriteAllTextAsync(describeFile, "schema: smartdocs-metadata/v1\nspace:\n  access-file-required: true\naccess: {requires: [authenticated]}\n");
+            Assert(await ValidateTreeAsync(describeRoot, quiet: true) == 0, "space.access-file-required is satisfied by a root access policy");
+            await File.WriteAllTextAsync(describeFile, "schema: smartdocs-metadata/v1\nspace:\n  source: Blob\n");
+            Assert(await DescribeSpaceAsync([describeFile], TextWriter.Null) == 1, "describe-space fails on an invalid root");
+        }
+        finally
+        {
+            Directory.Delete(describeRoot, recursive: true);
+        }
+
         Assert(await ValidateTreeAsync(Path.Combine(fixtures, "combined-root")) == 0, "valid tree");
         Assert(await ValidateTreeAsync(Path.Combine(fixtures, "invalid-alias"), quiet: true) != 0, "invalid alias tree");
         Assert(await ValidateTreeAsync(Path.Combine(fixtures, "invalid-policy"), quiet: true) != 0, "invalid policy tree");
@@ -245,6 +301,36 @@ internal static class MetadataChecks
             "documentation metadata inventory is not empty");
         IReadOnlyList<string> problems = await MetadataTreeChecks.ValidateAsync(root, requireAccess: false);
         Assert(problems.Count == 0, $"existing metadata is valid: {string.Join(" | ", problems)}");
+    }
+
+    // One JSON line per root metadata file, in argument order, for deployment scripts: the space each content
+    // root declares, as the host reads it at startup. A missing file is reported as Missing. Exit 0 only when
+    // every file is Valid; the lines are written either way.
+    internal static async Task<int> DescribeSpaceAsync(IReadOnlyList<string> paths, TextWriter? output = null)
+    {
+        bool allValid = true;
+        foreach (string path in paths)
+        {
+            byte[]? bytes = File.Exists(path) ? await File.ReadAllBytesAsync(path) : null;
+            MetadataOutcome outcome = bytes is null ? MetadataOutcome.Missing : Parser.Parse(bytes, isContentRoot: true);
+            SpacePresentation? space = outcome.Document?.Space;
+            allValid &= outcome.Status == MetadataStatus.Valid;
+            (output ?? Console.Out).WriteLine(JsonSerializer.Serialize(new
+            {
+                file = path,
+                status = outcome.Status.ToString(),
+                id = space?.Id,
+                routeBase = space?.RouteBase,
+                startupSha256 = BlobRelease.StartupDigest(space),
+                metadataSha256 = bytes is null ? null : BlobRelease.Digest(bytes),
+                accessFileRequired = space?.AccessFileRequired == true,
+                prerender = space?.Prerender,
+                search = space?.Search,
+                problem = outcome.Problem,
+            }, JsonSerializerOptions.Web));
+        }
+
+        return allValid ? 0 : 1;
     }
 
     private static async Task<int> ValidateTreeAsync(string path, bool quiet = false, bool requireAccess = false)

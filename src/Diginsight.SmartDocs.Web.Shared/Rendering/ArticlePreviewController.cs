@@ -9,19 +9,20 @@ namespace Diginsight.SmartDocs.Web.Shared.Rendering;
 public sealed class ArticlePreviewController : IDisposable
 {
     public static readonly TimeSpan CheckDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan FeedbackDelay = TimeSpan.FromMilliseconds(200);
 
     private readonly IArticleFetcher _fetcher;
-    private readonly ArticlePreviewCache _cache;
+    private readonly ArticlePreviewCache? _cache;
     private readonly TimeProvider _time;
     private ArticleSelection? _current;
     private bool _disposed;
 
-    public ArticlePreviewController(IArticleFetcher fetcher, ArticlePreviewCache cache, TimeProvider? time = null)
+    public ArticlePreviewController(IArticleFetcher fetcher, ArticlePreviewCache? cache, TimeProvider? time = null)
     {
         _fetcher = fetcher ?? throw new ArgumentNullException(nameof(fetcher));
-        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _cache = cache;
         _time = time ?? TimeProvider.System;
-        _cache.Invalidated += OnInvalidated;
+        if (_cache is not null) _cache.Invalidated += OnInvalidated;
     }
 
     /// <summary>
@@ -32,8 +33,17 @@ public sealed class ArticlePreviewController : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         string key = ArticlePreviewCache.Key(route);
-        bool saved = _cache.TryGet(key, out RenderedPage page, out string etag);
-        var selection = new ArticleSelection(route, key, saved ? page : null, saved ? etag : null);
+        return _cache is not null && _cache.TryGet(key, out RenderedPage page, out string etag)
+            ? TakeOwnership(new ArticleSelection(route, key, page, etag))
+            : TakeOwnership(new ArticleSelection(route, key, null, null));
+    }
+
+    /// <summary>Recheck the body still on screen, even if the corresponding preview was evicted.</summary>
+    public ArticleSelection Refresh(string? route, RenderedPage displayed, string? etag) =>
+        TakeOwnership(new ArticleSelection(route, ArticlePreviewCache.Key(route), displayed, etag));
+
+    private ArticleSelection TakeOwnership(ArticleSelection selection)
+    {
         Interlocked.Exchange(ref _current, selection)?.Cancel();
         return selection;
     }
@@ -56,11 +66,11 @@ public sealed class ArticlePreviewController : IDisposable
         selection.Token.ThrowIfCancellationRequested();
         if (result is { Status: ArticleFetchStatus.Page, Page: { } page })
         {
-            _cache.Admit(selection.Key, page, result.ETag);
+            _cache?.Admit(selection.Key, page, result.ETag);
         }
         else
         {
-            _cache.Remove(selection.Key);
+            _cache?.Remove(selection.Key);
         }
 
         return result;
@@ -71,7 +81,7 @@ public sealed class ArticlePreviewController : IDisposable
     /// <paramref name="immediate"/> or an invalidation of that route wakes it first.
     /// </summary>
     /// <exception cref="OperationCanceledException">The selection was superseded.</exception>
-    public async Task<ArticleCheckResult> CheckAsync(ArticleSelection selection, bool immediate = false)
+    public async Task<ArticleCheckResult> CheckAsync(ArticleSelection selection, bool immediate = false, Action? onSlow = null)
     {
         ArgumentNullException.ThrowIfNull(selection);
         if (selection.SavedPage is not { } saved)
@@ -90,7 +100,15 @@ public sealed class ArticlePreviewController : IDisposable
         ArticleFetchResult result;
         try
         {
-            result = await _fetcher.FetchAsync(selection.Route, selection.SavedETag, saved, selection.Token);
+            Task<ArticleFetchResult> fetch = _fetcher.FetchAsync(selection.Route, selection.SavedETag, saved, selection.Token);
+            if (onSlow is not null && !fetch.IsCompleted)
+            {
+                using var feedback = CancellationTokenSource.CreateLinkedTokenSource(selection.Token);
+                await Task.WhenAny(fetch, Task.Delay(FeedbackDelay, _time, feedback.Token));
+                feedback.Cancel();
+                if (!fetch.IsCompleted && IsCurrent(selection)) onSlow();
+            }
+            result = await fetch;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException
                                    or System.Text.Json.JsonException or InvalidOperationException)
@@ -104,28 +122,28 @@ public sealed class ArticlePreviewController : IDisposable
         switch (result.Status)
         {
             case ArticleFetchStatus.NoContent:
-                _cache.Remove(selection.Key);
+                _cache?.Remove(selection.Key);
                 return ArticleCheckResult.NoContent;
 
             case ArticleFetchStatus.HostEntry:
-                _cache.Remove(selection.Key);
+                _cache?.Remove(selection.Key);
                 return ArticleCheckResult.HostEntry;
         }
 
         if (result.Page is not { } page)
         {
-            _cache.Remove(selection.Key);
+            _cache?.Remove(selection.Key);
             return ArticleCheckResult.Failed(new InvalidOperationException("The article response carried no page."));
         }
 
         if (ArticlePreviewCache.IsStrong(result.ETag) && string.Equals(result.ETag, selection.SavedETag, StringComparison.Ordinal))
         {
-            _cache.Admit(selection.Key, saved, selection.SavedETag);
+            _cache?.Admit(selection.Key, saved, selection.SavedETag);
             return ArticleCheckResult.Unchanged(saved);
         }
 
-        _cache.Admit(selection.Key, page, result.ETag);
-        return ArticleCheckResult.Changed(page);
+        _cache?.Admit(selection.Key, page, result.ETag);
+        return ArticleCheckResult.Changed(page) with { ETag = result.ETag };
     }
 
     public void Dispose()
@@ -136,7 +154,7 @@ public sealed class ArticlePreviewController : IDisposable
         }
 
         _disposed = true;
-        _cache.Invalidated -= OnInvalidated;
+        if (_cache is not null) _cache.Invalidated -= OnInvalidated;
         Cancel();
     }
 
@@ -205,6 +223,8 @@ public enum ArticleCheckOutcome
 
 public sealed record ArticleCheckResult(ArticleCheckOutcome Outcome, RenderedPage? Page = null, Exception? Error = null)
 {
+    public string? ETag { get; init; }
+
     public static ArticleCheckResult NoContent { get; } = new(ArticleCheckOutcome.NoContent);
 
     public static ArticleCheckResult HostEntry { get; } = new(ArticleCheckOutcome.HostEntry);

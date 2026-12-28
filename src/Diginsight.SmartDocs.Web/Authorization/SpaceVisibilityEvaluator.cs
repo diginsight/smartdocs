@@ -53,7 +53,7 @@ public sealed class SpaceVisibilityEvaluator(
             roles,
             evaluated.ToImmutableDictionary(static v => v.Visibility.SpaceId, static v => v.Visibility, StringComparer.OrdinalIgnoreCase),
             outsidePermissions,
-            outsideRequirement.IsCoveredBy(outsidePermissions));
+            roles.Covers(outsideRequirement, outsidePermissions));
 
         activity?.SetOutput(new { visibleSpaceCount = visibility.VisibleSpaceIds.Count(), visibility.OutsideVisible });
         return visibility;
@@ -86,7 +86,7 @@ public sealed class SpaceVisibilityEvaluator(
         // changes between two reads can never pair one version's requirement with another's grants.
         SpaceAccessState state = await resolver.ResolveSpaceAsync(space.Id, cancellationToken);
         ImmutableSortedSet<string> permissions = PermissionsIn(state.File, roles.IsSignedIn, roles.RolesIn(space.RoleScope));
-        return (new SpaceVisibility(space.Id, state.Requirement, permissions, state.Requirement.IsCoveredBy(permissions)), state.File);
+        return (new SpaceVisibility(space.Id, state.Requirement, permissions, roles.Covers(state.Requirement, permissions)), state.File);
     }
 
     /// <summary>
@@ -97,7 +97,7 @@ public sealed class SpaceVisibilityEvaluator(
     /// </summary>
     private void WarnUnmappedRoles(RoleSet roles, (SpaceVisibility Visibility, AccessFile? File)[] evaluated)
     {
-        if (!roles.IsSignedIn)
+        if (!roles.IsSignedIn || !logger.IsEnabled(LogLevel.Warning))
         {
             return;
         }
@@ -180,11 +180,11 @@ public sealed record ReaderVisibility(
 
         if (requirement.SpaceId is null)
         {
-            return OutsideVisible && requirement.IsCoveredBy(OutsidePermissions);
+            return OutsideVisible && Roles.Covers(requirement, OutsidePermissions);
         }
 
         return Spaces.TryGetValue(requirement.SpaceId, out SpaceVisibility? space)
             && space.IsVisible
-            && requirement.IsCoveredBy(space.Permissions);
+            && Roles.Covers(requirement, space.Permissions);
     }
 }

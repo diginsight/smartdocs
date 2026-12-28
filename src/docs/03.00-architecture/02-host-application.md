@@ -9,13 +9,15 @@ source_sets:
   - settings-sources
   - pipeline-definition
   - authn-authz-surface
+  - transport-and-crypto
   - options-model
   - domain-model
+  - test-surface
 ---
 
 <!--
 verification_stamp:
-  generated: "2026-11-17"
+  generated: "2026-12-27"
   verified: "2026-11-17"
   gate_outcome: "pass-with-gaps"
   evidence:
@@ -29,7 +31,7 @@ verification_stamp:
       observed: "2026-08-18"
     - dossier: "_evidence/smartdocs-web/security.md"
       observed: "2026-10-28"
-  open_gaps: 1
+  open_gaps: 2
 -->
 
 # The host — Diginsight.SmartDocs.Web
@@ -78,6 +80,10 @@ The server checks the exact file selected by the shared rendered-page cache, fil
 The host references the neutral authorization contracts, not a provider implementation. With effective `Assembly` blank, the loader registers `EntraIdRoleProvider` and returns without adding the plugin ticket hook. Otherwise it loads the configured module from the running output's `plugins` tree and requires exactly one resolver registration. Path/type/registration failures stop startup. ^[code-105,code-106]
 
 The plugin hook runs after the previous ticket handler, clears previous global/scoped role claims, and resolves replacement roles under an enforced timeout. Failed resolution retains authentication without roles and caps the session at `DegradedSessionLifetime`. Successful results are filtered to valid roles/configured scopes. Resolution runs at sign-in, not on each request. ^[code-107] `SpaceVisibilityEvaluator` still derives permissions only from each space's own policy, using global roles plus matching `RoleScope` assignments. ^[code-108]
+
+> **Evidence gap — desktop and delegated plugins.** The dossier predates the [desktop reader implementation](../../Diginsight.SmartDocs.Web/Desktop/DesktopViewer.Access.cs). The preceding ticket and cookie flow describes hosted startup. Desktop starts signed out and offers sign-in on demand. By default it shows all valid local files, even after sign-in. Only `--rbacenabled true` loads a configured role plugin and filters by the reader's permissions. A failed lookup leaves the viewer signed out instead of issuing a degraded ticket. Successful sign-in reloads the page and reconnects live navigation.
+>
+> For a plugin that calls an API as the reader, declare the API scope through `IUserDelegatedRoleProviderModule`. Prefer the optional [IDelegatedTokenSource](../../Diginsight.SmartDocs.Authorization.Abstractions/IRoleProvider.cs), for example `await source.GetAccessTokenAsync([scope], cancellationToken)`. Hosted acquisition uses the current sign-in ticket. Desktop uses the public client's in-memory account. On an older hosted installation without the source, retain the existing `ITokenAcquisition` path with the ticket principal. Don't fall back after an acquisition failure. A plugin that depends on that hosted service needs updating before [desktop role resolution](../../../devops/client/README.md#choose-reader-access).
 
 ### Warm-up
 

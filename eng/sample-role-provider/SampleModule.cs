@@ -17,6 +17,24 @@ public sealed class SampleProvider : IRoleProvider
         Task.FromResult(new ResolvedRoles(new HashSet<string>(), [new("Reader", "repo-a")]));
 }
 
+public sealed class DelegatedModule : IUserDelegatedRoleProviderModule
+{
+    public IReadOnlyList<string> GetDelegatedScopes(IConfiguration settings) => ["fixture.read"];
+
+    public void Register(IServiceCollection services, IConfiguration settings) =>
+        services.AddSingleton<IRoleProvider, DelegatedProvider>();
+
+    private sealed class DelegatedProvider(IDelegatedTokenSource tokens) : IRoleProvider
+    {
+        public async Task<ResolvedRoles> ResolveAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+        {
+            if (await tokens.GetAccessTokenAsync(["fixture.read"], cancellationToken) != "synthetic")
+                throw new InvalidOperationException("Unexpected test token.");
+            return new ResolvedRoles(new HashSet<string> { "Editor" }, []);
+        }
+    }
+}
+
 public abstract class AbstractModule : IRoleProviderModule
 {
     public abstract void Register(IServiceCollection services, IConfiguration settings);

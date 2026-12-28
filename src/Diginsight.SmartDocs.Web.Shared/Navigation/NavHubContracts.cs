@@ -18,6 +18,9 @@ public static class NavHubContract
     /// <summary>Server→client: the changed folder plus each ancestor's new absolute aggregate.</summary>
     public const string MetadataChanged = "MetadataChanged";
 
+    /// <summary>Server→client: one mounted Markdown key in a space visible to this reader.</summary>
+    public const string ArticleChanged = "ArticleChanged";
+
     /// <summary>Server→client: all root sections' aggregates, sent once the startup warm-up finishes.</summary>
     public const string CountsReady = "CountsReady";
 

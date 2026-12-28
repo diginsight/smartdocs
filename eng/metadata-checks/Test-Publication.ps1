@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $directory = Join-Path ([IO.Path]::GetTempPath()) ('publication-check-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item $directory -ItemType Directory)
-$global:PublicationCliFixture = @{ Body = $null; ETag = 0; LoseRace = $false }
+$global:PublicationCliFixture = @{ Body = $null; ETag = 0; LoseRace = $false; Current = $false }
 $script:assertions = 0
 
 # Exercise the publication protocol without credentials or a cloud write. The Blob-backed reader
@@ -11,6 +11,10 @@ function az {
     function Value([string]$name) { $position = [array]::IndexOf($arguments, $name); if ($position -ge 0) { $arguments[$position + 1] } }
     $global:LASTEXITCODE = 0
     switch ($arguments[2]) {
+        'list' {
+            if ((Value '--prefix') -ne '.smartdocs/' -or (Value '--num-results') -ne 1) { throw 'Expected a current-layout check.' }
+            if ($global:PublicationCliFixture.Current) { '1' } else { '0' }
+        }
         'exists' { if ($global:PublicationCliFixture.Body) { 'true' } else { 'false' } }
         'download' {
             [IO.File]::WriteAllText((Value '--file'), $global:PublicationCliFixture.Body)
@@ -43,6 +47,17 @@ $scriptPath = Join-Path $PSScriptRoot '..\Publish-ContentRevision.ps1'
 $state = Join-Path $directory 'state.json'
 $common = @{ Account = 'fixture'; Container = 'fixture'; Publisher = 'run-one'; StateFile = $state }
 try {
+    $global:PublicationCliFixture.Current = $true
+    MustFail { & $scriptPath @common -Phase Begin } 'Legacy publication must not start over a current marker or remaining immutable data.'
+    Check ($global:PublicationCliFixture.ETag -eq 0) 'The legacy writer must not create a competing marker.'
+    $global:PublicationCliFixture.Current = $false
+    foreach ($body in '{"schema":2,"revision":"new","state":"ready"}', '{"schema":2,"schema":1,"revision":"new","state":"ready"}',
+        '{"schema":1,"renderRevision":"new","revision":"old","state":"ready"}') {
+        $global:PublicationCliFixture.Body = $body
+        MustFail { & $scriptPath @common -Phase Begin } 'Legacy publication must refuse newer or ambiguous markers.'
+        Check ($global:PublicationCliFixture.ETag -eq 0) 'A refused marker must not be changed.'
+    }
+    $global:PublicationCliFixture.Body = $null
     & $scriptPath @common -Phase Begin -Paths @('article.md')
     $first = $global:PublicationCliFixture.Body | ConvertFrom-Json
     Check ($first.state -eq 'publishing' -and $first.paths[0] -eq 'article.md') 'Begin must block reads before upload.'

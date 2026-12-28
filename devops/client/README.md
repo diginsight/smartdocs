@@ -6,10 +6,105 @@ SmartDocs Desktop opens live Markdown folders on Windows 11 using the same viewe
 
 Download `SmartDocs-Desktop-<version>-win-x64-Setup.exe` from [GitHub Releases](https://github.com/diginsight/smartdocs/releases) when a desktop release is available. Releases are signed with a **self-signed** Diginsight certificate: this allows independent integrity checks against the published public certificate, but Windows does not trust this publisher by default. Expect an unknown-publisher or SmartScreen warning; don't treat this signature as a publicly trusted code-signing certificate. The installer is per-user. It includes .NET; it uses the installed Microsoft Edge browser in an app window.
 
-- **One folder:** Right-click a folder, select **Show more options**, then **Open in SmartDocs**. SmartDocs opens `index.md` or a README if present; otherwise it lists the folder's documents.
-- **Several folders:** Save the following YAML as `team.smartdocs-spaces`. Right-click the file and choose **Open in SmartDocs**; you can also double-click it if SmartDocs is its default app. The manifest's extension is `.smartdocs-spaces`, not `.yml`, so installing SmartDocs doesn't change how Windows opens other YAML files.
+- **One folder:** Right-click the folder, select **Show more options**, then **Open in SmartDocs**. Without a default collection, SmartDocs opens the folder at `/` as `local`. It shows `index.md`, a README, or a document listing.
+- **A collection:** Save the YAML below as `team.spaces` or `team.smartdocs-spaces`. Both extensions use exactly the same format. Use **Open in SmartDocs** or **Open with**. Double-click uses your Windows default for that extension. Choose it under **Settings > Apps > Default apps**. The installer doesn't claim `.spaces` or ordinary YAML files. It registers the legacy default only if unassociated.
+- **A folder that opens a collection:** Put one `default.spaces` or `default.smartdocs-spaces` directly in the folder. Opening the folder then opens that file instead, without adding the parent as another space. The alternate spellings `defaut.spaces` and `defaut.smartdocs-spaces` also work. Matching ignores case.
 
-The installer gives both Explorer commands and `.smartdocs-spaces` files the blue document icon. The viewer launches Edge with a temporary isolated profile and disables browser-data sync for that launch; it doesn't change your normal Edge profile or device policies. If an already-installed preview shows an Edge sync-consent popup, dismiss it and install a rebuilt preview to pick up the new launch option.
+Before opening an unfamiliar folder, inspect its default file: `..` and absolute paths can select folders outside it. SmartDocs doesn't search parents or descendants, expand defaults inside entries (even `root: .`), or choose between conflicting files. An unreadable, invalid, or ambiguous default stops the launch. Open a specific file to bypass discovery. Rename the only default to `team.spaces` and reopen the folder to restore single-folder behavior.
+
+You can also run the viewer directly from the installation directory:
+
+```powershell
+.\Diginsight.SmartDocs.Web.exe --desktop "D:\Team notes"
+.\Diginsight.SmartDocs.Web.exe --desktop "D:\Team notes\team.spaces"
+```
+
+Edge runs in an isolated temporary profile with sync disabled. Closing the viewer stops its local host.
+
+When you save the open Markdown file, the connected viewer updates it automatically. It keeps your passage in view and restores the caret or selection when it can identify the same text. If you don't see an edit, refresh the page. Reopen the collection after changing its membership, order or space settings.
+
+## Choose reader access
+
+**Desktop filtering is a preview, not a lock.** Anyone who can read the files can open them in another editor. If a reader must not see the source, keep it on a protected server.
+
+**Sign in** is available in both views. The viewer starts signed out, without prompting. Choose whether to apply role-based access control (RBAC) before the folder or collection path:
+
+| Filtering | Launch from the installation directory | What you see |
+|---|---|---|
+| Off (default) | `.\Diginsight.SmartDocs.Web.exe --desktop --rbacenabled $false "D:\Team notes"` | The **All files** badge means you can see all valid local files before and after sign-in. No role plugin loads. |
+| On | `.\Diginsight.SmartDocs.Web.exe --desktop --rbacenabled $true "D:\Team notes\team.spaces"` | No access badge. You see public content before sign-in. After sign-in, the viewer uses your app roles or the configured plugin's replacement roles. |
+
+Omitting `--rbacenabled` is the same as passing `$false`. Outside PowerShell, use `true` or `false`. In Explorer, use **Show more options** > **Open in SmartDocs** for authoring or **Open in SmartDocs (RBAC enabled)** for the filtered preview. Both commands work with folders and both collection extensions. The extra command doesn't change double-click behavior.
+
+Select **Sign in** in the header or on a protected page. Sign-in uses the system browser and reloads the current page on success. Missing registration settings, cancellation, or a failed role lookup leave visibility unchanged. Reopen to change filtering, switch accounts, refresh roles, or pick up new settings. The viewer keeps tokens in memory. Closing it doesn't sign you out of your system browser.
+
+To enable sign-in, [configure a desktop public client](../../src/docs/06.00-reference/01-configuration-settings.md#desktop-sign-in) in the installed settings. Set `Desktop:SignIn:Scopes` explicitly so sign-in also works with RBAC off. For a hosted preview, match the site's access rules, assignments, and role scopes. Package any required plugin under `plugins`. A missing configured plugin stops an RBAC-enabled launch rather than silently using token roles.
+
+Direct folders and both collection versions read the top-level `access` policy plus `space.access`, `space.access-file-required`, and `space.role-scope`. Neither metadata nor a collection can switch RBAC on or off. Bypassing permissions doesn't repair invalid policy, supply a missing required policy, enable writes, or follow junctions.
+
+## Version 2: start with folders
+
+For example, save this beside two folders named `guides` and `notes`. Neither needs `metadata.yml`:
+
+```yaml
+version: 2
+spaces:
+  - root: guides
+  - root: notes
+```
+
+Without metadata, `team.spaces` shows **team** at `/`, with links to `/guides` and `/notes`. Set a collection `title` to replace the filename. Save one UTF-8 YAML document of at most 64 KiB with 1–32 entries. Each `root` is relative to the file or a fully qualified local drive path. Use separate, non-nested directories. Network and device paths, drive roots, symbolic links and junctions aren't supported.
+
+### Mix folder settings, overrides and complete definitions
+
+Here `guides` supplies its own settings, `notes` gets a local title and search override, and the read-only `vendor\manual` needs no metadata. The third entry shows all 19 supported settings. You can also use it alone.
+
+```yaml
+version: 2
+title: Team library
+spaces:
+  - root: guides
+  - root: notes
+    title: Local changes
+    search: {enabled: false}
+  - root: 'vendor\manual'
+    id: example.manual
+    routeBase: /manual
+    title: Equipment manual
+    icon: "📘"
+    iconPath: images/logo.svg
+    stylesheetPath: styles/manual.css
+    description: Installation and maintenance instructions.
+    repositoryUrl: https://example.org/manual
+    defaultTheme: cosmo
+    allowGptBot: false
+    access: ""
+    accessFileRequired: false
+    roleScope: manuals
+    search: {enabled: true, clientEnabled: false, immutableFileSystem: false}
+    prerender: {enabled: false, writeBack: false, minSourceBytes: 0}
+```
+
+An entry overrides individual [root metadata settings](../../src/docs/06.00-reference/08-unified-metadata-contract.md#space-identity-and-presentation). Omit a field to inherit it. For example, this `guides\metadata.yml` makes the first entry **Product guides** at `/product`:
+
+```yaml
+schema: smartdocs-metadata/v1
+space:
+  id: example.product
+  route-base: /product
+  title: Product guides
+  search: {client-enabled: false}
+```
+
+- **Identity and routing:** `id` defaults to `space.id`, then a unique folder name, then `space-<position>` (two unnamed `docs` folders get `space-1` and `space-2`). Use ASCII letters, digits, `.`, `-` or `_`, starting with a letter or digit. Set a stable `id` before reordering. `routeBase` defaults to `space.route-base`, then `/<id>`. Use a single segment such as `/manual`. Only a single entry may explicitly mount at `/`; with multiple entries, an inherited `/` becomes `/<id>`. Give duplicate checkouts distinct IDs **and** routes, compared without case.
+- **Display:** `title` defaults to the root title, then the folder name. Use `iconPath: ""` to clear an inherited image. Image and CSS paths are relative to the content root, not the collection. Only the selected local stylesheet is served as CSS. Use a built-in theme and an HTTP(S) repository URL. External media remain blocked; Mermaid uses the bundled script.
+- **Access:** The folder and entry can each require authentication or a policy file. Neither can relax the other. Conflicting role scopes stop the launch. With RBAC on, a fully restricted collection shows **Sign in to continue** before sign-in. Invalid or unreadable metadata stops a version 2 launch even with a complete entry.
+- **Search and storage:** `search.enabled: false` excludes a space. `clientEnabled: false` keeps searches on the local host; otherwise eligible public content may use browser search. Nested settings inherit independently. Explicit `false` and `0` count. Desktop watches live folders and disables immutable snapshots, stored renders, write-back and crawler opt-in even when requested.
+- **Editing the collection:** Use `x-category: reference` for inert entry annotations. Don't add provider settings, credentials, permissions, YAML aliases, explicit tags or unknown options. A new required behavior needs a new format version.
+
+## Version 1 and rollback
+
+Keep an original `team.smartdocs-spaces` for older viewers. Both extensions accept version 1 in the new reader:
 
 ```yaml
 version: 1
@@ -25,19 +120,9 @@ spaces:
     description: Changes by version
 ```
 
-Paths are relative to the manifest's directory; absolute paths to local folders also work. Space IDs and routes must be unique. If `routeBase` is omitted, the ID supplies it (`guides` becomes `/guides`). The viewer watches the selected folders; refresh an open article to pick up saved edits. Reopen the manifest to change which folders are mounted. The viewer doesn't write to the source folders or bypass their SmartDocs access rules.
-Each folder can set its own display properties in its root `metadata.yml`:
+Version 1 requires a collection title plus `id`, `title` and `root` for every entry. IDs and route segments use `[a-z0-9][a-z0-9-]{0,62}`. The file owns the IDs, routes and branding; missing routes default to `/<id>`. The folder wins for display settings. As with a folder opened without a default, the viewer filters by root policy only with RBAC on.
 
-```yaml
-schema: smartdocs-metadata/v1
-space:
-  title: Project guides
-  icon: "📚"
-  description: Guides for the project.
-  repository-url: https://github.com/example/project
-```
-
-The folder's `space:` values override the corresponding display values in a `.smartdocs-spaces` manifest; the manifest still defines each space's `id`, `routeBase`, and `root`. You can also set `icon-path`, `stylesheet-path`, and `default-theme` in `space:`. Keep `access` in the root metadata for reader permissions; display fields don't change access. A single-folder viewer uses the folder name as its site title when `space.title` is absent. Mermaid diagrams render from a bundled local script without a CDN connection; external media URLs remain unavailable in desktop mode.
+Upgrade the reader first. Convert a **copy** to version 2, keep explicit IDs and routes, and omit duplicate display values where the folder should still win. Compare titles, routes, visibility and search before switching. To roll back, reinstall the earlier viewer and open the original version 1 `.smartdocs-spaces` file. Changing the extension doesn't convert a version 2 file.
 
 ## Build and release
 

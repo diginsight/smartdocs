@@ -384,6 +384,60 @@ window.appUi = {
     });
 })();
 
+// CSS :only-child ignores text nodes, so it also matches icons in the middle of a sentence.
+// Enhance the rendered HTML rather than changing the stored Markdown render format.
+(function () {
+    function hasProse(block) {
+        return Array.from(block.childNodes).some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+    }
+
+    function prepareScreenshots() {
+        const article = document.querySelector('article[data-document-route]');
+        if (!article) return;
+
+        const candidates = article.querySelectorAll(
+            'p > img:only-child, p > a:only-child > img:only-child, td > img, td > a > img:only-child');
+        for (const image of candidates) {
+            const link = image.parentElement.matches('a') ? image.parentElement : null;
+            const block = (link || image).parentElement;
+            if (block.classList.contains('screenshot') || hasProse(block) || (link && hasProse(link))) continue;
+            if (!/^https?:\/\/[^?#]+\.(?:png|jpe?g|gif|webp|avif|bmp)(?:[?#]|$)/i.test(image.src)) continue;
+
+            let caption;
+            if (block.matches('td')) {
+                // A flow cell can include a fragment target, line breaks and an italic caption.
+                if (Array.from(block.children).some(el => el !== (link || image) && !el.matches('a[id]:empty, br, em'))) continue;
+                caption = block.querySelector(':scope > em');
+            } else {
+                const next = block.nextElementSibling;
+                if (next?.matches('p') && next.querySelector(':scope > em:only-child') && !hasProse(next)) caption = next;
+            }
+
+            block.classList.add('screenshot');
+            caption?.classList.add('screenshot-caption');
+            if (!link) {
+                const full = document.createElement('a');
+                full.href = image.src;
+                full.target = '_blank';
+                full.rel = 'noopener';
+                full.className = 'full-size';
+                full.title = 'Open full-size image in a new tab';
+                full.setAttribute('aria-label', image.alt ? `${full.title}: ${image.alt}` : full.title);
+                image.replaceWith(full);
+                full.append(image);
+            } else if (link.href === image.src && !link.hasAttribute('download')) {
+                link.classList.add('full-size');
+            }
+        }
+    }
+
+    prepareScreenshots();
+    appUi.renderArticle = function () {
+        prepareScreenshots();
+        appUi.renderMermaid();
+    };
+})();
+
 // ---------------------------------------------------------------------------
 // Mermaid diagrams. The Markdown renderer emits ```mermaid fences as
 // <pre class="mermaid">…source…</pre>; here we lazily import the local bundle
@@ -524,15 +578,20 @@ window.appUi = {
     var cancelWatch = null;
 
     function honour(id, budgetMs) {
+        cancelCorrection();
         var done = false;
+        var timer;
         var destination = location.href;
         var deadline = Date.now() + budgetMs;
         var revealed = false;
         function stop() {
             done = true;
+            clearTimeout(timer);
+            if (cancelWatch === stop) cancelWatch = null;
             window.removeEventListener('wheel', stop);
             window.removeEventListener('keydown', stop);
             window.removeEventListener('touchstart', stop);
+            window.removeEventListener('pointerdown', stop);
         }
 
         // Only one section can be the destination: without this, clicking a second entry while the
@@ -547,12 +606,13 @@ window.appUi = {
             var target = find(id);
             if (target && (!revealed || !settled(target))) { reveal(target, false); revealed = true; }
 
-            if (Date.now() > deadline) { stop(); } else { setTimeout(tick, 120); }
+            if (Date.now() > deadline) { stop(); } else { timer = setTimeout(tick, 120); }
         }
 
         window.addEventListener('wheel', stop, { passive: true, once: true });
         window.addEventListener('keydown', stop, { once: true });
         window.addEventListener('touchstart', stop, { passive: true, once: true });
+        window.addEventListener('pointerdown', stop, { once: true });
 
         tick();
     }
@@ -567,17 +627,283 @@ window.appUi = {
             else if (cancelWatch) cancelWatch();
         }
     }
-    appUi.articleFragmentRendered = function () { followCurrent(false); };
+    // The browser changes the URL before Blazor releases the outgoing article. Keep its entry key
+    // with the rendered visit, never with the current URL. History holds values only, not DOM nodes.
+    const visits = new Map();
+    const headings = 'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]';
+    const blocks = 'h1,h2,h3,h4,h5,h6,p,li,tr,pre';
+    const entryKey = () => window.navigation?.currentEntry?.key;
+    const prefix = el => el.textContent.trim().replace(/\s+/g, ' ').slice(0, 80);
+    let visit, traversal;
 
-    // A saved copy replaces the previous article in place, without the loading placeholder that
-    // collapses the scroller, so a newly selected route has to be put back at the top explicitly.
-    appUi.articleShownFromCache = function () {
-        if (location.hash.length > 1) { followCurrent(false); return; }
-        var article = currentArticle();
-        var box = article && scrollerOf(article);
-        (box || document.scrollingElement || document.documentElement).scrollTop = 0;
+    function describe(article, el) {
+        const before = [];
+        for (const heading of article.querySelectorAll(headings)) {
+            if (!(heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+            before.push(heading.id);
+        }
+        return { id: el.id, type: el.localName, text: prefix(el), before: before.reverse() };
+    }
+
+    function uniqueId(article, id) {
+        if (!id) return null;
+        const matches = article.querySelectorAll('#' + CSS.escape(id));
+        return matches.length === 1 ? matches[0] : null;
+    }
+
+    function inSection(article, mark) {
+        const result = [];
+        let section;
+        for (const el of article.querySelectorAll(headings + ',' + mark.type)) {
+            if (section === mark.before[0] && el.localName === mark.type) result.push(el);
+            if (el.matches(headings)) section = el.id;
+        }
+        return result;
+    }
+
+    function resolve(article, mark) {
+        const byId = uniqueId(article, mark.id);
+        if (byId?.localName === mark.type) return byId;
+        const matches = inSection(article, mark).filter(el => prefix(el) === mark.text);
+        return matches.length === 1 ? matches[0] : null;
+    }
+
+    function capture({ article, box }) {
+        const max = box.scrollHeight - box.clientHeight;
+        if (max <= 0 || box.scrollTop <= 0 || !box.clientHeight) return { progress: 0 };
+        const rect = box.getBoundingClientRect();
+        const y = rect.top + box.clientHeight * 0.15;
+        let el = document.elementFromPoint(rect.left + box.clientWidth / 2, y)?.closest(blocks);
+        if (!el || !article.contains(el)) {
+            // Whitespace between blocks: choose the next visible one, preferring a nested block.
+            el = null;
+            for (const candidate of article.querySelectorAll(blocks)) {
+                if (el && !el.contains(candidate)) break;
+                const bounds = candidate.getBoundingClientRect();
+                if (bounds.top >= rect.bottom) break;
+                if (bounds.bottom > y && bounds.height) el = candidate;
+            }
+        }
+        const point = { progress: box.scrollTop / max };
+        if (el) {
+            point.mark = describe(article, el);
+            point.offset = (el.getBoundingClientRect().top - rect.top) / box.clientHeight;
+        }
+        return point;
+    }
+
+    function align({ article, box }, point) {
+        const mark = point.mark;
+        let target = mark && resolve(article, mark);
+        const offset = target ? point.offset * box.clientHeight : 0;
+        if (mark && !target) {
+            for (const id of mark.before) {
+                const heading = uniqueId(article, id);
+                if (heading?.matches(headings)) { target = heading; break; }
+            }
+        }
+        const max = Math.max(0, box.scrollHeight - box.clientHeight);
+        const top = target
+            ? box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - offset
+            : point.progress * max;
+        box.scrollTop = Math.max(0, Math.min(max, top));
+    }
+
+    // Endpoints use text offsets across inline markup. Short surrounding quotes distinguish a
+    // surviving caret from the same numeric offset in unrelated replacement text.
+    function endpoint(article, node, offset) {
+        const el = (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).closest(blocks);
+        if (!el || !article.contains(el)) return null;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.setEnd(node, offset);
+        const index = range.toString().length;
+        const text = el.textContent;
+        return {
+            mark: describe(article, el),
+            left: text.slice(Math.max(0, index - 32), index), right: text.slice(index, index + 32)
+        };
+    }
+
+    function findQuote(candidates, quote, offset) {
+        if (!quote) return null;
+        let found;
+        for (const el of candidates) {
+            const text = el.textContent;
+            const start = text.indexOf(quote);
+            if (start < 0) continue;
+            if (found || start !== text.lastIndexOf(quote)) return null;
+            let remaining = start + offset;
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (remaining <= node.length) {
+                    found = [node, remaining];
+                    break;
+                }
+                remaining -= node.length;
+            }
+        }
+        return found;
+    }
+
+    function locate(article, saved, selected, start) {
+        const match = resolve(article, saved.mark);
+        const candidates = match ? [match] : inSection(article, saved.mark);
+        const exact = findQuote(candidates, saved.left + saved.right, saved.left.length);
+        if (exact) return exact;
+        // An edit immediately beside the caret can change one side of the quote. Accept the other
+        // side only when the two sides don't now point to different places.
+        if (selected) return findQuote(candidates, selected, start ? 0 : selected.length);
+        const left = findQuote(candidates, saved.left, saved.left.length);
+        const right = findQuote(candidates, saved.right, 0);
+        return left && right ? null : left || right;
+    }
+
+    function captureSelection(article) {
+        const selection = window.getSelection();
+        if (!selection?.rangeCount || !article.contains(selection.anchorNode) || !article.contains(selection.focusNode))
+            return null;
+        const anchor = endpoint(article, selection.anchorNode, selection.anchorOffset);
+        const focus = selection.isCollapsed ? anchor : endpoint(article, selection.focusNode, selection.focusOffset);
+        const range = selection.getRangeAt(0);
+        const forward = range.startContainer === selection.anchorNode && range.startOffset === selection.anchorOffset;
+        return anchor && focus ? { anchor, focus, forward, text: selection.toString() } : null;
+    }
+
+    function restoreSelection(article, saved) {
+        if (!saved || (document.activeElement !== document.body && !article.contains(document.activeElement))) return;
+        const anchor = locate(article, saved.anchor, saved.text, saved.forward);
+        const focus = saved.anchor === saved.focus ? anchor : locate(article, saved.focus, saved.text, !saved.forward);
+        if (!anchor || !focus) return;
+        const selection = window.getSelection();
+        selection.setBaseAndExtent(...anchor, ...focus);
+        if (selection.toString() !== saved.text) selection.removeAllRanges();
+    }
+
+    function cancelCorrection() {
+        if (!visit) return;
+        visit.target = null;
+        visit.swap = null;
+        clearTimeout(visit.timer);
+    }
+
+    function correct(v, point) {
+        if (cancelWatch || !point || currentArticle() !== v.article) return;
+        v.target = point;
+        align(v, point);
+        v.sample = point;
+        clearTimeout(v.timer);
+        v.timer = setTimeout(() => {
+            v.target = null;
+            v.sample = capture(v);
+        }, 2000);
+    }
+
+    function geometry(v) {
+        return [v.box.clientWidth, v.box.clientHeight, v.article.clientWidth].join(':');
+    }
+
+    function observe(v) {
+        const { article, box } = v;
+        v.size = geometry(v);
+        v.listeners = new AbortController();
+        const options = { passive: true, signal: v.listeners.signal };
+        for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+            window.addEventListener(event, cancelCorrection, options);
+        }
+        box.addEventListener('scroll', () => {
+            if (v.frame) return;
+            v.frame = requestAnimationFrame(() => {
+                v.frame = 0;
+                if (!v.target && !v.swap && v.size === geometry(v)) v.sample = capture(v);
+            });
+        }, options);
+
+        // ResizeObserver runs after layout but before paint. Recompute the delta, not an absolute
+        // scrollTop: the browser may already have compensated for some of the change.
+        v.resize = new ResizeObserver(() => {
+            if (visit !== v || currentArticle() !== article) return;
+            const size = geometry(v);
+            if (size !== v.size) {
+                v.size = size;
+                correct(v, v.target || v.sample);
+            } else if (v.target) {
+                align(v, v.target);
+            }
+        });
+        v.resize.observe(box);
+        v.resize.observe(article);
+
+        v.mutations = new MutationObserver(() => {
+            if (visit !== v || currentArticle() !== article) return;
+            if (v.swap) {
+                const swap = v.swap;
+                v.swap = null;
+                restoreSelection(article, swap.selection);
+                correct(v, swap.point);
+            } else if (v.target && !v.layoutFrame) {
+                v.layoutFrame = requestAnimationFrame(() => {
+                    v.layoutFrame = 0;
+                    if (v.target && currentArticle() === article) align(v, v.target);
+                });
+            }
+        });
+        v.mutations.observe(box, { childList: true, subtree: true });
+    }
+
+    appUi.articleChanging = function () {
+        if (visit && visit.article === currentArticle()) {
+            visit.swap = { point: capture(visit), selection: captureSelection(visit.article) };
+        }
     };
-    window.addEventListener('popstate', function () { followCurrent(true); });
+
+    appUi.articleLeaving = function () {
+        if (cancelWatch) cancelWatch();
+        lastArticle = null;
+        if (!visit) return;
+        const v = visit;
+        if (v.key) {
+            const point = v.article.isConnected && v.article.dataset.documentRoute === v.route ? capture(v) : v.sample;
+            visits.delete(v.key);
+            visits.set(v.key, { route: v.route, point });
+            if (visits.size > 32) visits.delete(visits.keys().next().value);
+        }
+        cancelCorrection();
+        v.listeners.abort();
+        cancelAnimationFrame(v.frame);
+        cancelAnimationFrame(v.layoutFrame);
+        v.mutations.disconnect();
+        v.resize.disconnect();
+        visit = null;
+    };
+
+    appUi.articleWithdrawn = function () {
+        const route = visit?.route;
+        appUi.articleLeaving();
+        for (const [key, record] of visits) if (record.route === route) visits.delete(key);
+    };
+
+    appUi.articleArrived = function () {
+        const article = currentArticle();
+        const box = article && scrollerOf(article);
+        if (!box) return;
+        if (visit) appUi.articleLeaving();
+        const key = entryKey();
+        const route = article.dataset.documentRoute;
+        const saved = key && traversal === key && visits.get(key);
+        traversal = null;
+        visit = { article, box, route, key };
+        if (saved && saved.route === route) correct(visit, saved.point);
+        else box.scrollTop = 0;
+        visit.sample = capture(visit);
+        observe(visit);
+        followCurrent(true);
+    };
+
+    window.addEventListener('popstate', function () {
+        traversal = entryKey();
+        if (currentArticle()) followCurrent(true);
+    }, true);
     window.addEventListener('hashchange', function () { followCurrent(false); });
 
     // On window, not document: capture travels window -> document -> element, so a window-level

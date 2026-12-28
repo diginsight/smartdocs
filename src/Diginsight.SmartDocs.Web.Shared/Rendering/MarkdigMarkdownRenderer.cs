@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
@@ -13,7 +14,8 @@ namespace Diginsight.SmartDocs.Web.Shared.Rendering;
 /// In-process Markdown renderer (Markdig). Identical output whether it runs on the server
 /// during prerender or inside the WASM client during navigation. Relative image/link URLs
 /// are resolved against the source file's directory: images point at the raw-content
-/// endpoint, and relative Markdown links point at app routes.
+/// endpoint, and relative Markdown links point at app routes. HTML images and their matching
+/// full-size links use the same asset paths as Markdown images.
 /// </summary>
 public sealed class MarkdigMarkdownRenderer : IMarkdownRenderer
 {
@@ -23,7 +25,7 @@ public sealed class MarkdigMarkdownRenderer : IMarkdownRenderer
     /// stored renderings carry it and are not reused across a change. The pinned-output check in the
     /// regression suite fails when output changes without it.
     /// </summary>
-    public const int PipelineVersion = 1;
+    public const int PipelineVersion = 2;
 
     private static readonly string PipelineIdentity =
         $"p{PipelineVersion}-markdig-{typeof(Markdown).Assembly.GetName().Version}";
@@ -56,7 +58,12 @@ public sealed class MarkdigMarkdownRenderer : IMarkdownRenderer
         renderer.Render(document);
         writer.Flush();
 
-        return new RenderedPage(writer.ToString(), ExtractTitle(markdown), toc, wordCount);
+        string html = writer.ToString();
+        if (markdown.Contains("<img", StringComparison.OrdinalIgnoreCase))
+        {
+            html = RewriteHtmlImages(html, contentDir ?? string.Empty);
+        }
+        return new RenderedPage(html, ExtractTitle(markdown), toc, wordCount);
     }
 
     private static int? ParseWordCount(string markdown)
@@ -149,6 +156,53 @@ public sealed class MarkdigMarkdownRenderer : IMarkdownRenderer
             {
                 link.Url = Rewrite(link.Url!, contentDir, link.IsImage);
             }
+        }
+    }
+
+    // Markdig passes raw inline and block HTML through without creating LinkInline nodes.
+    private static string RewriteHtmlImages(string html, string contentDir)
+    {
+        StringBuilder? output = null;
+        int copied = 0;
+        RenderedHtmlTag previous = default;
+        for (int at = 0; (at = html.IndexOf('<', at)) >= 0;)
+        {
+            if (!RenderedHtmlTag.TryRead(html, ref at, out var tag))
+            {
+                at++;
+                continue;
+            }
+
+            if (tag is { Name: "img", Closing: false } && tag.Attribute("src") is { Success: true } src)
+            {
+                string url = WebUtility.HtmlDecode(src.Value).Trim();
+                if (url.Length > 0 && url[0] is not ('/' or '\\' or '#' or '?') && !Uri.TryCreate(url, UriKind.Absolute, out _))
+                {
+                    int suffix = url.IndexOfAny(['?', '#']);
+                    string path = suffix < 0 ? url : url[..suffix];
+                    string resolved = Rewrite(path, contentDir, isImage: true) + (suffix < 0 ? "" : url[suffix..]);
+                    string encoded = WebUtility.HtmlEncode(resolved);
+                    if (previous is { Name: "a", Closing: false } &&
+                        html.AsSpan((previous.Start + previous.Text.Length)..tag.Start).IsWhiteSpace() &&
+                        previous.Attribute("href") is { Success: true } href && WebUtility.HtmlDecode(href.Value).Trim() == url)
+                    {
+                        Replace(previous, href, encoded);
+                    }
+                    Replace(tag, src, encoded);
+                }
+            }
+            previous = tag;
+        }
+        return output?.Append(html, copied, html.Length - copied).ToString() ?? html;
+
+        void Replace(RenderedHtmlTag tag, Group value, string encoded)
+        {
+            int start = tag.Start + value.Index;
+            output ??= new StringBuilder(html.Length);
+            output.Append(html, copied, start - copied);
+            if (html[start - 1] is '"' or '\'') output.Append(encoded);
+            else output.Append('"').Append(encoded).Append('"');
+            copied = start + value.Length;
         }
     }
 

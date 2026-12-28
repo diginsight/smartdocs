@@ -1,7 +1,9 @@
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Rendering;
+using Diginsight.SmartDocs.Web.Shared.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 
 namespace Diginsight.SmartDocs.Web.Shared.Components;
@@ -24,48 +26,42 @@ public partial class ContentView
     // The normalized route of the article on screen, which may be a saved copy still being checked.
     private string? _displayedRoute;
 
-    // Saved article copies, in the browser only: the server registers no fetcher, so prerendering
-    // always renders fresh. Created on first use; consulted only while the site switch allows it.
+    // Browser selection ownership also applies to blocking loads. Only previews use the LRU.
     private ArticlePreviewController? _previews;
-    private bool _previewsResolved;
+    private ArticlePreviewCache? _changes;
+    private string? _displayedETag;
+    private bool _arrival;
 
     // The saved copy on screen and its pending update check, or null for a confirmed page.
     private ArticleSelection? _selection;
     private bool _checking;
     private bool _checkFailed;
 
-    // Set when a saved copy is rendered for a new selection, which skips the loading placeholder.
-    private bool _shownFromCache;
-
     // True at the site root when no space claims it: the root then shows the generated space index.
     private bool _isSpaceIndex;
 
-    private ArticlePreviewController? Previews
+    protected override void OnInitialized()
     {
-        get
+        if (Services.GetService<IArticleFetcher>() is { } fetcher)
         {
-            if (!_previewsResolved)
-            {
-                _previewsResolved = true;
-                if (Services.GetService<IArticleFetcher>() is { } fetcher &&
-                    Services.GetService<ArticlePreviewCache>() is { } cache)
-                {
-                    _previews = new ArticlePreviewController(fetcher, cache);
-                }
-            }
-
-            return Site.ArticlePreviewEnabled ? _previews : null;
+            _changes = Services.GetRequiredService<ArticlePreviewCache>();
+            _changes.SourceChanged += OnSourceChanged;
+            _previews = new ArticlePreviewController(fetcher, Site.ArticlePreviewEnabled ? _changes : null);
         }
     }
 
-    protected override async Task OnParametersSetAsync()
+    protected override Task OnParametersSetAsync() => LoadArticleAsync();
+
+    private async Task LoadArticleAsync()
     {
+        if (_displayedRoute is not null) Position("articleLeaving");
         int load = ++_load;
         _previews?.Cancel();
         _selection = null;
         _checking = false;
         _checkFailed = false;
-        _shownFromCache = false;
+        _displayedETag = null;
+        _arrival = false;
         _loading = true;
         _prev = _next = null;
         _trail = Array.Empty<Crumb>();
@@ -83,7 +79,6 @@ public partial class ContentView
         }
 
         string requestedRoute = Norm(Path);
-        ArticlePreviewController? previews;
         if (string.Equals(PersistedPageRoute, requestedRoute, StringComparison.OrdinalIgnoreCase))
         {
             _page = PersistedPage;
@@ -92,15 +87,14 @@ public partial class ContentView
         {
             _page = Bootstrap.Page;
         }
-        else if ((previews = Previews) is not null)
+        else if (_previews is { } previews)
         {
             ArticleSelection selection = previews.Select(Path);
             if (selection.SavedPage is { } saved)
             {
                 _page = saved;
                 _selection = selection;
-                _checking = true;
-                _shownFromCache = true;
+                _displayedETag = selection.SavedETag;
             }
             else
             {
@@ -119,9 +113,11 @@ public partial class ContentView
                 {
                     // A full document request uses the host's branded entry page and real HTTP status.
                     Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                    return;
                 }
 
                 _page = result.Status == ArticleFetchStatus.Page ? result.Page : null;
+                _displayedETag = result.ETag;
             }
         }
         else
@@ -135,6 +131,7 @@ public partial class ContentView
         // without a request. A saved copy clears the slot instead, so it can never be reused unchecked.
         Confirm(_selection is null ? requestedRoute : null, _page);
         _displayedRoute = requestedRoute;
+        _arrival = _page is not null;
         _loading = false;
         Toc.SetEntries(_page?.Toc ?? Array.Empty<TocEntry>());
         PublishArticle();
@@ -199,11 +196,36 @@ public partial class ContentView
         }
     }
 
+    private void OnSourceChanged(string path)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (_changes is null || _isSpaceIndex || !PageLoader.Candidates(Path).Contains(path, StringComparer.OrdinalIgnoreCase))
+                return;
+
+            if (_loading || _page is null)
+            {
+                // Even a late cold response or a persisted empty landing may predate this save.
+                Confirm(null, null);
+                await LoadArticleAsync();
+                StateHasChanged();
+                return;
+            }
+
+            _checking = _checkFailed = false;
+            _selection = _previews!.Refresh(Path, _page, _displayedETag);
+            Confirm(null, null);
+            StateHasChanged();
+            await RunCheckAsync(_load, _selection, immediate: true);
+        });
+    }
+
     private async Task RunCheckAsync(int load, ArticleSelection selection, bool immediate)
     {
         try
         {
-            ArticleCheckResult result = await _previews!.CheckAsync(selection, immediate);
+            ArticleCheckResult result = await _previews!.CheckAsync(selection, immediate,
+                Site.ArticlePreviewEnabled && selection.SavedETag is not null ? ShowChecking : null);
             await InvokeAsync(() => ApplyCheckAsync(load, selection, result));
         }
         catch (OperationCanceledException) when (selection.Token.IsCancellationRequested)
@@ -213,6 +235,13 @@ public partial class ContentView
         catch (Exception ex)
         {
             await DispatchExceptionAsync(ex);
+        }
+
+        void ShowChecking()
+        {
+            if (load != _load || !ReferenceEquals(selection, _selection)) return;
+            _checking = true;
+            StateHasChanged();
         }
     }
 
@@ -234,8 +263,10 @@ public partial class ContentView
                 return;
 
             case ArticleCheckOutcome.Changed:
+                if (result.Page?.Html != _page?.Html) Position("articleChanging");
                 _selection = null;
                 _page = result.Page;
+                _displayedETag = result.ETag;
                 Confirm(route, _page);
                 Toc.SetEntries(_page?.Toc ?? Array.Empty<TocEntry>());
                 PublishArticle();
@@ -249,24 +280,36 @@ public partial class ContentView
                 return;
 
             case ArticleCheckOutcome.NoContent:
+                Position("articleWithdrawn");
                 _selection = null;
                 _page = null;
+                _displayedETag = null;
                 _prev = _next = null;
                 Confirm(route, null);
                 Toc.SetEntries(Array.Empty<TocEntry>());
                 PublishArticle();
-                if (!string.IsNullOrEmpty(Path))
+                StateHasChanged();
+                bool rootLanding = route.Length == 0 && Site.UseRootFolderLanding;
+                if (!string.IsNullOrEmpty(Path) || rootLanding)
                 {
-                    var children = await NavProvider.GetChildrenAsync(Path.Replace('\\', '/').Trim('/') + "/");
+                    var children = await NavProvider.GetChildrenAsync(rootLanding ? "" : Path!.Replace('\\', '/').Trim('/') + "/");
                     if (load != _load) return;
-                    _sectionChildren = children.Count > 0 ? children : null;
+                    _sectionChildren = rootLanding
+                        ? children.Where(child => child.Route is null || Norm(child.Route).Length != 0).ToArray()
+                        : children.Count > 0 ? children : null;
                 }
 
                 StateHasChanged();
                 return;
 
             case ArticleCheckOutcome.HostEntry:
+                Position("articleWithdrawn");
                 _selection = null;
+                _page = null;
+                Confirm(null, null);
+                Toc.SetEntries(Array.Empty<TocEntry>());
+                PublishArticle();
+                StateHasChanged();
                 Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
                 return;
 
@@ -286,12 +329,24 @@ public partial class ContentView
         }
 
         _checkFailed = false;
-        _checking = true;
         _ = RunCheckAsync(_load, selection, immediate: true);
     }
 
-    // After each render on the interactive client, turn any ```mermaid blocks into SVG. OnAfterRender
-    // never fires during static prerender, so JS interop is safe here.
+    // WASM interop is synchronous: no other selection can take ownership between capture and commit.
+    private void Position(string operation)
+    {
+        if (JS is not IJSInProcessRuntime browser) return;
+        try
+        {
+            browser.InvokeVoid("appUi." + operation);
+        }
+        catch (JSException ex)
+        {
+            Services.GetRequiredService<ILogger<ContentView>>().LogWarning(ex, "Article positioning failed: {Operation}", operation);
+        }
+    }
+
+    // Enhance newly rendered articles, including saved copies replaced after revalidation.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (_loading || _page is null)
@@ -299,19 +354,18 @@ public partial class ContentView
             return;
         }
 
-        bool shownFromCache = _shownFromCache;
-        _shownFromCache = false;
+        if (_arrival)
+        {
+            _arrival = false;
+            Position("articleArrived");
+        }
         try
         {
-            if (shownFromCache)
-                await JS.InvokeVoidAsync("appUi.articleShownFromCache");
-            else if (Navigation.Uri.Contains('#'))
-                await JS.InvokeVoidAsync("appUi.articleFragmentRendered");
-            await global::Microsoft.JSInterop.JSRuntimeExtensions.InvokeVoidAsync(JS, "appUi.renderMermaid");
+            await JS.InvokeVoidAsync("appUi.renderArticle");
         }
-        catch
+        catch (JSException ex)
         {
-            // Interop can be unavailable during prerender or mid-navigation teardown; never fatal.
+            Services.GetRequiredService<ILogger<ContentView>>().LogWarning(ex, "Could not enhance article");
         }
     }
 
@@ -513,6 +567,12 @@ public partial class ContentView
     public void Dispose()
     {
         ++_load;
+        if (_changes is not null)
+        {
+            _changes.SourceChanged -= OnSourceChanged;
+            _changes = null;
+            Position("articleLeaving");
+        }
         _previews?.Dispose();
         Toc.SetEntries(Array.Empty<TocEntry>());
     }

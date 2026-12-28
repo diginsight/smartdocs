@@ -73,6 +73,8 @@ public static class AuthEndpoints
         {
             identityBuilder.EnableTokenAcquisitionToCallDownstreamApi(delegatedScopes)
                 .AddInMemoryTokenCaches();
+            services.AddSingleton<Diginsight.SmartDocs.Authorization.IDelegatedTokenSource>(sp =>
+                DelegatedTokenSource.Hosted(delegatedScopes, sp.GetRequiredService<IHttpContextAccessor>()));
         }
 
         // Keep the token's claim names, so role values arrive as "roles" claims and the reader's

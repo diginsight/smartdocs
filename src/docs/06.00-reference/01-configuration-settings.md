@@ -6,14 +6,16 @@ description: "Every configuration key this application declares, with its declar
 source_sets:
   - settings-sources
   - composition-root
+  - entry-points
   - options-model
   - authn-authz-surface
   - domain-model
+  - test-surface
 ---
 
 <!--
 verification_stamp:
-  generated: "2026-11-17"
+  generated: "2026-12-27"
   verified: "2026-11-17"
   gate_outcome: "pass-with-gaps"
   evidence:
@@ -27,7 +29,7 @@ verification_stamp:
       observed: "2026-08-18"
     - dossier: "_evidence/smartdocs-web/security.md"
       observed: "2026-11-02"
-  open_gaps: 5
+  open_gaps: 7
 -->
 
 # Configuration settings
@@ -82,19 +84,19 @@ Values below are those declared **in this repository**. An empty value is not a 
 
 ### `Site:Spaces`
 
-The base file declares an **empty array**. Each environment must supply complete space elements; array binding is by index, so don't depend on a partial element inheriting a usable space. ^[configuration-07]
+The base file declares an **empty array**; array binding is by index, so don't depend on a partial element inheriting a usable space. ^[configuration-07] An environment entry needs only `Source` and its `Blob` or `FileSystem` settings. At startup, each other key below that the entry omits is filled from the `space:` block of the space's root `metadata.yml`; a key the entry declares wins, even when empty. For example, `{ "Source": "Blob", "Blob": { "AccountUri": "https://<account>.blob.core.windows.net", "ContainerName": "product-guide" } }` mounts the space that the container's root file names with `space: {id: product-guide, route-base: /guides}`. The [unified metadata contract](08-unified-metadata-contract.md#-space-identity-and-presentation) lists every `space:` key and the merge rules.
 
 | Key | Model/configuration contract |
 |---|---|
-| `Id` | Required space identifier ^[configuration-17] |
-| `RouteBase` | Mount used by the registry ^[configuration-08] |
+| `Id` | Required space identifier, from the entry or `space.id`; an entry with neither isn't mounted ^[configuration-17] |
+| `RouteBase` | Mount used by the registry; `space.route-base` fills it when the entry omits it ^[configuration-08] |
 | `IconPath` | Optional image path inside the space's content, shown instead of the emoji `Icon`; served through `/_content/` |
 | `StylesheetPath` | Optional stylesheet path inside the space's content, linked in the head of that space's pages only and served through `/_content/` with the space's access rules. It lets the documentation repository own its presentation, for example screenshot frames; other spaces and the shell are unaffected, and an empty value links nothing |
 | `Source` and physical-source options | Supplied by the environment ^[configuration-07,configuration-17] |
 | `Search:ImmutableFileSystem` | `false`. Use `FileSystem:WatchForChanges` for editable sources. Set this only for a genuinely immutable directory updated through explicit invalidation or host restart; an unwatched mutable space cannot offer verified search. |
-| `Access` | Empty by default; only empty or `authenticated`, additive to file requirements ^[configuration-36] |
-| `AccessFileRequired` | `false` by default; when true a missing root file hides the space ^[configuration-37] |
-| `RoleScope` | Optional explicit scope for provider assignments; trimmed, case-insensitive matching. No scope means only global roles apply. Scopes aren't derived from `Id`, `RouteBase`, or metadata ^[configuration-45,code-108] |
+| `Access` | Empty by default; only empty or `authenticated`, additive to file requirements; `space.access` fills a blank value ^[configuration-36] |
+| `AccessFileRequired` | `false` by default; when true a missing root file hides the space; `space.access-file-required: true` also turns it on ^[configuration-37] |
+| `RoleScope` | Optional explicit scope for provider assignments; trimmed, case-insensitive matching. No scope means only global roles apply. Scopes aren't derived from `Id` or `RouteBase`; `space.role-scope` supplies one only when the entry omits it ^[configuration-45,code-108] |
 
 The settings file states that a space's mount point is stated by `RouteBase` and nothing else, that at most one space may claim `/`, and that every other space reserves the first segment of its route base. ^[configuration-08] `SpaceRegistry` enforces that at least one space exists, that every space declares an id and that every route base is a single segment, and resolves a request path by longest matching route base. ^[code-07]
 
@@ -116,6 +118,20 @@ The `Development` overlay replaces the source for this space with `FileSystem`, 
 | `Diginsight:SmartCache:SmartDocs:Access` | `00:00:30` | Parsed access-file freshness, not a proven end-to-end revocation deadline ^[configuration-38] |
 
 The host retains token claim names and reads its configured roles/name claims. ^[configuration-40] Base settings don't explicitly select a response type or declare a client secret/certificate. ^[configuration-41] Local sequence 03 observed an ID-token development flow, and the 2026-11-02 local end-to-end run used the same kind of development registration; neither validates a deployed certificate-backed code flow. ^[code-59,code-63] Follow the [provisioning guide](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md) rather than putting credentials in public settings.
+
+### Desktop sign-in
+
+> **Evidence gap — desktop registration.** The dossier doesn't cover the [desktop client](../../Diginsight.SmartDocs.Web/Desktop/DesktopViewer.Access.cs) or a live registration. **Sign in** reads the following settings in either view, not at launch. They default to absent in the installed `appsettings.json`. Web `AzureAd` settings, environment variables, and content files don't configure desktop sign-in.
+>
+> `--desktop --rbacenabled true "D:\Team"` filters by the current reader. Omit the switch or pass `false` to show all valid local content regardless of identity. This is a launch option, not a configuration key.
+>
+> | Key | Example | Purpose |
+> |---|---|---|
+> | `Desktop:SignIn:ClientId` | `"<desktop-application-guid>"` | Separate public client registered with the `http://localhost` loopback redirect. |
+> | `Desktop:SignIn:TenantId` | `"<directory-guid>"` | Single tenant for the public client. |
+> | `Desktop:SignIn:Scopes` | `["api://<resource-guid>/reader.read"]` | Delegated scopes for one resource. Supply at least one explicitly for RBAC off. With RBAC on, the viewer adds the configured plugin's declared scopes and requires at least one scope in total. |
+>
+> Never package a client secret. See [provisioning](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md#optional-desktop-registration) and [launch examples](../../../devops/client/README.md#choose-reader-access).
 
 ### `Site:Authorization:RoleProvider`
 
@@ -254,6 +270,8 @@ The composition root, for every service registration decision it makes. ^[code-0
 ## 🕳️ Open questions
 
 > **Not established**: the navigation warm-up, listing-probe, article-preview and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:ArticlePreviewEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`, `Observability:DocumentRetrievalEnabled`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
+
+> **Not established**: the storage-only `Site:Spaces` entries and their startup fill from the root `metadata.yml` `space:` block ([SpaceMetadataComposer](../../Diginsight.SmartDocs.Web/Sites/SpaceMetadataComposer.cs)) were added after the last evidence capture. The `Site:Spaces` paragraph and the metadata clauses of the `Id`, `RouteBase`, `Access`, `AccessFileRequired` and `RoleScope` rows are described from that code, not from a dossier record. Re-run the repository-documentation update so they gain their anchors. ^[gap]
 
 > **Not established**: no consumer of `AzureKeyVault:Uri` was found in this repository. The key is declared, empty, in the settings file; the source tree was searched for `AzureKeyVault`, `SecretClient` and key-vault configuration extensions and none appeared. It may be consumed by the external Diginsight configuration extension, which was not read. ^[gap]
 

@@ -36,6 +36,7 @@ using Diginsight.SmartDocs.Web.Endpoints;
 using System.Security.Claims;
 using System.Net;
 using Diginsight.SmartDocs.Web.Client;
+using Diginsight.SmartDocs.Web.Client.Layout;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 
@@ -1337,6 +1338,11 @@ internal static class ProviderChecks
             "scoped roles apply to matching scopes only, including shared scopes and whitespace/case normalization");
         ReaderVisibility global = await evaluator.EvaluateAsync(RoleSet.SignedIn(["Reader"]));
         assert(global.VisibleSpaceIds.Count() == 4, "global roles still apply to every space");
+        ReaderVisibility author = await evaluator.EvaluateAsync(RoleSet.AllFiles);
+        assert(author.SeesEverything && author.IsVisible(await resolver.ForContentKeyAsync("b/diagram.png")) &&
+            !author.IsVisible(AccessRequirement.UnresolvableIn("b")) &&
+            !author.IsVisible(await resolver.ForContentKeyAsync("b/../a/diagram.png")),
+            "Local authoring admits scoped assets but never invalid requirements or traversal.");
         ReaderVisibility none = await evaluator.EvaluateAsync(RoleSet.SignedIn([]));
         assert(!none.VisibleSpaceIds.Any() && none.Spaces.Values.All(static s => s.Permissions.SetEquals(["authenticated"])),
             "signed-in readers without roles retain authenticated only");
@@ -1344,14 +1350,46 @@ internal static class ProviderChecks
 
     public static async Task LoginEntryAsync(Action<bool, string> assert)
     {
+        var bootstrap = new NavigationBootstrapState();
         using (ServiceProvider services = new ServiceCollection()
             .AddLogging()
+            .AddSingleton(bootstrap)
+            .AddSingleton<SiteShellState>()
+            .AddSingleton<NavigationManager, EntryNavigation>()
             .AddSingleton<IOptions<SiteOptions>>(Options.Create(new SiteOptions()))
             .AddSingleton(new BrandingAssets())
             .AddSingleton<ThemeState>()
             .BuildServiceProvider())
         {
             await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+            foreach (bool rbac in new[] { false, true })
+            foreach (bool signedIn in new[] { false, true })
+            {
+                bootstrap.Desktop = new DesktopReaderState(rbac, signedIn);
+                string menu = await renderer.Dispatcher.InvokeAsync(async () =>
+                    (await renderer.RenderComponentAsync<SignInMenu>()).ToHtmlString());
+                assert((rbac ? !menu.Contains("desktop-access") : menu.Contains(">All files</span>")) &&
+                    (signedIn ? menu.Contains(">Signed in</span>") : menu.Contains("id=\"desktop-signin\"")),
+                    $"only unfiltered desktop shows All files, independently of sign-in (RBAC: {rbac}, signed in: {signedIn})");
+            }
+
+            string desktopEntry = await renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var parameters = ParameterView.FromDictionary(new Dictionary<string, object?>
+                {
+                    [nameof(RouteStatusPage.StatusCode)] = 401,
+                    [nameof(RouteStatusPage.Desktop)] = new DesktopReaderState(RbacEnabled: true, IsSignedIn: false),
+                    [nameof(RouteStatusPage.SignInUrl)] = "/_auth/signin",
+                    [nameof(RouteStatusPage.ShowHomeLink)] = false,
+                });
+                return (await renderer.RenderComponentAsync<RouteStatusPage>(parameters)).ToHtmlString();
+            });
+            int actions = desktopEntry.IndexOf("<nav class=\"route-status-actions\"", StringComparison.Ordinal);
+            int signIn = desktopEntry.IndexOf("id=\"desktop-signin\"", StringComparison.Ordinal);
+            assert(!desktopEntry.Contains("desktop-access"), "a protected desktop root shows no filtering badge");
+            assert(actions >= 0 && signIn > actions && signIn < desktopEntry.IndexOf("</nav>", actions, StringComparison.Ordinal) &&
+                desktopEntry.Contains("/js/desktop-signin.js") && !desktopEntry.Contains("/_auth/signin"),
+                "a protected desktop root offers the desktop action inside the sign-in handler's navigation, not hosted login");
             foreach (int status in new[] { 403, 401, 404, 503 })
             {
                 string html = await renderer.Dispatcher.InvokeAsync(async () =>
@@ -1368,6 +1406,9 @@ internal static class ProviderChecks
                 });
                 assert(html.Contains("action=\"/docs/_auth/signout\"") == (status == 403),
                     $"only a denied-access page offers the path-base-aware sign-out form ({status})");
+                if (status == 401)
+                    assert(html.Contains("Sign in with Microsoft") && !html.Contains("desktop-signin"),
+                        "hosted sign-in remains the only sign-in action on a hosted 401");
                 if (status == 403)
                 {
                     assert(html.Contains("method=\"post\"") &&
@@ -1411,6 +1452,9 @@ internal static class ProviderChecks
         await CheckAsync(null, "/missing", signedIn: false, expected: 302, siteFloor: "authenticated", autoRedirect: true);
         await CheckAsync(null, "/missing", signedIn: false, expected: 503, siteFloor: "authenticated", signInEnabled: false);
         await CheckAsync(null, "/alpha/article", signedIn: true, expected: 200, siteFloor: "authenticated");
+        await CheckAsync(Policy, "/alpha/article", false, 200, siteFloor: "authenticated", allFiles: true);
+        await CheckAsync(null, "/", false, 503, required: true, allFiles: true);
+        await CheckAsync("schema: smartdocs-metadata/v1\naccess: null", "/alpha/article", false, 503, allFiles: true);
         await CheckAsync(Policy, "/", signedIn: false, expected: 200, publicSpace: true);
         await CheckAsync(Policy, "/alpha/article", signedIn: false, expected: 401, publicSpace: true);
         await CheckAsync(Policy, "/", signedIn: false, expected: 401, rootMounted: true);
@@ -1423,7 +1467,7 @@ internal static class ProviderChecks
         async Task CheckAsync(string? policy, string path, bool signedIn, int expected,
             bool signInEnabled = true, bool autoRedirect = false, string siteFloor = "",
             string? role = null, bool scoped = false, bool required = false, bool publicSpace = false,
-            bool rootMounted = false, string spaceFloor = "")
+            bool rootMounted = false, string spaceFloor = "", bool allFiles = false)
         {
             using var fixture = new ConsumerFixture(required, siteFloor: siteFloor, publicSpace: publicSpace,
                 rootMounted: rootMounted, spaceFloor: spaceFloor);
@@ -1440,7 +1484,8 @@ internal static class ProviderChecks
             var folders = new FolderRecordProvider(nav, fixture.Cached, metrics, fixture.Site, fixture.Spaces,
                 NullLogger<FolderRecordProvider>.Instance);
             var reader = new ReaderAccess(fixture.Spaces, fixture.Evaluator, fixture.Resolver, folders,
-                new ReaderCountComposer(metrics, fixture.Spaces), NullLogger<ReaderAccess>.Instance);
+                new ReaderCountComposer(metrics, fixture.Spaces), NullLogger<ReaderAccess>.Instance,
+                allFiles ? new RoleProviderChecks.AllFilesSource() : new PrincipalRoleSource());
             var challenge = new CapturingAuthentication();
             using ServiceProvider services = new ServiceCollection()
                 .AddSingleton(new SignInConfiguration(signInEnabled))

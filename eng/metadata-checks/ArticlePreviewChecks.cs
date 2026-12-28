@@ -17,6 +17,8 @@ internal static class ArticlePreviewChecks
     {
         await DelayAsync(assert);
         await TraversalAsync(assert);
+        await FeedbackAsync(assert);
+        await SourceChangesAsync(assert);
         await OutcomesAsync(assert);
         await SupersededAsync(assert);
         await FailureAsync(assert);
@@ -80,6 +82,79 @@ internal static class ArticlePreviewChecks
             "the superseded selections' checks end cancelled and only the current one reports");
         assert(!controller.IsCurrent(firstA) && controller.IsCurrent(secondA),
             "each selection replaces the previous one as the current selection");
+    }
+
+    private static async Task FeedbackAsync(Action<bool, string> assert)
+    {
+        var (time, fetcher, cache, controller) = Create();
+        using var owned = controller;
+        cache.Admit("a", Page("A"), "\"a\"");
+        int messages = 0;
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Slow() { messages++; shown.TrySetResult(); }
+
+        Task<ArticleCheckResult> skipped = controller.CheckAsync(controller.Select("a"), onSlow: Slow);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fetcher.Gate = release.Task;
+        fetcher.Answer = _ => ArticleFetchResult.HostEntry;
+        Task<ArticleFetchResult> cold = controller.LoadAsync(controller.Select("cold"));
+        ArticleSelection current = controller.Select("a");
+        Task<ArticleCheckResult> check = controller.CheckAsync(current, onSlow: Slow);
+        release.SetResult();
+        assert(await EndsCancelledAsync(skipped) && await EndsCancelledAsync(cold) && fetcher.Count == 1,
+            "saved → cold → saved cancels the delay and discards a late denial");
+        var slow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fetcher.Gate = slow.Task;
+        fetcher.Answer = _ => throw new HttpRequestException("offline");
+        time.Advance(TimeSpan.FromSeconds(1));
+        await time.FeedbackScheduled.Task.WaitAsync(Wait);
+        time.Advance(TimeSpan.FromMilliseconds(199));
+        assert(messages == 0 && fetcher.Count == 2 && fetcher.Last.Route == "a", "dispatch is quiet through 199 ms");
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        await shown.Task.WaitAsync(Wait);
+        slow.SetResult();
+        assert((await check.WaitAsync(Wait)).Outcome == ArticleCheckOutcome.Failed && messages == 1,
+            "only the slow check reports at 200 ms and can fail");
+        fetcher.Gate = null;
+        fetcher.Answer = _ => new(ArticleFetchStatus.Page, Page("A"), "\"a\"");
+        await controller.CheckAsync(current, immediate: true, onSlow: Slow);
+        time.Advance(TimeSpan.FromSeconds(1));
+        assert(messages == 1 && fetcher.Count == 3, "a fast retry dispatches immediately and cannot leak a timer");
+
+        using var disabled = new ArticlePreviewController(fetcher, null, time);
+        ArticleSelection first = disabled.Select("a");
+        await disabled.LoadAsync(first);
+        assert(disabled.Select("a").SavedPage is null && first.Token.IsCancellationRequested && fetcher.Last.KnownETag is null,
+            "preview-off loads are owned and never admit or send a saved validator");
+    }
+
+    private static async Task SourceChangesAsync(Action<bool, string> assert)
+    {
+        var (_, fetcher, cache, controller) = Create();
+        using var owned = controller;
+        cache.Admit("docs/a", Page("A"), "\"a\"");
+        cache.Admit("other/a", Page("Other"), "\"b\"");
+        cache.Admit("docs", Page("Home"), "\"h\"");
+        cache.Admit("", Page("Root"), "\"r\"");
+        var changes = new List<string>();
+        cache.SourceChanged += changes.Add;
+        foreach (string file in new[] { "docs/a.md", "docs/overview.md", "README.md", "docs/new.md" })
+            cache.NotifySourceChanged(file);
+        assert(changes.Count == 4 && cache.Count == 1 && cache.TryGet("other/a", out _, out _),
+            "source changes match mounted candidates including landings and notify even without a saved copy");
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fetcher.Gate = gate.Task;
+        fetcher.Answer = _ => ArticleFetchResult.HostEntry;
+        RenderedPage bootstrap = Page("Before");
+        Task<ArticleCheckResult> stale = controller.CheckAsync(controller.Refresh("docs/a", bootstrap, null), immediate: true);
+        ArticleSelection replacement = controller.Refresh("docs/a", bootstrap, null);
+        gate.SetResult();
+        assert(await EndsCancelledAsync(stale), "another save on the same route suppresses an obsolete host redirect");
+        fetcher.Answer = _ => new(ArticleFetchStatus.Page, Page("After"), "\"new\"");
+        ArticleCheckResult result = await controller.CheckAsync(replacement, immediate: true);
+        assert(result.Page?.Title == "After" && cache.TryGet("docs/a", out _, out string tag) && tag == "\"new\"",
+            "a bootstrap article can refresh without a saved validator and only the last answer is admitted");
     }
 
     private static async Task OutcomesAsync(Action<bool, string> assert)
@@ -394,6 +469,7 @@ internal static class ArticlePreviewChecks
     {
         private readonly object _gate = new();
         private readonly List<ManualTimer> _timers = [];
+        public TaskCompletionSource FeedbackScheduled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private long _ticks = new DateTimeOffset(2026, 12, 16, 0, 0, 0, TimeSpan.Zero).UtcTicks;
 
         public override DateTimeOffset GetUtcNow()
@@ -412,6 +488,7 @@ internal static class ArticlePreviewChecks
         {
             var timer = new ManualTimer(this, callback, state);
             timer.Change(dueTime, period);
+            if (dueTime == TimeSpan.FromMilliseconds(200)) FeedbackScheduled.TrySetResult();
             return timer;
         }
 

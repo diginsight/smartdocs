@@ -12,7 +12,7 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-11-02"
+  generated: "2026-12-22"
   verified: "2026-11-02"
   gate_outcome: "pass-with-gaps"
   evidence:
@@ -24,7 +24,7 @@ verification_stamp:
       observed: "2026-11-02"
     - dossier: "_evidence/smartdocs-web-shared/code.md"
       observed: "2026-10-28"
-  open_gaps: 2
+  open_gaps: 3
 -->
 
 # Running against the private overlay
@@ -60,7 +60,7 @@ verification_stamp:
 
 ### Reader-access fixture overlay
 
-`https - access` selects `Development`, the `access` overlay, and the same private peer root. The profile alone doesn't enable sign-in: the resolved `AzureAd:ClientId` must be nonblank. ^[configuration-39,configuration-28] Define complete space elements in the overlay because the base space array is empty. ^[configuration-07]
+`https - access` selects `Development`, the `access` overlay, and the same private peer root. The profile alone doesn't enable sign-in: the resolved `AzureAd:ClientId` must be nonblank. ^[configuration-39,configuration-28] Define the space elements in the overlay because the base space array is empty. ^[configuration-07] Each element needs at least `Source` and its storage settings; the root `metadata.yml` `space:` block can supply the rest, as the open question below records.
 
 The local ID-token sign-in and role-view checks in sequence 03 passed. ^[smartdocs-web/code-59] A later run through this profile, on 2026-11-02, exercised the full reader-access matrix against a fixture tree and passed, including hub closure at session expiry. ^[smartdocs-web/code-63,smartdocs-web/code-64] In that run a newly added role reached a sign-in about 75 seconds after it was added, and a removal showed at a sign-in 38 seconds after it was made, so allow for that delay when changing test memberships. ^[smartdocs-web/security-41] None of this proves a deployed certificate-backed code flow. ^[smartdocs-web/security-34] Use the [provisioning guide](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md) for identity and access-policy setup. Keep actual identifiers and credentials in the private overlay.
 
@@ -83,6 +83,8 @@ Startup validates the space registry and authorization-option constraints. ^[sma
 > **Not established**: the effective configuration of either deployed environment. The overlay files are held in the private peer repository, and the workflows mask their identifying values, so what this profile actually loads was not observable from this repository. ^[gap]
 
 > **Not established**: certificate-based code-flow sign-in in a deployed environment. Every recorded run used a development sign-in registration on a local host, and whether the sign-in registrations are deployed to production isn't established. ^[gap]
+
+> **Not established by the current evidence**: storage-only space elements were added after the last evidence capture. Between steps 3 and 4, the host fills each key an element omits from the space's root `metadata.yml` `space:` block, and configured keys win. An element that still has no identifier isn't mounted. See the [unified metadata contract](../06.00-reference/08-unified-metadata-contract.md#-space-identity-and-presentation). No dossier record establishes this yet. ^[gap]
 
 ## 🔗 Related
 

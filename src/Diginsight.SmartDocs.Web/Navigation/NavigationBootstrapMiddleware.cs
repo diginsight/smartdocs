@@ -39,7 +39,7 @@ public sealed class NavigationBootstrapMiddleware(
             // The prerendered page is the reader's own, so it may carry their display name and the
             // sign-out form's antiforgery token; the client's sign-in menu reads both after
             // hydration, because this host doesn't emit the framework's persisted state.
-            bootstrap.Reader = ToBootstrapReader(context);
+            bootstrap.Reader = bootstrap.Desktop is null ? ToBootstrapReader(context) : null;
 
             await next(context);
 

@@ -64,45 +64,95 @@ jobs:
           }
       - name: Check installer and Explorer registrations
         shell: pwsh
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_KIND -ne 'github-hosted') { throw 'Requires a disposable hosted runner.' }
           $setup = (Get-ChildItem artifacts/smartdocs-desktop -Filter '*-Setup.exe').FullName
-          $folder = 'HKCU:\Software\Classes\Directory\shell\Diginsight.SmartDocs'
-          $spaces = 'HKCU:\Software\Classes\Diginsight.SmartDocs.Spaces'
-          $extension = 'HKCU:\Software\Classes\.smartdocs-spaces'
+          $classes = 'HKCU:\Software\Classes'
+          $folder = "$classes\Directory\shell\Diginsight.SmartDocs"
+          $progId = 'Diginsight.SmartDocs.Spaces'
+          $spaces = "$classes\$progId"
+          $suffixes = '.spaces', '.smartdocs-spaces'
           $installDir = Join-Path $env:RUNNER_TEMP 'SmartDocs installer smoke'
-          $install = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installDir`"" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
-          try {
+          function Assert-Value($key, $name, $expected) {
+            $actual = if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue($name) }
+            if ($null -eq $expected) {
+              if ($null -ne $actual) { throw "Unexpected registration: $key ($name)" }
+            } elseif ($null -eq $actual -or $actual -cne $expected) {
+              throw "Incorrect registration: $key ($name)"
+            }
+          }
+          function Install-Viewer {
+            $install = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installDir`"" -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
             $exe = Join-Path $installDir 'Diginsight.SmartDocs.Web.exe'
             if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed host missing.' }
             $expected = "`"$exe`" --desktop `"%1`""
-            foreach ($key in @("$folder\command", "$spaces\shell\open\command")) {
-              if ((Get-Item -LiteralPath $key).GetValue('') -cne $expected) {
-                throw "Incorrect SmartDocs Explorer command: $key"
-              }
-            }
             $icon = Join-Path $installDir 'smartdocs.ico'
             if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { throw 'Installed SmartDocs icon missing.' }
-            foreach ($key in @($folder, "$spaces\shell\open")) {
-              if ((Get-Item -LiteralPath $key).GetValue('Icon') -cne $icon) {
-                throw "Incorrect SmartDocs Explorer icon: $key"
-              }
+            Assert-Value "$spaces\DefaultIcon" '' $icon
+            Assert-Value "$spaces\shell\open" '' 'Open'
+            Assert-Value "$spaces\shell\open" Icon $icon
+            Assert-Value "$spaces\shell\open\command" '' $expected
+            $verbs = @($folder)
+            foreach ($ext in $suffixes) {
+              $verbs += "$classes\SystemFileAssociations\$ext\shell\Diginsight.SmartDocs"
+              Assert-Value "$classes\$ext\OpenWithProgids" $progId ''
             }
-            if ((Get-Item -LiteralPath "$spaces\DefaultIcon").GetValue('') -cne $icon) {
-              throw 'Incorrect SmartDocs Spaces file icon.'
-            }
-            if ((Get-Item -LiteralPath $extension).GetValue('') -cne 'Diginsight.SmartDocs.Spaces') {
-              throw 'Spaces file association is missing.'
+            foreach ($verb in $verbs) {
+              Assert-Value $verb '' 'Open in SmartDocs'
+              Assert-Value $verb Icon $icon
+              Assert-Value "$verb\command" '' $expected
+              Assert-Value "$verb.Rbac" '' 'Open in SmartDocs (RBAC enabled)'
+              Assert-Value "$verb.Rbac" Icon $icon
+              Assert-Value "$verb.Rbac\command" '' "`"$exe`" --desktop --rbacenabled true `"%1`""
             }
           }
-          finally {
+          function Uninstall-Viewer {
             $uninstall = Start-Process (Join-Path $installDir 'unins000.exe') '/VERYSILENT /NORESTART' -Wait -PassThru
             if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exit code: $($uninstall.ExitCode)" }
+            if ((Test-Path $folder) -or (Test-Path "$folder.Rbac") -or (Test-Path $spaces)) { throw 'Stale SmartDocs ProgID or folder verb.' }
+            foreach ($ext in $suffixes) {
+              Assert-Value "$classes\$ext\OpenWithProgids" $progId $null
+              $verb = "$classes\SystemFileAssociations\$ext\shell\Diginsight.SmartDocs"
+              if ((Test-Path $verb) -or (Test-Path "$verb.Rbac")) {
+                throw "Stale SmartDocs verb for $ext"
+              }
+            }
           }
-          if ((Test-Path $folder) -or (Test-Path $spaces) -or
-              ((Test-Path $extension) -and (Get-Item $extension).GetValue('')) ) {
-            throw 'Uninstall left SmartDocs Explorer registrations behind.'
+          function Assert-Competitor($handler) {
+            foreach ($ext in $suffixes) {
+              Assert-Value "$classes\$ext" '' $handler
+              Assert-Value "$classes\$ext\OpenWithProgids" 'Other.Reader' ''
+              Assert-Value "$classes\SystemFileAssociations\$ext\shell\Other.Reader\command" '' 'other.exe "%1"'
+            }
           }
+          foreach ($ext in $suffixes) { Assert-Value "Registry::HKEY_CLASSES_ROOT\$ext" '' $null }
+          Install-Viewer
+          try {
+            Assert-Value "$classes\.spaces" '' $null
+            Assert-Value "$classes\.smartdocs-spaces" '' $progId
+          } finally { Uninstall-Viewer }
+          foreach ($ext in $suffixes) {
+            Assert-Value "$classes\$ext" '' $null
+            $key = "Software\Classes\$ext"
+            [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($key).SetValue('', 'Other.Reader')
+            [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$key\OpenWithProgids").SetValue('Other.Reader', '')
+            $verb = "Software\Classes\SystemFileAssociations\$ext\shell\Other.Reader\command"
+            [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($verb).SetValue('', 'other.exe "%1"')
+          }
+          Install-Viewer
+          try {
+            Assert-Competitor 'Other.Reader'
+            Install-Viewer
+            Assert-Competitor 'Other.Reader'
+            foreach ($ext in $suffixes) {
+              [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Classes\$ext").SetValue('', 'Changed.Reader')
+            }
+          } finally { Uninstall-Viewer }
+          Assert-Competitor 'Changed.Reader'
       - uses: actions/upload-artifact@v4
         with:
           name: SmartDocs-Desktop-win-x64

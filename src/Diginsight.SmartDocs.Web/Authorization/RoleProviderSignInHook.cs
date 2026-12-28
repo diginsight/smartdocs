@@ -41,8 +41,43 @@ public sealed class RoleProviderSignInHook(
             return;
         }
 
-        ClaimsPrincipal original = Clone(context.Principal);
-        ClaimsPrincipal clean = Clone(context.Principal);
+        var enricher = new ReaderRoleEnricher(provider, options, site, logger);
+        context.HttpContext.Items[DelegatedTokenSource.TicketReader] = context.Principal;
+        bool degraded;
+        try
+        {
+            (context.Principal, degraded) = await enricher.ResolveAsync(context.Principal, context.HttpContext.RequestAborted);
+        }
+        finally
+        {
+            context.HttpContext.Items.Remove(DelegatedTokenSource.TicketReader);
+        }
+        if (degraded)
+        {
+            logger.LogWarning("Issuing an authenticated-only degraded session");
+            DateTimeOffset expires = DateTimeOffset.UtcNow + options.DegradedSessionLifetime;
+            AuthenticationProperties properties = context.Properties ??= new();
+            if (properties.ExpiresUtc is not { } current || current > expires)
+            {
+                properties.ExpiresUtc = expires;
+            }
+        }
+    }
+}
+
+internal sealed class ReaderRoleEnricher(
+    IRoleProvider provider,
+    RoleProviderOptions options,
+    IOptions<SiteOptions> site,
+    ILogger logger,
+    bool logRoleValues = true)
+{
+    public async Task<(ClaimsPrincipal Principal, bool Degraded)> ResolveAsync(
+        ClaimsPrincipal principal, CancellationToken cancellationToken)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+        ClaimsPrincipal original = Clone(principal);
+        ClaimsPrincipal clean = Clone(principal);
         foreach (ClaimsIdentity identity in clean.Identities)
         {
             foreach (Claim claim in identity.Claims.Where(c => c.Type == RoleSet.RolesClaimType ||
@@ -51,9 +86,7 @@ public sealed class RoleProviderSignInHook(
                 identity.RemoveClaim(claim);
             }
         }
-        context.Principal = clean;
-
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(context.HttpContext.RequestAborted);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cancellation.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
         try
         {
@@ -63,7 +96,7 @@ public sealed class RoleProviderSignInHook(
                     t.Exception!.GetBaseException().GetType().Name),
                 CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
-            ResolvedRoles resolved = await task.WaitAsync(TimeSpan.FromSeconds(options.TimeoutSeconds), context.HttpContext.RequestAborted);
+            ResolvedRoles resolved = await task.WaitAsync(TimeSpan.FromSeconds(options.TimeoutSeconds), cancellationToken);
             var scopes = site.Value.Spaces.Select(static s => s.RoleScope?.Trim())
                 .Where(static s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var claims = new List<Claim>();
@@ -74,7 +107,7 @@ public sealed class RoleProviderSignInHook(
                 {
                     claims.Add(new Claim(RoleSet.RolesClaimType, value));
                 }
-                else
+                else if (logRoleValues)
                 {
                     logger.LogWarning("Dropped provider global role {Role} with an invalid name", value);
                 }
@@ -87,7 +120,8 @@ public sealed class RoleProviderSignInHook(
                 string scope = assignment.Scope?.Trim() ?? "";
                 if (!AccessFile.IsValidRoleName(role) || scope.Length == 0 || assignment.Scope?.Any(char.IsControl) == true || !scopes.Contains(scope))
                 {
-                    logger.LogWarning("Dropped provider scoped role {Role}@{Scope} with an invalid name or unconfigured scope", role, scope);
+                    if (logRoleValues)
+                        logger.LogWarning("Dropped provider scoped role {Role}@{Scope} with an invalid name or unconfigured scope", role, scope);
                     continue;
                 }
                 scoped.Add($"{role.ToUpperInvariant()}@{scope.ToUpperInvariant()}");
@@ -100,18 +134,14 @@ public sealed class RoleProviderSignInHook(
             ClaimsIdentity target = clean.Identities.First(static i => i.IsAuthenticated);
             target.AddClaims(claims);
             activity?.SetOutput(new { degraded = false, grantedClaimCount = claims.Count });
+            return (clean, false);
         }
-        catch (Exception ex) when (!context.HttpContext.RequestAborted.IsCancellationRequested)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             cancellation.Cancel();
-            logger.LogWarning("Role resolution failed ({FailureType}); issuing an authenticated-only degraded session", ex.GetType().Name);
+            logger.LogWarning("Role resolution failed ({FailureType})", ex.GetType().Name);
             activity?.SetOutput(new { degraded = true });
-            DateTimeOffset expires = DateTimeOffset.UtcNow + options.DegradedSessionLifetime;
-            AuthenticationProperties properties = context.Properties ??= new();
-            if (properties.ExpiresUtc is not { } current || current > expires)
-            {
-                properties.ExpiresUtc = expires;
-            }
+            return (clean, true);
         }
     }
 

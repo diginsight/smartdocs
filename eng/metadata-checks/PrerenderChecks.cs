@@ -30,6 +30,7 @@ internal static class PrerenderChecks
     {
         OptionsAndPolicy();
         FormatAndKeys();
+        RelativeHtmlImages();
         await PipelineIsPinnedAsync();
         await FlagOffKeepsTheReadPathAsync();
         await HitNeedsNoSourceReadAsync();
@@ -124,6 +125,39 @@ internal static class PrerenderChecks
                RenderedArtifacts.TryParse("{}\n"u8.ToArray()) is null && RenderedArtifacts.TryParse("{}\nnot json"u8.ToArray()) is null &&
                RenderedArtifacts.TryParse(stored[..(stored.Length / 2)]) is null && RenderedArtifacts.TryParse("\n{}"u8.ToArray()) is null,
             "Malformed stored renderings are rejected, never thrown.");
+    }
+
+    private static void RelativeHtmlImages()
+    {
+        var renderer = new MarkdigMarkdownRenderer();
+        const string folder = "manual/01-guides/topic";
+        string html = renderer.Render("""
+            <a href="../assets/front.png"><img src="../assets/front.png" width="720" alt="Front"></a><br>
+
+            <figure>
+              <a href="/other"><IMG alt="An example with src='text'" data-src="lazy" SRC='assets/a.svg?v=1&amp;b=2#view'></a>
+            </figure>
+
+            ![Other](../assets/front.png)
+            """, folder).Html;
+        const string image = "/_content/manual/01-guides/assets/front.png";
+        Assert(html.Contains($"<a href=\"{image}\"><img src=\"{image}\" width=\"720\" alt=\"Front\"></a>") &&
+               html.Contains($"<img src=\"{image}\" alt=\"Other\""),
+            "Linked HTML and Markdown images share the source directory and mount, including the full-size link.");
+        Assert(html.Contains("""<a href="/other"><IMG alt="An example with src='text'" data-src="lazy" SRC='/_content/manual/01-guides/topic/assets/a.svg?v=1&amp;b=2#view'>"""),
+            "Block HTML keeps other attributes, link targets, query strings and SVG fragments.");
+
+        string untouched = """
+            <div>
+            <img src="/logo.svg"><img src="//example.org/p.png"><img src="https://example.org/p.png"><img src="data:image/png;base64,AA==">
+            <!-- <img src="hidden.png"> -->
+            <script>const example = '<img src="sample.png">';</script>
+            <a href="other.md">Other page</a>
+            </div>
+            """;
+        Assert(renderer.Render(untouched, folder).Html.Trim() == untouched.ReplaceLineEndings("\n") &&
+               !renderer.Render("`<img src=\"sample.png\">`", folder).Html.Contains("/_content/"),
+            "Only relative image URLs in actual tags are rewritten, not examples or other links.");
     }
 
     private static async Task PipelineIsPinnedAsync()

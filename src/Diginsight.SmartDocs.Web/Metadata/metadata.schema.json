@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://diginsight.github.io/smartdocs/metadata.schema.json",
   "title": "SmartDocs directory metadata",
-  "description": "One strictly versioned metadata.yml for a directory.",
-  "$comment": "The host separately enforces a 65536-byte UTF-8 limit, one YAML document, case-insensitive duplicate and alias checks, permission semantics, root-only repository/access placement, finite order values, 32-bit article counts, and parseable date/time values. These file, scope, and semantic checks aren't fully expressed by this structural schema.",
+  "description": "One versioned metadata.yml for a directory.",
+  "$comment": "The host ignores unknown top-level fields and unknown fields inside 'space' so older hosts tolerate newer metadata; 'access' and 'repository' stay closed. The host separately enforces a 65536-byte UTF-8 limit, one YAML document, the lowercase spelling of known keys, case-insensitive duplicate and alias checks, deployment-owned 'space' names in any spelling, permission semantics, root-only repository/access/space placement, finite order values, 32-bit article counts, and parseable date/time values. These file, scope, and semantic checks aren't fully expressed by this structural schema.",
   "type": "object",
   "required": [
     "schema"
@@ -94,7 +94,21 @@
       "$ref": "#/$defs/access"
     }
   },
-  "additionalProperties": false,
+  "additionalProperties": true,
+  "propertyNames": {
+    "pattern": "\\S",
+    "not": {
+      "enum": [
+        "permissions",
+        "requires",
+        "roles",
+        "id",
+        "visibility",
+        "internal_peer",
+        "deliberately_public"
+      ]
+    }
+  },
   "allOf": [
     {
       "not": {
@@ -227,9 +241,73 @@
         "stylesheet-path": { "$ref": "#/$defs/scalar" },
         "description": { "$ref": "#/$defs/scalar" },
         "repository-url": { "$ref": "#/$defs/scalar" },
-        "default-theme": { "$ref": "#/$defs/scalar" }
+        "default-theme": { "$ref": "#/$defs/scalar" },
+        "id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "route-base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[\\u0009-\\u000D\\u0020]*/*([A-Za-z0-9][A-Za-z0-9._-]*)?/*[\\u0009-\\u000D\\u0020]*$"
+        },
+        "allow-gpt-bot": { "$ref": "#/$defs/boolean" },
+        "access": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[\\u0009-\\u000D\\u0020]*([Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt][Ee][Dd])?[\\u0009-\\u000D\\u0020]*$"
+        },
+        "access-file-required": { "$ref": "#/$defs/boolean" },
+        "role-scope": { "$ref": "#/$defs/scalar" },
+        "prerender": {
+          "type": "object",
+          "properties": {
+            "enabled": { "$ref": "#/$defs/boolean" },
+            "write-back": { "$ref": "#/$defs/boolean" },
+            "min-source-bytes": {
+              "anyOf": [
+                { "type": ["integer", "null"], "minimum": 0, "maximum": 9223372036854775807 },
+                { "type": "string", "pattern": "^\\s*\\+?[0-9]+\\s*$" }
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "search": {
+          "type": "object",
+          "properties": {
+            "enabled": { "$ref": "#/$defs/boolean" },
+            "client-enabled": { "$ref": "#/$defs/boolean" },
+            "immutable-file-system": { "$ref": "#/$defs/boolean" }
+          },
+          "additionalProperties": true
+        }
       },
-      "additionalProperties": false
+      "additionalProperties": true,
+      "propertyNames": {
+        "pattern": "\\S",
+        "not": {
+          "enum": [
+            "source",
+            "blob",
+            "filesystem",
+            "file-system",
+            "file_system",
+            "accessfilerequired",
+            "access_file_required",
+            "rolescope",
+            "role_scope",
+            "routebase",
+            "route_base",
+            "allowgptbot",
+            "allow_gpt_bot"
+          ]
+        }
+      }
     },
     "scalar": {
       "type": [

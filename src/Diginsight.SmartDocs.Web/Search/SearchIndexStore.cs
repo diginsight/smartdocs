@@ -43,7 +43,7 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
     IHostApplicationLifetime lifetime, TimeProvider clock, ILogger<SearchIndexStore> logger,
     FileSystemWatchState watchers) : ISearchIndexStore, IAsyncDisposable
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { AllowDuplicateProperties = false };
     private readonly Dictionary<string, Slot> slots = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim writer = new(1);
     private readonly SemaphoreSlim readers = new(4);
@@ -57,12 +57,19 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id });
 
-        bool blob = content.Get(space.Id).Source is BlobContentSource;
-        string revision = blob ? await revisions.ReadyRevisionAsync(space, ct) : FileRevision(space);
+        var snapshot = content.Get(space.Id).Source is BlobContentSource ? await revisions.ReadyAsync(space, ct) : null;
+        if (snapshot?.Release is { SearchSha256: null }) return null;
+        string revision = snapshot?.Revision ?? FileRevision(space);
+        string key = snapshot?.Release is null ? space.Id : $"{space.Id}/{revision}/{snapshot.ManifestSha256}";
         Task pending;
+        Slot slot;
         lock (gate)
         {
-            if (!slots.TryGetValue(space.Id, out Slot? slot)) slots[space.Id] = slot = new Slot();
+            foreach (var unused in slots.Where(s => s.Key != key && s.Value.Active is null &&
+                s.Value.Filling is { IsCompletedSuccessfully: true } && clock.GetUtcNow() >= s.Value.RetryAt).ToArray())
+                slots.Remove(unused.Key);
+            if (!slots.TryGetValue(key, out Slot? found)) slots[key] = found = new Slot();
+            slot = found;
             if (slot.Active is { } active && active.Revision == revision && Current(space, revision)) return Pin(active);
             if (!Current(space, revision)) return null;
             if (slot.Active is { } old) Retire(slot, old);
@@ -74,14 +81,18 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
                 slot.Attempt = revision;
                 // A shared build must neither inherit the reader's HttpContext nor stop when that reader types again.
                 using (ExecutionContext.SuppressFlow())
-                    slot.Filling = Task.Run(() => FillAsync(slot, space, revision, stopping.Token));
+                    slot.Filling = Task.Run(() => FillAsync(slot, space, revision, snapshot, stopping.Token));
             }
             pending = slot.Filling;
         }
-        try { await pending.WaitAsync(TimeSpan.FromMilliseconds(200), ct); }
+        try
+        {
+            if (snapshot?.Release is null) await pending.WaitAsync(TimeSpan.FromMilliseconds(200), ct);
+            else await pending.WaitAsync(ct); // The immutable fill has its own deadline; a cold switch is not an outage.
+        }
         catch (TimeoutException) { return null; }
         lock (gate)
-            return slots[space.Id].Active is { } ready && ready.Revision == revision && Current(space, revision)
+            return slot.Active is { } ready && ready.Revision == revision && Current(space, revision)
                 ? Pin(ready) : null;
     }
 
@@ -110,24 +121,30 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
         return instance + "-" + generation.ToString(CultureInfo.InvariantCulture);
     }
 
-    private async Task FillAsync(Slot slot, SpaceOptions space, string revision, CancellationToken ct)
+    private async Task FillAsync(Slot slot, SpaceOptions space, string revision,
+        BlobRevisionCoordinator.Snapshot? snapshot, CancellationToken stoppingToken)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { spaceId = space.Id, revision });
 
-        await writer.WaitAsync(ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        if (snapshot?.Release is not null) timeout.CancelAfter(TimeSpan.FromMinutes(15));
+        CancellationToken ct = timeout.Token;
+        bool acquired = false;
         string? stage = null;
         try
         {
-            if (!Current(space, revision)) return;
+            await writer.WaitAsync(ct);
+            acquired = true;
+            if (snapshot?.Release is null && !Current(space, revision)) return;
             SiteOptions site = options.Value;
             SearchBuildSettings settings = new(space.Id, space.IsRootMounted ? "/" : space.NormalizedRouteBase,
                 spaces.Prefixed.Select(s => s.NormalizedRouteBase).ToArray(), site.AssetFolders.ToArray());
             long limit = site.Search.MaxIndexBytes;
             BlobContentSource? blob = content.Get(space.Id).Source as BlobContentSource;
             // The search objects of a revision live in the layout its marker was read from.
-            StorageLayout? layout = blob is null ? null : revisions.LayoutOf(space.Id, revision);
-            if (blob is not null && layout is null) return;
-            SearchArtifact? artifact = blob is null ? null : await ReadManifestAsync(blob.Container, layout!, revision, settings, limit, ct);
+            StorageLayout layout = snapshot?.Layout ?? StorageLayout.Current;
+            SearchArtifact? artifact = blob is null ? null :
+                await ReadManifestAsync(blob.Container, layout, revision, snapshot?.Release, settings, limit, ct);
             // Reserve peak scratch space (SQLite compaction / compressed + decoded file). Only one fill owns it.
             long scratch = artifact is null ? limit * 3 : artifact.DecodedBytes + artifact.EncodedBytes;
             lock (gate)
@@ -154,13 +171,13 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
             }
             else
             {
-                await MaterializeAsync(blob.Container, layout!, artifact!, stage, ct);
+                await MaterializeAsync(blob.Container, layout, artifact!, stage, ct);
             }
             Validate(artifact!, settings, limit);
             ct.ThrowIfCancellationRequested();
             lock (gate)
             {
-                if (!Current(space, revision)) return;
+                if (snapshot?.Release is null && !Current(space, revision)) return;
                 Generation generation = new(space, revision, artifact!, stage);
                 slot.Active = generation;
                 residentBytes += generation.Size;
@@ -168,6 +185,11 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
                 logger.LogInformation("Activated search index for {SpaceId}: {Articles} articles, {Bytes} bytes",
                     space.Id, artifact!.Articles, generation.Size);
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+        {
+            lock (gate) slot.RetryAt = clock.GetUtcNow().AddSeconds(5);
+            logger.LogWarning("Search fill deadline expired for {SpaceId}", space.Id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
             JsonException or SqliteException or InvalidOperationException or RequestFailedException)
@@ -178,19 +200,24 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
         finally
         {
             try { if (stage is not null) Directory.Delete(stage, true); }
-            finally { writer.Release(); }
+            finally { if (acquired) writer.Release(); }
         }
     }
 
     private static async Task<SearchArtifact> ReadManifestAsync(BlobContainerClient container, StorageLayout layout,
-        string revision, SearchBuildSettings settings, long limit, CancellationToken ct)
+        string revision, BlobRelease? release, SearchBuildSettings settings, long limit, CancellationToken ct)
     {
         BlobDownloadStreamingResult download = (await container.GetBlobClient($"{layout.SearchPrefix}/revisions/{revision}/manifest.json")
             .DownloadStreamingAsync(cancellationToken: ct)).Value;
         await using Stream input = download.Content;
         if (download.Details.ContentLength is <= 0 or > 16384) throw new InvalidDataException("Invalid search manifest length.");
-        Publication? manifest = await JsonSerializer.DeserializeAsync<Publication>(input, Json, ct);
+        byte[] bytes = new byte[download.Details.ContentLength];
+        await input.ReadExactlyAsync(bytes, ct);
+        Publication? manifest = JsonSerializer.Deserialize<Publication>(bytes, Json);
         if (manifest?.Revision != revision || manifest.Artifact is null) throw new InvalidDataException("Search publication mismatch.");
+        if (release is not null && (BlobRelease.Digest(bytes) != release.SearchManifestSha256 ||
+            manifest.ContentSha256 != release.ContentSha256 || manifest.Artifact.Sha256 != release.SearchSha256))
+            throw new InvalidDataException("Search index does not belong to this release.");
         Validate(manifest.Artifact, settings, limit);
         return manifest.Artifact;
     }
@@ -286,7 +313,7 @@ public sealed class SearchIndexStore(IOptions<SiteOptions> options, SpaceRegistr
         readers.Dispose();
     }
 
-    private sealed record Publication(string Revision, SearchArtifact Artifact);
+    private sealed record Publication(string Revision, SearchArtifact Artifact, string? ContentSha256 = null);
     private sealed class Slot
     {
         public Generation? Active;

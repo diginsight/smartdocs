@@ -96,6 +96,10 @@ internal static class SearchHostChecks
         b.Services.AddSingleton<INavBuilder>(new NavigationRegressionChecks.Navigation());
         b.Services.AddSingleton<FolderRecordProvider>();
         b.Services.AddSingleton<ReaderCountComposer>();
+        var author = Diginsight.SmartDocs.Web.Desktop.DesktopViewer.FromArgs(["--desktop", root]);
+        b.Services.AddScoped<IReaderRoleSource>(sp =>
+            sp.GetRequiredService<IHttpContextAccessor>().HttpContext!.Request.Headers.ContainsKey("Fixture-All")
+                ? author : new PrincipalRoleSource());
         b.Services.AddScoped<ReaderAccess>();
         await using var app = b.Build();
         string fixtureKey = Guid.NewGuid().ToString("N");
@@ -157,6 +161,15 @@ internal static class SearchHostChecks
         Assert(guest.Complete && guest.Articles.Select(a => a.SpaceId).SequenceEqual(["open"]) &&
             guest.Articles[0].Matches[0].Href == "/open/start#ports", "Anonymous federation reveals only the matching public section.");
         observed.AssertAccess(["open"], ["open"]);
+        client.DefaultRequestHeaders.Add("Fixture-All", "yes");
+        foreach (string id in new[] { "alpha", "beta" })
+            Assert(await Json<SearchManifestResponse>(await Ready(id)) is { Mode: "server", IndexUrl: null },
+                "Author mode permits search but doesn't make a restricted index public.");
+        var all = await Json<SearchQueryResponse>(await Query(null, "commissioning"));
+        Assert(all.Articles.Select(a => a.SpaceId).ToHashSet().SetEquals(["open", "alpha", "beta"]),
+            "Author search includes both role-restricted spaces and the public space.");
+        observed.AssertAccess(["open", "alpha", "beta", "cold"], ["open", "alpha", "beta"]);
+        client.DefaultRequestHeaders.Remove("Fixture-All");
         foreach (var (role, allowed, denied) in new[] { ("Blue", "alpha", "beta"), ("Green", "beta", "alpha") })
         {
             Role(role);
@@ -223,6 +236,8 @@ internal static class SearchHostChecks
             (await Query(null, "commissioning")).StatusCode == HttpStatusCode.NoContent, "Revoked guest gets neither bytes, 304 nor hidden counts.");
         observed.AssertAccess([], []);
         Role("Green");
+        Assert(await Json<SearchManifestResponse>(await Ready("open")) is { Mode: "server", IndexUrl: null },
+            "After rebuilding, the newly private space only offers server search.");
         Assert((await client.GetAsync(local.IndexUrl)).StatusCode == HttpStatusCode.NotFound, "A permitted private reader cannot reuse a public download.");
         string article = Path.Combine(open.FileSystem.RootPath, "start.md");
         File.Move(article, Path.Combine(open.FileSystem.RootPath, "moved.md"));

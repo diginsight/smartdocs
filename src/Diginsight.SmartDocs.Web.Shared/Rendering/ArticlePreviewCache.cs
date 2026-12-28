@@ -1,3 +1,5 @@
+using Diginsight.SmartDocs.Web.Shared.Services;
+
 namespace Diginsight.SmartDocs.Web.Shared.Rendering;
 
 /// <summary>
@@ -34,6 +36,24 @@ public sealed class ArticlePreviewCache
 
     /// <summary>Raised, outside the lock, with the keys of entries removed by an invalidation.</summary>
     public event Action<IReadOnlyCollection<string>>? Invalidated;
+
+    /// <summary>Also raised for the initial, oversize or preview-disabled article, which has no entry.</summary>
+    public event Action<string>? SourceChanged;
+
+    public void NotifySourceChanged(string path)
+    {
+        lock (_gate)
+        {
+            foreach (string route in _entries.Keys.ToArray())
+            {
+                if (PageLoader.Candidates(route).Contains(path, StringComparer.OrdinalIgnoreCase))
+                    RemoveLocked(route);
+            }
+        }
+
+        // The view replaces any pending check, so don't also wake it via Invalidated.
+        SourceChanged?.Invoke(path);
+    }
 
     public int Count
     {

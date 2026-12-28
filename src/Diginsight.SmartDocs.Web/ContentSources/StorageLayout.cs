@@ -12,6 +12,11 @@ public sealed record StorageLayout(string Name, string MarkerBlob, string Search
     public static readonly StorageLayout Current =
         new("current", Root + "/revision.json", Root + "/search/v1", Root + "/render");
 
+    internal static string ReleaseManifest(string revision) => $"{Root}/releases/{revision}/manifest.json";
+    internal static string ContentRoot(string revision) => $"{Root}/content/{revision}/";
+    internal static StorageLayout WithRenders(string revision) =>
+        Current with { RenderRoot = $"{Root}/renders/{revision}" };
+
     /// <summary>
     /// The layout published before <see cref="Root"/> existed. Read only as a fallback for containers
     /// not yet republished; publishers delete it once they have committed <see cref="Current"/>.

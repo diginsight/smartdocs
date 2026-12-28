@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Diginsight.Components.Configuration;
 using Diginsight.Diagnostics;
@@ -11,15 +12,23 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
 namespace Diginsight.SmartDocs.Web.Desktop;
 
-internal sealed class DesktopViewer
+internal sealed partial class DesktopViewer
 {
     public const string Switch = "--desktop";
     public const string ManifestExtension = ".smartdocs-spaces";
+    private const string SelectionHelp = "Select one local folder, .spaces file, or .smartdocs-spaces file. " +
+        "Use --desktop [--rbacenabled true|false] <target>. RBAC is off by default.";
+    private static readonly HashSet<string> DefaultNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "default.spaces", "default.smartdocs-spaces", "defaut.spaces", "defaut.smartdocs-spaces"
+    };
     private const int MaxManifestBytes = 64 * 1024;
     private const string OpenPath = "/_desktop/open/";
     private static readonly Regex Slug = new(@"\A[a-z0-9][a-z0-9-]{0,62}\z");
@@ -28,53 +37,132 @@ internal sealed class DesktopViewer
     private readonly string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string cookie = "SmartDocsDesktop-" + Guid.NewGuid().ToString("N");
     private string? host;
+    private volatile bool viewerOpened;
 
     private DesktopViewer(Site site) => Definition = site;
 
     private Site Definition { get; }
+    public bool RbacEnabled { get; private set; }
 
     public static DesktopViewer FromArgs(string[] args)
     {
-        if (args.Length != 2 || string.IsNullOrWhiteSpace(args[1]))
-            throw new ArgumentException("Select one folder or one .smartdocs-spaces file.");
+        bool rbacEnabled = args switch
+        {
+            [Switch, _] => false,
+            [Switch, "--rbacenabled", string value, _] => value.ToLowerInvariant() switch
+            {
+                "true" or "$true" => true,
+                "false" or "$false" => false,
+                _ => throw new ArgumentException(SelectionHelp)
+            },
+            _ => throw new ArgumentException(SelectionHelp)
+        };
+        string target = args[^1];
+        if (string.IsNullOrWhiteSpace(target) || target.StartsWith("--", StringComparison.Ordinal))
+            throw new ArgumentException(SelectionHelp);
 
-        string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[1]));
+        DesktopViewer viewer = OpenTarget(target);
+        viewer.RbacEnabled = rbacEnabled;
+        return viewer;
+    }
+
+    private static DesktopViewer OpenTarget(string target)
+    {
+        string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
+        CheckLocalDrive(path);
         if (Directory.Exists(path))
         {
             CheckRoot(path);
-            string title = Path.GetFileName(path);
-            Space space = new()
+            FileSystemInfo[] defaults;
+            try
             {
-                Id = "local", Title = title, Root = path, RouteBase = "/"
-            };
-            ApplyPresentation(space);
-            return new(new Site { Title = space.Title, Spaces = [space] });
+                defaults = new DirectoryInfo(path).EnumerateFileSystemInfos()
+                    .Where(entry => DefaultNames.Contains(entry.Name) &&
+                        (entry is FileInfo || entry.Attributes.HasFlag(FileAttributes.ReparsePoint)))
+                    .OrderBy(entry => entry.Name, StringComparer.Ordinal).ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidDataException("Cannot check this folder for a default collection. Check read permissions or open a file explicitly.", ex);
+            }
+            if (defaults.Length > 1)
+                throw new InvalidDataException($"Conflicting defaults: {string.Join(", ", defaults.Select(f => f.Name))}. Open one file explicitly or rename the others.");
+            if (defaults.Length == 0)
+            {
+                Space space = new() { Id = "local", Title = Path.GetFileName(path), Root = path, RouteBase = "/" };
+                ApplyPresentation(space);
+                return new(new Site { Title = space.Title, Spaces = [space] });
+            }
+            path = defaults[0].FullName;
         }
 
-        if (!Path.GetExtension(path).Equals(ManifestExtension, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Select an existing folder or a .smartdocs-spaces file.");
+        string extension = Path.GetExtension(path);
+        if (!extension.Equals(ManifestExtension, StringComparison.OrdinalIgnoreCase) &&
+            !extension.Equals(".spaces", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(SelectionHelp);
 
-        using FileStream stream = File.OpenRead(path);
-        var bytes = new byte[MaxManifestBytes + 1];
-        int length = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-        if (length > MaxManifestBytes)
-            throw new InvalidDataException("The SmartDocs Spaces file exceeds 64 KiB.");
-        using var buffer = new MemoryStream(bytes, 0, length);
-        using var reader = new StreamReader(buffer);
+        try
+        {
+            byte[] bytes = ReadLocalFile(path, MaxManifestBytes);
+            using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(false, true));
+            string text = reader.ReadToEnd();
+            var events = new Parser(new StringReader(text));
+            bool alias = false;
+            bool tagged = false;
+            int depth = 0;
+            while (events.MoveNext())
+            {
+                alias |= events.Current is AnchorAlias;
+                tagged |= events.Current is NodeEvent { Tag.IsEmpty: false };
+                depth += events.Current?.NestingIncrease ?? 0;
+                if (depth > 64)
+                    throw new InvalidDataException("Reduce YAML nesting to at most 64 levels.");
+            }
+
+            var yaml = new YamlStream();
+            yaml.Load(new StringReader(text));
+            if (yaml.Documents.Count != 1 || yaml.Documents[0].RootNode is not YamlMappingNode document ||
+                !document.Children.TryGetValue("version", out YamlNode? version) || version is not YamlScalarNode number)
+                throw new InvalidDataException("Use one YAML mapping with version: 1 or version: 2.");
+            return number.Value switch
+            {
+                "1" => ReadLegacy(path, text),
+                "2" when alias => throw new InvalidDataException("Replace YAML aliases with explicit entries in version 2."),
+                "2" when tagged => throw new InvalidDataException("Remove explicit YAML tags from the version 2 collection."),
+                "2" when reader.CurrentEncoding.CodePage != Encoding.UTF8.CodePage =>
+                    throw new InvalidDataException("Save the version 2 file as UTF-8."),
+                "2" => ReadCollection(path, document),
+                _ => throw new InvalidDataException("Unsupported version. Use version: 1 or version: 2.")
+            };
+        }
+        catch (YamlException ex)
+        {
+            throw new InvalidDataException($"Correct the YAML in {Path.GetFileName(path)} at line {ex.Start.Line}, column {ex.Start.Column}. Check for duplicate or invalid keys.", ex);
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new InvalidDataException($"Save {Path.GetFileName(path)} as UTF-8.", ex);
+        }
+    }
+
+    private static DesktopViewer ReadLegacy(string path, string text)
+    {
+        using var reader = new StringReader(text);
         Site site = new DeserializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance)
                                              .WithDuplicateKeyChecking().Build().Deserialize<Site>(reader)
                                              ?? throw new InvalidDataException("The SmartDocs Spaces file is empty.");
         if (site.Version != 1 || string.IsNullOrWhiteSpace(site.Title) || site.Spaces is not { Count: > 0 and <= 32 })
             throw new InvalidDataException("A SmartDocs Spaces file needs version: 1, a title, and one to 32 spaces.");
 
-        foreach (Space space in site.Spaces)
+        for (int i = 0; i < site.Spaces.Count; i++)
         {
+            Space space = site.Spaces[i];
             if (space is null || !Slug.IsMatch(space.Id ?? "") || string.IsNullOrWhiteSpace(space.Title) ||
                 string.IsNullOrWhiteSpace(space.Root))
-                throw new InvalidDataException("Each space needs a lowercase slug as id, a title, and a folder as root.");
+                throw new InvalidDataException($"Entry {i + 1}: use a lowercase slug as id, a title, and a folder as root.");
             space.RouteBase ??= "/" + space.Id;
             if (!space.RouteBase.StartsWith('/') || !Slug.IsMatch(space.RouteBase[1..]))
-                throw new InvalidDataException($"Space '{space.Id}' needs a routeBase such as '/guides'.");
+                throw new InvalidDataException($"Entry {i + 1}: use a routeBase such as '/guides'.");
             space.Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(space.Root, Path.GetDirectoryName(path)!));
             CheckRoot(space.Root);
             ApplyPresentation(space);
@@ -118,6 +206,31 @@ internal sealed class DesktopViewer
             settings[key + "FileSystem:RootPath"] = space.Root;
             settings[key + "FileSystem:WatchForChanges"] = "true";
             settings[key + "FileSystem:SkipReparsePoints"] = "true";
+            // Keep policy classification (including search download eligibility) independent of filtering.
+            var policy = space.Options ?? space.LegacyPresentation;
+            if (policy is not null)
+            {
+                settings[key + "Access"] = policy.Access ?? "";
+                settings[key + "AccessFileRequired"] = (policy.AccessFileRequired == true).ToString();
+                settings[key + "RoleScope"] = policy.RoleScope;
+            }
+            if (space.Options is { } options)
+            {
+                settings[key + "Search:Enabled"] = options.Search?.Enabled?.ToString();
+                settings[key + "Search:ClientEnabled"] = options.Search?.ClientEnabled?.ToString();
+                settings[key + "Prerender:MinSourceBytes"] = options.Prerender?.MinSourceBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                void Disable(string setting, bool? requested)
+                {
+                    settings[key + setting] = "false";
+                    if (requested == true)
+                        loggerFactory.CreateLogger<DesktopViewer>().LogWarning(
+                            "Entry {Entry}: Desktop disables {Setting} for live, read-only sources.", i + 1, setting);
+                }
+                Disable("AllowGptBot", options.AllowGptBot);
+                Disable("Search:ImmutableFileSystem", options.Search?.ImmutableFileSystem);
+                Disable("Prerender:Enabled", options.Prerender?.Enabled);
+                Disable("Prerender:WriteBack", options.Prerender?.WriteBack);
+            }
         }
 
         builder.Configuration.Sources.Clear();
@@ -157,6 +270,7 @@ internal sealed class DesktopViewer
             response.Headers.CacheControl = "no-store";
             if (HttpMethods.IsGet(request.Method) && request.Path.Value == OpenPath + secret)
             {
+                viewerOpened = true;
                 response.Cookies.Append(cookie, secret, new CookieOptions
                 {
                     HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/"
@@ -171,14 +285,46 @@ internal sealed class DesktopViewer
                 return;
             }
 
+            if (request.Path == "/_desktop/signin")
+            {
+                if (!HttpMethods.IsPost(request.Method))
+                {
+                    response.Headers.Allow = "POST";
+                    response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+                    return;
+                }
+                if (fetchSite != "same-origin" || origin.Length == 0 || request.Headers["X-SmartDocs-Desktop"] != "signin")
+                {
+                    response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                    context.RequestAborted, app.Lifetime.ApplicationStopping);
+                try
+                {
+                    await SignInAsync(context.RequestServices, cancellation.Token);
+                    response.StatusCode = StatusCodes.Status204NoContent;
+                }
+                catch (DesktopSignInException ex)
+                {
+                    await Results.Problem(title: ex.Message, statusCode: StatusCodes.Status503ServiceUnavailable)
+                        .ExecuteAsync(context);
+                }
+                return;
+            }
+
             // A local file must never execute as a document from the viewer's origin.
             if (request.Path.StartsWithSegments("/_content"))
             {
                 response.Headers.Append("Content-Security-Policy", "sandbox; default-src 'none'");
-                response.OnStarting(static state =>
+                response.OnStarting(state =>
                 {
                     var raw = (HttpResponse)state;
                     string? type = raw.ContentType?.Split(';', 2)[0];
+                    if (type == "text/css" && raw.StatusCode == StatusCodes.Status200OK &&
+                        stylesheets.Contains(raw.HttpContext.Request.Path.Value ?? ""))
+                        return Task.CompletedTask;
                     if (type is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp" or
                         "image/avif" or "image/x-icon" or "image/bmp" or "image/svg+xml" or "text/markdown" or "text/plain"))
                     {
@@ -194,12 +340,12 @@ internal sealed class DesktopViewer
 
     public async Task RunAsync(WebApplication app)
     {
-        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
-
         string edge = FindEdge();
         string profile = Directory.CreateTempSubdirectory("smartdocs-viewer-").FullName;
         try
         {
+            // Complete the activity while the host's logging providers are still alive.
+            using var activity = Observability.ActivitySource.StartMethodActivity(logger);
             await app.StartAsync();
             var address = new Uri(app.Urls.Single());
             Volatile.Write(ref host, address.Authority);
@@ -277,6 +423,7 @@ internal sealed class DesktopViewer
         if (presentation is null)
             return;
 
+        space.LegacyPresentation = presentation;
         space.Title = string.IsNullOrWhiteSpace(presentation.Title) ? space.Title : presentation.Title;
         space.Icon = presentation.Icon ?? space.Icon;
         space.IconPath = presentation.IconPath ?? space.IconPath;
@@ -297,7 +444,7 @@ internal sealed class DesktopViewer
         return edge;
     }
 
-    private static async Task<Process?> FindRelaunchedBrowserAsync(Process launcher)
+    private async Task<Process?> FindRelaunchedBrowserAsync(Process launcher)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { launcherId = launcher.Id });
 
@@ -327,6 +474,9 @@ internal sealed class DesktopViewer
             }
             while (Process32Next(snapshot, ref entry));
         }
+        // The viewer may already have opened and closed during the launcher handoff.
+        if (launcher.ExitCode == 0 && viewerOpened)
+            return null;
         throw new InvalidOperationException($"Microsoft Edge closed before the viewer started (exit code {launcher.ExitCode}).");
     }
 
@@ -355,7 +505,7 @@ internal sealed class DesktopViewer
 
     public static void ShowError(Exception ex)
     {
-        Console.Error.WriteLine(ex);
+        Console.Error.WriteLine(ex.Message);
         if (OperatingSystem.IsWindows())
             MessageBox(IntPtr.Zero, ex.Message, "SmartDocs Desktop", 0x10);
     }
@@ -364,7 +514,7 @@ internal sealed class DesktopViewer
     private static extern int MessageBox(IntPtr window, string text, string title, uint type);
 
     public static bool IsLaunchError(Exception ex) =>
-        ex is IOException or UnauthorizedAccessException or ArgumentException or
+        ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
             InvalidOperationException or Win32Exception or YamlException;
 
     private sealed class Site
@@ -376,6 +526,10 @@ internal sealed class DesktopViewer
 
     private sealed class Space
     {
+        [YamlIgnore]
+        public SpacePresentation? Options { get; init; }
+        [YamlIgnore]
+        public SpacePresentation? LegacyPresentation { get; set; }
         public string Id { get; set; } = "";
         public string Title { get; set; } = "";
         public string? Description { get; set; }

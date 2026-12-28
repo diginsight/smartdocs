@@ -19,7 +19,11 @@ public sealed record RepositoryMetadata(
     ImmutableDictionary<string, string?> InternalPeer,
     ImmutableArray<string> DeliberatelyPublic);
 
-/// <summary>Optional presentation overrides supplied by a space's content root.</summary>
+/// <summary>
+/// Space settings supplied by a space's content root. Folder and version 1 desktop launches prefer
+/// root presentation. Version 2 entries and web configuration override ordinary root values; access
+/// restrictions combine. Storage (source, blob, filesystem) is never read from content.
+/// </summary>
 public sealed record SpacePresentation(
     string? Title,
     string? Icon,
@@ -27,7 +31,19 @@ public sealed record SpacePresentation(
     string? StylesheetPath,
     string? Description,
     string? RepositoryUrl,
-    string? DefaultTheme);
+    string? DefaultTheme,
+    string? Id = null,
+    string? RouteBase = null,
+    bool? AllowGptBot = null,
+    string? Access = null,
+    bool? AccessFileRequired = null,
+    string? RoleScope = null,
+    SpacePrerenderMetadata? Prerender = null,
+    SpaceSearchMetadata? Search = null);
+
+public sealed record SpacePrerenderMetadata(bool? Enabled, bool? WriteBack, long? MinSourceBytes);
+
+public sealed record SpaceSearchMetadata(bool? Enabled, bool? ClientEnabled, bool? ImmutableFileSystem);
 
 /// <summary>A parsed document and its distinct, server-side projections.</summary>
 public sealed record MetadataDocument(

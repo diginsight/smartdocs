@@ -22,13 +22,25 @@ public static class RoleProviderLoader
     public static IServiceCollection AddRoleProvider(this IServiceCollection services,
         IConfiguration configuration, SiteOptions site, SignInConfiguration signIn,
         ILogger logger, out IReadOnlyList<string> delegatedScopes, string? baseDirectory = null)
+        => AddProvider(services, configuration, site, signIn.Enabled, true, logger, out delegatedScopes, baseDirectory);
+
+    internal static IReadOnlyList<string> AddDesktopRoleProvider(this IServiceCollection services,
+        IConfiguration configuration, SiteOptions site, ILogger logger)
+    {
+        AddProvider(services, configuration, site, true, false, logger, out var scopes, null);
+        return scopes;
+    }
+
+    private static IServiceCollection AddProvider(IServiceCollection services, IConfiguration configuration,
+        SiteOptions site, bool signInEnabled, bool hosted, ILogger logger,
+        out IReadOnlyList<string> delegatedScopes, string? baseDirectory)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(RoleProviderLoader.logger);
 
         delegatedScopes = [];
         IConfigurationSection section = configuration.GetSection(RoleProviderOptions.Section);
         RoleProviderOptions options = section.Get<RoleProviderOptions>() ?? new();
-        options.Validate(site.Authorization, signIn.Enabled);
+        options.Validate(site.Authorization, signInEnabled);
         services.AddSingleton(options);
 
         foreach (SpaceOptions space in site.Spaces)
@@ -52,7 +64,7 @@ public static class RoleProviderLoader
                 logger.LogInformation("External role provider is disabled by {Setting}; using Entra ID roles",
                     $"{RoleProviderOptions.Section}:IsEnabled");
             }
-            services.AddSingleton<IRoleProvider, EntraIdRoleProvider>();
+            if (hosted) services.AddSingleton<IRoleProvider, EntraIdRoleProvider>();
             return services;
         }
 
@@ -84,9 +96,12 @@ public static class RoleProviderLoader
                 throw new InvalidOperationException("Type must register exactly one IRoleProvider.");
             }
 
-            services.AddSingleton<RoleProviderSignInHook>();
-            services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
-                .PostConfigure<RoleProviderSignInHook>(static (oidc, hook) => hook.Configure(oidc));
+            if (hosted)
+            {
+                services.AddSingleton<RoleProviderSignInHook>();
+                services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
+                    .PostConfigure<RoleProviderSignInHook>(static (oidc, hook) => hook.Configure(oidc));
+            }
             logger.LogInformation("Loaded role provider assembly {Assembly} version {Version} at {Location}, module {Type}",
                 assembly.GetName().Name, assembly.GetName().Version, assembly.Location, type.FullName);
             return services;

@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
-using Markdig.Helpers;
 
 namespace Diginsight.SmartDocs.Web.Shared.Rendering;
 
@@ -13,9 +12,6 @@ public sealed record RenderedSearchText(string? FirstHeading, IReadOnlyList<Sear
     private sealed record Part(string? Anchor, StringBuilder Heading, StringBuilder Body);
 
     private static readonly Regex Whitespace = new(@"\s+", RegexOptions.CultureInvariant);
-    private static readonly Regex Attributes = new(
-        """(?<name>[^\s=/>]+)(?:\s*=\s*(?:"(?<v>[^"]*)"|'(?<v>[^']*)'|(?<v>[^\s>]+)))?""",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public static RenderedSearchText Extract(RenderedPage page, string? declaredTitle = null, int skipPrefix = 0)
     {
@@ -40,34 +36,24 @@ public sealed record RenderedSearchText(string? FirstHeading, IReadOnlyList<Sear
                 continue;
             }
 
-            if (html.AsSpan(at).StartsWith("<!--", StringComparison.Ordinal))
-            {
-                int end = html.IndexOf("-->", at + 4, StringComparison.Ordinal);
-                at = end < 0 ? html.Length : end + 3;
-                continue;
-            }
-            var slice = new StringSlice(html, at, html.Length - 1);
             bool omitContent = at < skipPrefix;
-            if (!HtmlHelper.TryParseHtmlTag(ref slice, out string? tag))
+            if (!RenderedHtmlTag.TryRead(html, ref at, out var tag))
             {
                 if (suppressed is null && !omitContent) target.Append('<');
                 at++;
                 continue;
             }
 
-            at = slice.Start;
-            if (tag[1] is '!' or '?') continue; // Comments, declarations and processing instructions.
-            bool closing = tag[1] == '/';
-            int start = closing ? 2 : 1, endName = start;
-            while (endName < tag.Length && !char.IsWhiteSpace(tag[endName]) && tag[endName] is not '/' and not '>') endName++;
-            string name = tag[start..endName].ToLowerInvariant();
+            if (tag.Name.Length == 0) continue;
+            bool closing = tag.Closing;
+            string name = tag.Name;
             bool block = name is "p" or "br" or "li" or "ul" or "ol" or "dt" or "dd" or "blockquote"
                 or "div" or "section" or "tr" or "td" or "th" or "pre" or "hr" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6";
             string? id = null, alt = null;
             bool hidden = name is "nav" or "template" or "noscript" or "svg";
             if (!closing)
             {
-                foreach (Match attr in Attributes.Matches(tag, endName))
+                foreach (Match attr in tag.Attributes)
                 {
                     string value = WebUtility.HtmlDecode(attr.Groups["v"].Value);
                     switch (attr.Groups["name"].Value.ToLowerInvariant())
@@ -81,35 +67,21 @@ public sealed record RenderedSearchText(string? FirstHeading, IReadOnlyList<Sear
                     }
                 }
                 if (id is not null) ids[id] = ids.GetValueOrDefault(id) + 1;
-                // In raw-text elements even strings that look like HTML tags are not elements.
-                if (name is "script" or "style" or "textarea" or "title")
-                {
-                    int end = at;
-                    while ((end = html.IndexOf("</" + name, end, StringComparison.OrdinalIgnoreCase)) >= 0)
-                    {
-                        var close = new StringSlice(html, end, html.Length - 1);
-                        int delimiter = end + 2 + name.Length;
-                        if (delimiter < html.Length && (html[delimiter] == '>' || char.IsWhiteSpace(html[delimiter])) &&
-                            HtmlHelper.TryParseHtmlTag(ref close, out _)) { end = close.Start; break; }
-                        end += 2;
-                    }
-                    at = end < 0 ? html.Length : end;
-                    continue;
-                }
+                if (name is "script" or "style" or "textarea" or "title") continue;
             }
 
             if (suppressed is not null)
             {
                 if (name == suppressed)
                 {
-                    if (!closing && !tag.EndsWith("/>", StringComparison.Ordinal)) suppressionDepth++;
+                    if (!closing && !tag.Text.EndsWith("/>", StringComparison.Ordinal)) suppressionDepth++;
                     else if (closing && --suppressionDepth == 0) suppressed = null;
                 }
                 continue;
             }
             if (!closing && hidden)
             {
-                if (!tag.EndsWith("/>", StringComparison.Ordinal) && name is not ("img" or "input" or "br" or "hr" or "link" or "meta" or "source" or "wbr"))
+                if (!tag.Text.EndsWith("/>", StringComparison.Ordinal) && name is not ("img" or "input" or "br" or "hr" or "link" or "meta" or "source" or "wbr"))
                 {
                     suppressed = name;
                     suppressionDepth = 1;

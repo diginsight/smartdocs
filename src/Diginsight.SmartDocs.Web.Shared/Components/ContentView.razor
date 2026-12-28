@@ -51,7 +51,7 @@ else
 {
     @if (_trail.Count > 0 || _prev is not null || _next is not null || _checking || _checkFailed)
     {
-        <nav class="breadcrumb" aria-label="Breadcrumb">
+        <nav class="breadcrumb @(_trail.Count == 0 && _prev is null && _next is null ? "status-only" : null)" aria-label="Breadcrumb">
             <div class="breadcrumb-trail">
                 @for (int i = 0; i < _trail.Count; i++)
                 {
@@ -79,8 +79,9 @@ else
             <span class="article-check" role="status" aria-live="polite">
                 @if (_checkFailed)
                 {
-                    <span>Couldn't check for updates</span>
-                    <button type="button" class="article-check-retry" @onclick="RetryCheck" disabled="@_checking">Retry</button>
+                    <span>Couldn't check for updates
+                        <button type="button" class="article-check-retry" @onclick="RetryCheck">Retry</button>
+                    </span>
                 }
                 else if (_checking)
                 {

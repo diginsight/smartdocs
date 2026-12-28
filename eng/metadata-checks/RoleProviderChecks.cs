@@ -3,6 +3,7 @@ using System.Runtime.Loader;
 using System.Security.Claims;
 using Diginsight.SmartDocs.Authorization;
 using Diginsight.SmartDocs.Web.Authorization;
+using Diginsight.SmartDocs.Web.Desktop;
 using Diginsight.SmartDocs.Web.Endpoints;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 using Microsoft.AspNetCore.Authentication;
@@ -18,6 +19,7 @@ internal static class RoleProviderChecks
 {
     public static async Task RunAsync(Action<bool, string> assert)
     {
+        await DesktopAsync(assert);
         assert(RoleSet.Anonymous.Id == "anonymous", "anonymous role-set identifier pin");
         assert(RoleSet.SignedIn([]).Id == "s-314bc2162f251895cd4ac6a1b2eb6e07", "empty signed-in identifier pin");
         assert(RoleSet.SignedIn(["Reader"]).Id == "s-1206c16b28958ac3c90a1103468b0afc", "reader identifier pin");
@@ -51,6 +53,157 @@ internal static class RoleProviderChecks
             "shell projection maps StylesheetPath to a mounted content URL, empty when unset");
         await LoaderAsync(assert);
         await HookAsync(assert);
+        await EnrichmentParityAsync(assert);
+    }
+
+    private static async Task EnrichmentParityAsync(Action<bool, string> assert)
+    {
+        var options = new RoleProviderOptions { TimeoutSeconds = 1, MaxScopedRoles = 1 };
+        var site = Options.Create(Site());
+        foreach (string scenario in new[] { "success", "overflow", "failure", "timeout" })
+        {
+            var provider = new Fake(async (_, ct) =>
+            {
+                if (scenario == "timeout") await Task.Delay(Timeout.Infinite, ct);
+                if (scenario == "failure") throw new InvalidOperationException("fixture");
+                return new ResolvedRoles(new HashSet<string> { "Reader" }, scenario == "overflow"
+                    ? [new("Writer", "repo-b"), new("Editor", "repo-a")] : [new("Editor", "repo-a")]);
+            });
+            var logger = new Warnings();
+            var oidc = new OpenIdConnectOptions();
+            new RoleProviderSignInHook(provider, options, site, logger).Configure(oidc);
+            var context = Context(oidc);
+            var direct = new ReaderRoleEnricher(provider, options, site, logger, logRoleValues: false);
+            var result = await direct.ResolveAsync(context.Principal!, default);
+            await oidc.Events.OnTicketReceived(context);
+            assert(context.Principal!.Claims.Select(c => (c.Type, c.Value))
+                    .SequenceEqual(result.Principal.Claims.Select(c => (c.Type, c.Value))) &&
+                RoleSet.FromPrincipal(context.Principal).Equals(RoleSet.FromPrincipal(result.Principal)) &&
+                result.Degraded == (scenario is "failure" or "timeout") &&
+                result.Degraded == context.Properties!.ExpiresUtc.HasValue &&
+                !context.HttpContext.Items.ContainsKey(DelegatedTokenSource.TicketReader),
+                $"Shared enrichment matches the hosted ticket and clears its reader after {scenario}.");
+        }
+    }
+
+    internal sealed class AllFilesSource : IReaderRoleSource
+    {
+        public RoleSet Resolve(ClaimsPrincipal? user) => RoleSet.AllFiles;
+    }
+
+    private static async Task DesktopAsync(Action<bool, string> assert)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("smartdocs-reader-");
+        try
+        {
+            DesktopViewer Open(bool rbac) => DesktopViewer.FromArgs(["--desktop", "--rbacenabled", rbac.ToString(), root.FullName]);
+            var claims = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "fixture"), new("roles", "Editor")]));
+            var reader = DesktopSignInClient.ReaderFromResult(claims);
+            assert(reader.Identity!.IsAuthenticated && RoleSet.FromPrincipal(reader).Roles.SetEquals(["Editor"]),
+                "The successful MSAL result supplies raw claims, not a cookie authentication type.");
+            var missing = Config(assembly: @"plugins\missing.dll");
+            var unfiltered = new TestClient(failSilent: true);
+            var author = await Launch(missing, unfiltered, rbac: false);
+            assert(author.IsAllFiles && unfiltered.Calls == 1 && unfiltered.SilentCalls == 0,
+                "RBAC off allows sign-in without loading even a missing role provider or trimming by token roles.");
+
+            var empty = new ConfigurationBuilder().Build();
+            await ExpectFailure(empty, null, "Desktop:SignIn:ClientId", rbac: false);
+            await ExpectFailure(empty, null, "Desktop:SignIn:ClientId");
+            await ExpectFailure(missing, new TestClient(), "failed to load");
+            await ExpectFailure(empty, new TestClient(new OperationCanceledException()), "cancelled");
+            await ExpectFailure(empty, new TestClient(new HttpRequestException("private details")), "sign-in failed");
+
+            var client = new TestClient();
+            var builtin = await Launch(empty, client);
+            assert(client.Calls == 1 && builtin.Roles.Contains("Legacy"), "Built-in desktop sign-in snapshots token roles once.");
+            var plugin = await Launch(Config(), new TestClient());
+            assert(plugin.IsSignedIn && plugin.Roles.Count == 0 && plugin.RolesIn("repo-a").SetEquals(["Reader"]) &&
+                plugin.RolesIn("repo-b").Count == 0, "Desktop plugin replaces token roles and respects scope.");
+            var delegated = Config(type: "SampleRoleProvider.DelegatedModule");
+            var delegatedClient = new TestClient();
+            var editor = await Launch(delegated, delegatedClient);
+            assert(editor.Roles.SetEquals(["Editor"]) && delegatedClient.SilentCalls == 1,
+                "The delegated plugin acquired only its declared scope for the signed-in reader.");
+            await ExpectFailure(delegated, new TestClient(failSilent: true), "role lookup failed");
+            await ExpectFailure(Config(type: "SampleRoleProvider.DelegatedModule", extra: new("TimeoutSeconds", "1")),
+                new TestClient(timeout: true), "role lookup failed");
+
+            async Task<RoleSet> Launch(IConfiguration config, TestClient? fake, bool rbac = true)
+            {
+                var viewer = Open(rbac);
+                var services = new ServiceCollection();
+                services.AddSingleton(Options.Create(Site()));
+                viewer.AddReader(services, config, Site(), NullLogger.Instance);
+                if (fake is not null) services.AddSingleton<IDesktopSignInClient>(fake);
+                await using var container = services.BuildServiceProvider();
+                assert(container.GetService<IPostConfigureOptions<OpenIdConnectOptions>>() is null,
+                    "Desktop never wires the hosted ticket hook.");
+                var before = rbac ? RoleSet.Anonymous : RoleSet.AllFiles;
+                assert(!viewer.IsSignedIn && viewer.Resolve(Principal()).Equals(before) && (fake?.Calls ?? 0) == 0,
+                    "Desktop opens signed out and ignores hosted principals in either view.");
+                try
+                {
+                    await Task.WhenAll(viewer.SignInAsync(container, default), viewer.SignInAsync(container, default));
+                }
+                catch (DesktopSignInException)
+                {
+                    assert(!viewer.IsSignedIn && viewer.Resolve(null).Equals(before),
+                        "A failed sign-in leaves the original visibility intact.");
+                    throw;
+                }
+                assert(viewer.IsSignedIn && fake?.Calls == 1, "Concurrent sign-ins publish one reader.");
+                if (container.GetService<IDelegatedTokenSource>() is { } tokens)
+                {
+                    try
+                    {
+                        await tokens.GetAccessTokenAsync(["other"], default);
+                        assert(false, "Undeclared delegation must fail.");
+                    }
+                    catch (InvalidOperationException ex) when (ex.Message.Contains("declared")) { }
+                }
+                return container.GetRequiredService<IReaderRoleSource>().Resolve(null);
+            }
+
+            async Task ExpectFailure(IConfiguration config, TestClient? fake, string reason, bool rbac = true)
+            {
+                try
+                {
+                    await Launch(config, fake, rbac);
+                }
+                catch (Exception ex) when (DesktopViewer.IsLaunchError(ex))
+                {
+                    assert(ex.Message.Contains(reason) && !ex.ToString().Contains("private details"),
+                        $"Expected sanitized desktop error: {reason}, got {ex.Message}");
+                    return;
+                }
+                throw new InvalidOperationException("Desktop sign-in continued after " + reason);
+            }
+        }
+        finally
+        {
+            root.Delete();
+        }
+    }
+
+    private sealed class TestClient(Exception? failure = null, bool failSilent = false, bool timeout = false) : IDesktopSignInClient
+    {
+        public int Calls { get; private set; }
+        public int SilentCalls { get; private set; }
+        public async Task<ClaimsPrincipal> SignInAsync(CancellationToken ct)
+        {
+            Calls++;
+            await Task.Yield();
+            return failure is null ? Principal() : throw failure;
+        }
+
+        public async Task<string> AcquireSilentAsync(IReadOnlyCollection<string> scopes, CancellationToken ct)
+        {
+            SilentCalls++;
+            if (timeout) await Task.Delay(Timeout.Infinite, ct);
+            if (failSilent || !scopes.SequenceEqual(["fixture.read"])) throw new InvalidOperationException("private details");
+            return "synthetic";
+        }
     }
 
     private static async Task LoaderAsync(Action<bool, string> assert)

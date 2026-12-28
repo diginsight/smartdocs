@@ -2,6 +2,7 @@
 @using Diginsight.SmartDocs.Web.Shared.Sites
 @using Microsoft.Extensions.Options
 @inject IOptions<SiteOptions> Site
+@inject Diginsight.SmartDocs.Web.Shared.Navigation.NavigationBootstrapState Bootstrap
 <!DOCTYPE html>
 <html lang="en">
 
@@ -25,6 +26,10 @@
 <body>
     <Routes @rendermode="InteractiveWebAssembly" />
     <script src="/js/app-ui.js"></script>
+    @if (Bootstrap.Desktop is not null)
+    {
+        <script src="/js/desktop-signin.js"></script>
+    }
     <script src="/_framework/blazor.web.js"></script>
 </body>
 

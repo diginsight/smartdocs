@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Components;
 
 namespace Diginsight.SmartDocs.Web.Shared.Navigation;
 
+public sealed record DesktopReaderState(bool RbacEnabled, bool IsSignedIn);
+
 public sealed class NavigationBootstrapState
 {
     [PersistentState]
@@ -30,6 +32,10 @@ public sealed class NavigationBootstrapState
     /// </summary>
     [PersistentState]
     public BootstrapReader? Reader { get; set; }
+
+    [PersistentState]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DesktopReaderState? Desktop { get; set; }
 
     public bool TryGetLevel(string prefix, out IReadOnlyList<NavChild> level)
     {

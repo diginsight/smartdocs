@@ -26,7 +26,7 @@ public enum AccessFileStatus
 /// A space's parsed <c>metadata.yml</c> access section: the permissions it declares, the ones a reader needs
 /// to see the space, and what each app role grants in this space only.
 /// <para>
-/// The parser is strict on purpose. An unknown key, a duplicate or reserved name, an unknown schema,
+/// The parser is strict on purpose. An unknown access key, a duplicate or reserved name, an unknown schema,
 /// or a reference to an undeclared permission makes the whole file invalid, and an invalid file hides
 /// its space, so a typo can never publish what it was meant to restrict.
 /// </para>

@@ -25,8 +25,13 @@ public sealed class ReaderAccess(
     AccessRequirementResolver requirements,
     FolderRecordProvider folders,
     ReaderCountComposer counts,
-    ILogger<ReaderAccess> logger)
+    ILogger<ReaderAccess> logger,
+    IReaderRoleSource roleSource)
 {
+    public ReaderAccess(SpaceRegistry spaces, SpaceVisibilityEvaluator evaluator, AccessRequirementResolver requirements,
+        FolderRecordProvider folders, ReaderCountComposer counts, ILogger<ReaderAccess> logger)
+        : this(spaces, evaluator, requirements, folders, counts, logger, new PrincipalRoleSource()) { }
+
     private readonly ConcurrentDictionary<string, Lazy<Task<SpaceVisibility>>> spaceVisibility =
         new(StringComparer.OrdinalIgnoreCase);
     private RoleSet? roles;
@@ -52,7 +57,7 @@ public sealed class ReaderAccess(
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
 
-        roles = RoleSet.FromPrincipal(context.User);
+        roles = roleSource.Resolve(context.User);
         requestAborted = context.RequestAborted;
         activity?.SetOutput(new { roles.IsSignedIn });
         return Task.CompletedTask;
@@ -196,7 +201,7 @@ public sealed class ReaderAccess(
     private bool IsOutsideVisible(AccessRequirement requirement)
     {
         string[] permissions = Roles.IsSignedIn ? [AccessRequirement.Authenticated] : [];
-        return requirement.IsCoveredBy(permissions);
+        return Roles.Covers(requirement, permissions);
     }
 
     private static bool IsSiteHome(NavChild child) => !child.IsSection && child.Route is { Length: 0 };

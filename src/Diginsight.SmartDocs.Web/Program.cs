@@ -123,7 +123,10 @@ public class Program
             services.AddParallelService(configuration);
 
             // Razor Components host with interactive WebAssembly components (prerendered by default).
-            services.AddScoped<NavigationBootstrapState>();
+            services.AddScoped(_ => new NavigationBootstrapState
+            {
+                Desktop = desktop is null ? null : new(desktop.RbacEnabled, desktop.IsSignedIn)
+            });
             services.AddRazorComponents()
                 .AddInteractiveWebAssemblyComponents()
                 .RegisterPersistentService<NavigationBootstrapState>(RenderMode.InteractiveWebAssembly);
@@ -148,6 +151,21 @@ public class Program
             services.Configure<SiteOptions>(configuration.GetSection("Site"));
             SiteOptions siteOptions = configuration.GetSection("Site").Get<SiteOptions>()
                 ?? throw new InvalidOperationException("Missing 'Site' configuration section.");
+            IReadOnlyList<ThemeOption> themes = ThemeCatalog.Resolve(siteOptions.Themes);
+
+            // A space's identity, mount and presentation may come from its root metadata.yml; the
+            // deployment always owns where the content is stored. The composed list replaces the bound
+            // one everywhere, so the registry, the shell and IOptions<SiteOptions> agree.
+            var startupDigests = new Dictionary<SpaceOptions, string>();
+            if (desktop is null)
+            {
+                siteOptions.Spaces = SpaceMetadataComposer.Compose(
+                    configuration.GetSection("Site:Spaces"),
+                    SpaceMetadataComposer.CreateReader(environment.ContentRootPath, observabilityManager.LoggerFactory),
+                    theme => themes.Any(t => t.Id == theme),
+                    logger, startupDigests);
+                services.PostConfigure<SiteOptions>(options => options.Spaces = siteOptions.Spaces);
+            }
 
             // A site default or session lifetime the host can't enforce stops it here, like a
             // misconfigured space; space floors are checked by SpaceRegistry below.
@@ -164,7 +182,6 @@ public class Program
                     logger.LogWarning("Search for {SpaceId} is unavailable: configure a content watcher or declare an immutable snapshot", space.Id);
             }
 
-            IReadOnlyList<ThemeOption> themes = ThemeCatalog.Resolve(siteOptions.Themes);
             foreach (SpaceOptions space in siteOptions.Spaces)
             {
                 if (!string.IsNullOrWhiteSpace(space.DefaultTheme) && !themes.Any(t => t.Id == space.DefaultTheme))
@@ -174,13 +191,21 @@ public class Program
                 }
             }
 
-            // Entra sign-in, wired only when AzureAd:ClientId is set; otherwise the host stays
-            // anonymous-only and registers no authentication service at all.
-            SignInConfiguration signIn = SignInConfiguration.From(configuration);
+            SignInConfiguration signIn = desktop is null ? SignInConfiguration.From(configuration) : new(false);
             services.AddSingleton(signIn);
-            services.AddRoleProvider(configuration, siteOptions, signIn, logger, out var delegatedScopes);
-            services.AddReaderSignIn(configuration, signIn, siteOptions.Authorization, delegatedScopes);
-            logger.LogInformation("Reader sign-in is {State}", signIn.Enabled ? "enabled" : "disabled");
+            if (desktop is null)
+            {
+                services.AddSingleton<IReaderRoleSource, PrincipalRoleSource>();
+                services.AddRoleProvider(configuration, siteOptions, signIn, logger, out var delegatedScopes);
+                services.AddReaderSignIn(configuration, signIn, siteOptions.Authorization, delegatedScopes);
+                logger.LogInformation("Reader sign-in is {State}", signIn.Enabled ? "enabled" : "disabled");
+            }
+            else
+            {
+                // Unmapped-role warnings contain claim values, which aren't desktop diagnostics.
+                builder.Logging.AddFilter(typeof(SpaceVisibilityEvaluator).FullName, LogLevel.Error);
+                desktop.AddReader(services, configuration, siteOptions, logger);
+            }
 
             // Populated after the container is built (see BrandingAssetResolver), so the scoped
             // factory below — which only ever runs once a request is being served — reads the
@@ -213,7 +238,7 @@ public class Program
             // Physical server-side content source for one space: FileSystem (repo clone) or Blob
             // (storage), selected per space. Returned as the concrete type so the caller keeps both
             // the reader and the lister without a downcast.
-            static IContentSource CreatePhysicalContentSource(IServiceProvider sp, SpaceOptions space)
+            IContentSource CreatePhysicalContentSource(IServiceProvider sp, SpaceOptions space)
             {
                 if (string.Equals(space.Source, "FileSystem", StringComparison.OrdinalIgnoreCase))
                 {
@@ -224,7 +249,7 @@ public class Program
                 }
 
                 return new BlobContentSource(space.Blob.AccountUri, space.Blob.ContainerName,
-                    sp.GetRequiredService<ILogger<BlobContentSource>>());
+                    sp.GetRequiredService<ILogger<BlobContentSource>>()) { StartupSha256 = startupDigests.GetValueOrDefault(space) };
             }
 
             // SmartCache over the content source (Diginsight convention). Core options bind from
@@ -314,8 +339,9 @@ public class Program
             // "off" for every key and the read path is the one without them. The write-back queue is
             // only registered when some space can use it.
             services.AddSingleton(new PrerenderPolicy(siteOptions, spaceRegistry));
-            if ((siteOptions.Prerender.Enabled && siteOptions.Prerender.WriteBack) ||
-                siteOptions.Spaces.Any(static s => s.Prerender?.WriteBack == true))
+            if (siteOptions.Spaces.Any(s =>
+                (s.Prerender?.Enabled ?? siteOptions.Prerender.Enabled) &&
+                (s.Prerender?.WriteBack ?? siteOptions.Prerender.WriteBack)))
             {
                 services.AddSingleton<ArtifactWriteBackService>();
                 services.AddSingleton<IArtifactWriteBackScheduler>(
@@ -369,7 +395,8 @@ public class Program
                 sp.GetRequiredService<MetadataInvalidationTracker>(),
                 freshness,
                 TimeProvider.System,
-                sp.GetRequiredService<ILogger<VisibleMetadataFingerprint>>()));
+                sp.GetRequiredService<ILogger<VisibleMetadataFingerprint>>(),
+                sp.GetRequiredService<BlobRevisionCoordinator>()));
             services.AddScoped<ReaderAccess>();
 
             services.AddSingleton<IMarkdownRenderer, MarkdigMarkdownRenderer>();

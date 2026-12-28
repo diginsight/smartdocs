@@ -10,6 +10,7 @@ internal static class MetadataTreeChecks
         var problems = new List<string>();
         var parser = new MetadataParser();
         bool rootPolicy = false;
+        bool rootRequiresPolicy = false;
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.TryPop(out string? folder))
@@ -51,12 +52,16 @@ internal static class MetadataTreeChecks
                 if (outcome.Status != MetadataStatus.Valid)
                     problems.Add($"{entry}: {outcome.Problem}");
                 else if (isRoot)
+                {
                     rootPolicy = outcome.Document?.Access is not null;
+                    // The host ORs space.access-file-required into the configured AccessFileRequired.
+                    rootRequiresPolicy = outcome.Document?.Space?.AccessFileRequired == true;
+                }
             }
         }
 
-        if (requireAccess && !rootPolicy)
-            problems.Add($"{root}: requires a root access policy in versioned metadata.yml (AccessFileRequired).");
+        if ((requireAccess || rootRequiresPolicy) && !rootPolicy)
+            problems.Add($"{root}: requires a root access policy in versioned metadata.yml (AccessFileRequired or space.access-file-required).");
         return problems;
     }
 }

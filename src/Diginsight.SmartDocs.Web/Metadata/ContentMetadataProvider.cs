@@ -19,7 +19,7 @@ public sealed class ContentMetadataProvider(
     ContentFreshnessOptions freshness,
     ILogger<ContentMetadataProvider> logger)
 {
-    public const string CanonicalCacheKind = "metadata-v3";
+    public const string CanonicalCacheKind = "metadata-v5";
 
     private readonly string origin = Guid.NewGuid().ToString("N");
     private readonly ConcurrentDictionary<string, string> reported = new(StringComparer.OrdinalIgnoreCase);

@@ -19,16 +19,24 @@ public sealed class RoleSet : IEquatable<RoleSet>
     private static readonly ImmutableSortedSet<string> NoRoles =
         ImmutableSortedSet.Create<string>(StringComparer.OrdinalIgnoreCase);
 
-    private RoleSet(bool isSignedIn, ImmutableSortedSet<string> roles, ImmutableSortedDictionary<string, ImmutableSortedSet<string>>? scopedRoles = null)
+    private RoleSet(bool isSignedIn, ImmutableSortedSet<string> roles,
+        ImmutableSortedDictionary<string, ImmutableSortedSet<string>>? scopedRoles = null, bool allFiles = false)
     {
         IsSignedIn = isSignedIn;
         Roles = roles;
         ScopedRoles = scopedRoles ?? ImmutableSortedDictionary.Create<string, ImmutableSortedSet<string>>(StringComparer.OrdinalIgnoreCase);
-        Id = ComputeId(isSignedIn, roles, ScopedRoles);
+        IsAllFiles = allFiles;
+        Id = allFiles ? "desktop-all" : ComputeId(isSignedIn, roles, ScopedRoles);
     }
 
     /// <summary>The reader who hasn't signed in: no permission in any space.</summary>
     public static RoleSet Anonymous { get; } = new(false, NoRoles);
+
+    internal static RoleSet AllFiles { get; } = new(false, NoRoles, allFiles: true);
+    internal bool IsAllFiles { get; }
+
+    internal bool Covers(AccessRequirement requirement, IEnumerable<string> permissions) =>
+        IsAllFiles ? !requirement.IsUnresolvable : requirement.IsCoveredBy(permissions);
 
     /// <summary>True when the reader is signed in, and therefore holds <c>authenticated</c> in every space.</summary>
     public bool IsSignedIn { get; }
@@ -129,5 +137,5 @@ public sealed class RoleSet : IEquatable<RoleSet>
     public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Id);
 
     public override string ToString() =>
-        IsSignedIn ? $"signed in [{string.Join(", ", Roles.Concat(ScopedRoles.SelectMany(static s => s.Value.Select(r => $"{r}@{s.Key}"))))}]" : "anonymous";
+        IsSignedIn ? $"signed in [{string.Join(", ", Roles.Concat(ScopedRoles.SelectMany(static s => s.Value.Select(r => $"{r}@{s.Key}"))))}]" : Id;
 }

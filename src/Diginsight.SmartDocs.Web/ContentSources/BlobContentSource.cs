@@ -3,9 +3,9 @@ using Azure.Identity;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Diginsight.Diagnostics;
+using Diginsight.SmartDocs.Web.Caching;
 using Diginsight.SmartDocs.Web.Shared;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
-using log4net.Repository.Hierarchy;
 
 namespace Diginsight.SmartDocs.Web.ContentSources;
 
@@ -24,17 +24,12 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     internal BlobContainerClient Container => _container;
     private readonly BlobContainerClient _container;
     private readonly ILogger<BlobContentSource> logger;
-    private StorageLayout layout = StorageLayout.Current;
+    // Bound once by the coordinator. The singleton never holds a request's active generation.
+    internal Func<CancellationToken, Task<BlobRevisionCoordinator.Snapshot>>? Resolve { get; set; }
+    internal string? StartupSha256 { get; init; }
 
-    /// <summary>
-    /// The layout of this container's reserved objects, as last verified from its publication marker.
-    /// Stored renderings are read from and written to this layout only.
-    /// </summary>
-    internal StorageLayout Layout
-    {
-        get => Volatile.Read(ref layout);
-        set => Volatile.Write(ref layout, value);
-    }
+    private async Task<BlobRevisionCoordinator.Snapshot?> SnapshotAsync(CancellationToken ct) =>
+        Resolve is { } resolve ? await resolve(ct) : null;
 
     public BlobContentSource(BlobContainerClient container, ILogger<BlobContentSource> logger)
     {
@@ -80,12 +75,26 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     private async Task<ContentValidationResult> DownloadAsync(
         string contentKey, string? etag, CancellationToken ct)
     {
+        if (!ContentKeyGuard.IsSafe(contentKey)) return ContentValidationResult.Missing;
+        if ((await SnapshotAsync(ct))?.Release is { } release)
+            return await DownloadSourceAsync(release, contentKey, etag, ct);
         if (!TryGetBlob(contentKey, out BlobClient? blob))
         {
             return ContentValidationResult.Missing;
         }
 
         return await DownloadAsync(blob, etag, ct);
+    }
+
+    internal async Task<ContentValidationResult> DownloadSourceAsync(
+        BlobRelease release, string key, string? etag, CancellationToken ct)
+    {
+        if (!release.Sources.TryGetValue(key, out var entry)) return ContentValidationResult.Missing;
+        var result = await DownloadAsync(_container.GetBlobClient(release.ContentRoot + entry.Path), etag, ct);
+        if (!result.NotModified && (result.Content is not { } file || file.Bytes.LongLength != entry.Length ||
+            BlobRelease.Digest(file.Bytes) != entry.Sha256))
+            throw new BlobPublicationUnavailableException("Missing or corrupt immutable content.");
+        return result;
     }
 
     private static async Task<ContentValidationResult> DownloadAsync(
@@ -126,13 +135,28 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
 
-        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId, Layout);
+        var snapshot = await SnapshotAsync(ct);
+        var release = snapshot?.Release;
+        if (release is not null && (release.Pipeline != pipelineId || !release.Renders.ContainsKey(contentKey)))
+            return ContentValidationResult.Missing;
+        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId, release?.Layout ?? snapshot?.Layout);
         if (name is null)
         {
             return ContentValidationResult.Missing;
         }
 
         ContentValidationResult result = await DownloadAsync(_container.GetBlobClient(name), ifNoneMatchETag, ct);
+        if (release is not null && result.Content is { } file)
+        {
+            var render = release.Renders[contentKey];
+            var source = release.Sources[contentKey];
+            string mounted = (release.RouteBase.Trim('/') + "/" + contentKey).TrimStart('/');
+            if (file.Bytes.LongLength != render.Length || BlobRelease.Digest(file.Bytes) != render.Sha256 ||
+                RenderedArtifacts.TryParse(file.Bytes) is not { } parsed ||
+                !RenderedArtifacts.Matches(parsed, pipelineId, mounted) ||
+                parsed.Header.SourceLength != source.Length || parsed.Header.SourceMd5 != source.Md5)
+                throw new InvalidDataException("Stored rendering does not match the sealed source.");
+        }
         activity?.SetOutput(new { result.NotModified, found = result.NotModified || result.Content is not null });
         return result;
     }
@@ -142,7 +166,9 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { contentKey, pipelineId });
 
-        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId, Layout);
+        var snapshot = await SnapshotAsync(ct);
+        if (snapshot?.Release is not null) return false;
+        string? name = RenderedArtifacts.PathFor(contentKey, pipelineId, snapshot?.Layout);
         if (name is null || Environment.TickCount64 < Interlocked.Read(ref writeDeniedUntilTicks))
         {
             return false;
@@ -200,6 +226,22 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
         }
 
         var items = new List<ChildEntry>();
+        if ((await SnapshotAsync(ct))?.Release is { } release)
+        {
+            var folders = new HashSet<string>(StringComparer.Ordinal);
+            foreach (BlobRelease.Entry entry in release.OrderedSources)
+            {
+                string path = entry.Path;
+                if (!path.StartsWith(p, StringComparison.Ordinal)) continue;
+                int slash = path.IndexOf('/', p.Length);
+                string childPath = slash == -1 ? path : path[..slash];
+                if (slash != -1 && !folders.Add(childPath)) continue;
+                var child = new ChildEntry(childPath[p.Length..], slash != -1, childPath);
+                items.Add(child);
+                if (probe?.Observe(child) == true) return new(items, Complete: false);
+            }
+            return new(items, Complete: true);
+        }
         await foreach (BlobHierarchyItem item in _container.GetBlobsByHierarchyAsync(
                            BlobTraits.None, BlobStates.None, delimiter: "/", prefix: p, cancellationToken: ct))
         {
@@ -226,6 +268,13 @@ public sealed class BlobContentSource : IContentSource, IConditionalContentSourc
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger, () => new { key });
 
+        if ((await SnapshotAsync(ct))?.Release is { } release)
+        {
+            var result = await DownloadSourceAsync(release, key, null, ct);
+            if (result.Content is null) return null;
+            using var stream = new MemoryStream(result.Content.Bytes, writable: false);
+            return await FrontMatter.ReadHeadAsync(stream, ct);
+        }
         if (!TryGetBlob(key, out BlobClient? blob))
         {
             return null;

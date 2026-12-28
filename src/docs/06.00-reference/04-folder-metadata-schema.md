@@ -11,7 +11,7 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-11-07"
+  generated: "2026-12-22"
   verified: "2026-11-07"
   gate_outcome: "fail"
   evidence:
@@ -21,7 +21,7 @@ verification_stamp:
       observed: "2026-11-07"
     - dossier: "_evidence/smartdocs-web/security.md"
       observed: "2026-11-07"
-  open_gaps: 3
+  open_gaps: 4
 -->
 
 # Folder metadata schema
@@ -64,9 +64,11 @@ Fields are optional. Omitted values leave the corresponding navigation default i
 
 ## 🔑 Keys and constraints
 
-Versioned files use `schema: smartdocs-metadata/v1`. Unknown or incorrectly cased keys, duplicate mapping keys, multiple aliases for one field, and invalid non-null typed values are rejected. The parser accepts UTF-8 input of at most 65,536 bytes. ^[smartdocs-web/code-71,smartdocs-web/code-72,smartdocs-web/code-73]
+Versioned files use `schema: smartdocs-metadata/v1`. Duplicate mapping keys, multiple aliases for one field, and invalid non-null typed values are rejected. The parser accepts UTF-8 input of at most 65,536 bytes. ^[smartdocs-web/code-71,smartdocs-web/code-72,smartdocs-web/code-73]
 
-Unversioned flat files, surrounding legacy fences and scalar custom fields are no longer supported. Every document requires the versioned schema. See the [conversion appendix](../11.00-appendix/02-legacy-metadata-conversion.md) before converting literal legacy values.
+> **Not established by the current evidence**: the parser ignores unknown top-level fields and leaves them out of navigation, so an older host keeps serving metadata written for a newer release. It still rejects incorrectly cased known keys such as `Label` and misplaced policy keys such as `requires`. This tolerance postdates the dossier observations; regenerate them to verify it. See the [unified contract](08-unified-metadata-contract.md#-placement-and-version) for examples. ^[gap]
+
+Unversioned flat files and surrounding legacy fences are no longer supported. Every document requires the versioned schema. See the [conversion appendix](../11.00-appendix/02-legacy-metadata-conversion.md) before converting literal legacy values.
 
 The folder's own file supplies its navigation values; they aren't inherited from parent metadata. A declared `order` is compared on the same scale as a name-derived numeric prefix. Count and date seeds are superseded by the counting index when it has a value. ^[smartdocs-web/code-76,smartdocs-web/code-39,smartdocs-web/code-40]
 

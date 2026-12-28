@@ -68,8 +68,9 @@ public static class PageRouteGuard
                 return;
             }
 
+            DesktopReaderState? desktop = context.RequestServices.GetService<NavigationBootstrapState>()?.Desktop;
             bool signInRequired = statusCode == StatusCodes.Status401Unauthorized;
-            bool signInUnavailable = signInRequired && !signInEnabled;
+            bool signInUnavailable = signInRequired && !signInEnabled && desktop is null;
             string returnUrl = AuthEndpoints.ToLocalReturnUrl(
                 context.Request.PathBase.Add(context.Request.Path) + context.Request.QueryString);
             if (signInRequired && signInEnabled && HttpMethods.IsGet(context.Request.Method) && !IsFileName(context.Request.Path)
@@ -108,6 +109,7 @@ public static class PageRouteGuard
                 await new RazorComponentResult<RouteStatusPage>(new
                 {
                     StatusCode = statusCode,
+                    Desktop = desktop,
                     SignInUnavailable = signInUnavailable,
                     SignInUrl = QueryHelpers.AddQueryString(
                         context.Request.PathBase.Add(AuthEndpoints.SignInPath).Value!, "returnUrl", returnUrl),
@@ -169,7 +171,7 @@ public static class PageRouteGuard
 
         ReaderAccess reader = context.RequestServices.GetRequiredService<ReaderAccess>();
         // A private site's anonymous response must not reveal whether the requested route exists.
-        if (!reader.Roles.IsSignedIn && !string.IsNullOrWhiteSpace(context.RequestServices
+        if (reader.Roles.Equals(RoleSet.Anonymous) && !string.IsNullOrWhiteSpace(context.RequestServices
                 .GetRequiredService<IOptions<SiteOptions>>().Value.Authorization.DefaultRequirement))
         {
             return StatusCodes.Status401Unauthorized;

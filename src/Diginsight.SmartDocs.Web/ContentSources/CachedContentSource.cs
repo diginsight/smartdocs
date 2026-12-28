@@ -128,7 +128,8 @@ public sealed class CachedContentSource(
 
                     RenderedArticle article = await RenderedArtifacts.RenderAsync(renderer, contentKey, content.Bytes, innerCt, retrieval);
                     retrieval?.Stage("unknown");
-                    if (artifactAttempted && settings.WriteBack && pipelineId is not null)
+                    if (artifactAttempted && settings.WriteBack && pipelineId is not null &&
+                        (smartCache is not CoordinatedSmartCache coordinated || !coordinated.IsImmutable(key.Path)))
                     {
                         ScheduleWriteBack(
                             key, contentKey, pipelineId, content, article, settings.MinSourceBytes,

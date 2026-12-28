@@ -62,8 +62,9 @@ normal YAML scalar interpretation:
   Invalid numeric values could leave a previous valid value in effect.
 - Old invalid numbers/Booleans/dates could fall back to defaults. Use an explicit
   valid value or omit the field to retain that default; do not retain invalid input.
-- Custom scalar fields are no longer accepted. Preserve needed authoring
-  information in the authoring configuration or prose, not arbitrary metadata keys.
+- Unknown top-level fields, including former custom scalar fields, are ignored
+  and never reach navigation. Preserve needed authoring information in the
+  authoring configuration or prose, not arbitrary metadata keys.
 - Remove closing `---` fences. A leading YAML document marker is legal, but a
   second document, even an empty one, is rejected.
 
@@ -233,8 +234,8 @@ Before removing original files:
 5. Publish through the coordinated publisher with pruning enabled to remove old
    remote carriers. Do not use upload-only publication to retain retired policies.
 6. Deploy/restart the strict host and exercise anonymous, authenticated and
-   role-mapped navigation. The `metadata-v3` namespace prevents reuse of snapshots
-   built by the old lenient parser; normal invalidation still applies.
+   role-mapped navigation. The `metadata-v5` namespace prevents reuse of snapshots
+   built by older parsers; normal invalidation still applies.
 
 The publisher validates metadata before cloud writes. Adopting existing Blob
 content validates its metadata too; a ready publication marker by itself is not

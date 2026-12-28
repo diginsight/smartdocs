@@ -53,6 +53,7 @@ if (!string.IsNullOrWhiteSpace(bootstrapJson) &&
     bootstrap.Levels = restored.Levels;
     bootstrap.FolderRecords = restored.FolderRecords;
     bootstrap.Reader = restored.Reader;
+    bootstrap.Desktop = restored.Desktop;
 }
 
 await host.RunAsync();

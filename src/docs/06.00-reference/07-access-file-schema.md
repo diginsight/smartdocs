@@ -8,11 +8,13 @@ source_sets:
   - domain-model
   - settings-sources
   - test-surface
+  - composition-root
+  - entry-points
 ---
 
 <!--
 verification_stamp:
-  generated: "2026-11-07"
+  generated: "2026-12-27"
   verified: "2026-11-07"
   gate_outcome: "fail"
   evidence:
@@ -24,7 +26,7 @@ verification_stamp:
       observed: "2026-11-07"
     - dossier: "_evidence/smartdocs-web/configuration.md"
       observed: "2026-10-28"
-  open_gaps: 4
+  open_gaps: 7
 -->
 
 # Access-file schema
@@ -80,6 +82,8 @@ Permission and role names use the supported name pattern and are matched case-in
 
 ## ⚠️ Usage constraints
 
+> **Evidence gap — desktop preview.** The dossier predates [desktop filtering](../../../devops/client/README.md#choose-reader-access). Sign-in is available in both views. With `--rbacenabled true`, the viewer applies the root policy to a guest before sign-in and to the resolved reader afterward. The default `false` bypasses valid permission requirements for either reader, not invalid metadata or a missing required policy. The filter doesn't protect local files from other applications.
+
 | Policy state | Outcome |
 |---|---|
 | Missing, `AccessFileRequired: false` | Apply the site and space floors. ^[smartdocs-web/security-25] |
@@ -89,7 +93,7 @@ Permission and role names use the supported name pattern and are matched case-in
 
 Only the versioned canonical `metadata.yml` access section is supported. Separate legacy access files and the compatibility option have been retired. Convert them using the [appendix](../11.00-appendix/02-legacy-metadata-conversion.md) before deploying the strict host.
 
-Root metadata snapshots default to a 31-day read tolerance; invalidation is authoritative. Missing, valid, and invalid outcomes can be cached; unreadable outcomes are retried. The shared `metadata-v3` snapshot supplies policy and navigation facts, not effective reader permissions.
+Root metadata snapshots default to a 31-day read tolerance; invalidation is authoritative. Missing, valid, and invalid outcomes can be cached; unreadable outcomes are retried. The shared `metadata-v5` snapshot supplies policy and navigation facts, not effective reader permissions.
 
 Mounted raw and content-head delivery reject canonical and legacy metadata carriers. Those host guards don't establish protection for copies independently exposed by a public repository or storage endpoint. ^[smartdocs-web/security-29]
 
@@ -107,6 +111,10 @@ Mounted raw and content-head delivery reject canonical and legacy metadata carri
 > **Not established**: the policy and storage boundaries of a deployed environment. The recorded checks don't establish deployed configuration. ^[gap]
 
 > **Not established**: the current refactor's complete role-assigned browser matrix. Reader, Contributor, multiple-role, unmapped-role, and an established role-free session remain unverified. ^[gap]
+
+> **Not established by the current evidence**: the `access` section stays closed while other unknown fields are ignored. An unknown field inside `access` or a misplaced top-level `requires` invalidates the file and hides the space, and a policy nested in an ignored section doesn't satisfy `AccessFileRequired`. The `metadata-v5` namespace keeps earlier snapshots from being reused. These behaviors postdate the dossier observations; regenerate them to verify them. ^[gap]
+
+> **Not established by the current evidence**: the space floor and the policy requirement can also come from the root file's `space` section. `space: {access: authenticated, access-file-required: true}` fills `Site:Spaces[]:Access` only when the deployment leaves it blank and turns `AccessFileRequired` on when the deployment leaves it off, so content can raise the floor but never lower one the deployment set. `space.role-scope` fills a blank `RoleScope`. The host applies these once, at startup, from the [space identity section](08-unified-metadata-contract.md#-space-identity-and-presentation). This behavior postdates the dossier observations; regenerate them to verify it. ^[gap]
 
 > **Not established**: independently repeatable verification from a fresh checkout. The current evidence dossiers are local and excluded from version control; regenerate them before verifying this page elsewhere. ^[gap]
 

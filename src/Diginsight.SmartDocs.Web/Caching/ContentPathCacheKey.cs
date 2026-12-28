@@ -34,6 +34,11 @@ public sealed record ContentPathCacheKey(string Kind, string Path) : IInvalidata
         context.ComposeAndAppend(Kind);
         context.AppendDirect(", Path:");
         context.ComposeAndAppend(Path);
+        if (PublicationRevision is not null)
+        {
+            context.AppendDirect(", PublicationRevision:");
+            context.ComposeAndAppend(PublicationRevision);
+        }
         context.AppendDirect('}');
     }
 

@@ -11,7 +11,7 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-10-28"
+  generated: "2026-12-22"
   verified: "2026-10-28"
   gate_outcome: "pass-with-gaps"
   evidence:
@@ -27,7 +27,7 @@ verification_stamp:
       observed: "2026-10-28"
     - dossier: "_evidence/smartdocs-content/data.md"
       observed: "2026-08-18"
-  open_gaps: 4
+  open_gaps: 5
 -->
 
 # testmcdocs environment
@@ -82,7 +82,7 @@ flowchart TB
 | `Site__MetricsSnapshotPath` | a path under the App Service data directory | the navigation metrics snapshot is written there ^[environment-12]; folder metrics persist between process lifetimes as that JSON snapshot ^[smartdocs-web/data-10] |
 | `Site__InvalidateApiKey` | written only when the optional secret is present | the publish workflow sends the matching `X-Invalidate-Key` header ^[devops-18] ^[devops-26] |
 
-The public base file now has an empty `Site:Spaces` array; the environment overlay must declare complete space elements, including source and storage settings. ^[configuration-07] Environment-specific storage identity belongs in that external overlay. ^[configuration-26] This documentation refresh doesn't establish a deployed reader registration or restricted-space rollout.
+The public base file now has an empty `Site:Spaces` array; the environment overlay declares each space's source and storage settings. ^[configuration-07] Its identifier, route base and presentation can come from the content's root `metadata.yml`, as the open question below records. Environment-specific storage identity belongs in that external overlay. ^[configuration-26] This documentation refresh doesn't establish a deployed reader registration or restricted-space rollout.
 
 ## 🔗 Connections
 
@@ -108,6 +108,8 @@ The public base file now has an empty `Site:Spaces` array; the environment overl
 > **Not established**: no retention or lifecycle policy for the content container was found. The container is created with `az storage container create` and no policy arguments, and the storage account's own settings are not declared in this repository, so whether versioning or soft delete is in force was not established. The publish workflow mirrors the source, which is not the same thing as a retention policy. ^[gap]
 
 > **Not established**: the scaling, availability and networking posture of this environment. Instance count, autoscale rules, availability zones, VNet integration and private-endpoint usage were all sought and none is declared here. ^[gap]
+
+> **Not established by the current evidence**: storage-only `Site:Spaces` entries were added after the last evidence capture. The host fills each key an entry omits from the container's root `metadata.yml` `space:` block at startup, and the publish workflow finds a storage-only entry by the `space.id` its container declares, or by the `space-index` input for a first publication. See the [unified metadata contract](../06.00-reference/08-unified-metadata-contract.md#moving-space-settings-into-metadata). Whether this environment's overlay has been reduced to storage-only entries isn't observable from this repository. ^[gap]
 
 ## 🔗 Related
 

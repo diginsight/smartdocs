@@ -1,16 +1,16 @@
 using Diginsight.SmartDocs.Web.Shared.Navigation;
+using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace Diginsight.SmartDocs.Web.Client;
 
 /// <summary>
-/// WASM client for the navigation metadata hub (<see cref="NavHubContract.Route"/>). It only
-/// receives: the server pushes <c>MetadataChanged</c> (a changed folder + its ancestors' new
-/// absolute counts) and <c>CountsReady</c> (all root counts, once warm-up finishes). Consumers
-/// subscribe to the events and apply the aggregates to the cached nav tree — no polling.
+/// WASM client for the navigation hub (<see cref="NavHubContract.Route"/>). It forwards
+/// changed Markdown keys to the article cache and publishes folder and visibility updates
+/// to navigation subscribers.
 /// </summary>
-public sealed class NavHubClient(NavigationManager nav) : IAsyncDisposable
+public sealed class NavHubClient(NavigationManager nav, ArticlePreviewCache previews) : IAsyncDisposable
 {
     private HubConnection? _connection;
 
@@ -46,6 +46,7 @@ public sealed class NavHubClient(NavigationManager nav) : IAsyncDisposable
 
         _connection.On<IReadOnlyList<FolderRecord>>(
             NavHubContract.MetadataChanged, records => MetadataChanged?.Invoke(records));
+        _connection.On<string>(NavHubContract.ArticleChanged, previews.NotifySourceChanged);
         _connection.On<IReadOnlyList<FolderRecord>>(
             NavHubContract.CountsReady, records => CountsReady?.Invoke(records));
         _connection.On(NavHubContract.RefreshRequired, () => RefreshRequired?.Invoke());

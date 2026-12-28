@@ -15,7 +15,7 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-11-17"
+  generated: "2026-12-22"
   verified: "2026-11-17"
   gate_outcome: "pass-with-gaps"
   evidence:
@@ -31,7 +31,7 @@ verification_stamp:
       observed: "2026-10-28"
     - dossier: "_evidence/smartdocs-web-shared/code.md"
       observed: "2026-10-28"
-  open_gaps: 2
+  open_gaps: 3
 -->
 
 # System architecture
@@ -165,7 +165,7 @@ A count is rendered as `…` while nothing is known, `≥ N` while a floor is kn
 
 **Fail fast on missing configuration.** The `Site` section is bound and then eagerly resolved, throwing `InvalidOperationException` when absent. ^[smartdocs-web/code-06] A misconfigured deployment refuses to start rather than serving an empty site.
 
-**Keep resource identity out of the repository.** The public base declares an empty `Site:Spaces` array; environments supply complete space elements and their storage identity. ^[configuration-07,configuration-26] The SmartCache Service Bus section names a topic but declares no connection string. ^[configuration-11]
+**Keep resource identity out of the repository.** The public base declares an empty `Site:Spaces` array; environments supply each space's storage identity. ^[configuration-07,configuration-26] The rest of a space element — identifier, route base, presentation and access floors — can come from the `space:` block of the space's root `metadata.yml`, as the open question below records. The SmartCache Service Bus section names a topic but declares no connection string. ^[configuration-11]
 
 ## 🏗️ Physical placement
 
@@ -176,6 +176,8 @@ Two deployments host the ASP.NET Core application on Azure App Service as self-c
 > **Not established**: no infrastructure definition exists in this repository. Searches for Bicep, ARM, Terraform, Pulumi, Dockerfile and `azure.yaml` all returned zero results, so the topology above is reconstructed from what the pipelines configure at deploy time rather than from a declared model. ^[gap]
 
 > **Not established**: the Razor markup files were not read during this investigation, so what the layout components render — as distinct from what they hold — is not described here. ^[gap]
+
+> **Not established by the current evidence**: storage-only `Site:Spaces` entries were added after the last evidence capture. At startup, [SpaceMetadataComposer](../../Diginsight.SmartDocs.Web/Sites/SpaceMetadataComposer.cs) fills each key an entry omits from the space's root `metadata.yml` `space:` block, and configured keys win; see the [unified metadata contract](../06.00-reference/08-unified-metadata-contract.md#-space-identity-and-presentation). No dossier record establishes this yet. ^[gap]
 
 ## 🔗 Related
 

@@ -12,6 +12,12 @@ name: 03 · Publish docs content
 # repository — the same file the serving host is configured from. Publishing therefore cannot
 # target a container the site does not read, and a second space needs a Spaces entry rather than
 # another pair of repository secrets.
+#
+# A Spaces entry may state only its Source and Blob settings. The host then takes the space's Id and
+# route base from the space: block of the root metadata.yml in that container, and so does this
+# workflow: an entry without an Id is the one whose container's root metadata declares the requested
+# space. The first publication into a container that declares nothing yet is selected by position
+# with the space-index input.
 
 on:
   push:
@@ -37,9 +43,14 @@ on:
   workflow_dispatch:
     inputs:
       space-id:
-        description: Site:Spaces[].Id to publish into. Must name a Blob-sourced space.
+        description: Id of the Blob-sourced space to publish into - its configured Site:Spaces[].Id, or the space.id of its container's root metadata.yml.
         required: false
         default: diginsight.smartdocs
+        type: string
+      space-index:
+        description: Optional position of the space in Site:Spaces, for an entry without an Id whose container does not declare the space yet (first publication).
+        required: false
+        default: ''
         type: string
       source-path:
         description: Repository-relative folder to publish.
@@ -62,6 +73,7 @@ concurrency:
 
 env:
   SPACE_ID: ${{ inputs.space-id || 'diginsight.smartdocs' }}
+  SPACE_INDEX: ${{ inputs.space-index || '' }}
   SOURCE_PATH: ${{ inputs.source-path || 'src/docs' }}
   INTERNAL_CONFIG_PATH: ${{ inputs.internal-config-path || 'src/Diginsight.SmartDocs.Web/appsettings.TestmcDocs.json' }}
 
@@ -112,9 +124,11 @@ jobs:
       - name: Resolve publish destination
         shell: pwsh
         run: |
-          # Runs before anything is staged: a destination that cannot be resolved should cost
-          # nothing. The space is the single source of truth for where its content lives, so this
-          # step reads rather than decides.
+          # Runs before anything is staged: a destination that cannot be resolved from configuration
+          # should cost nothing. The space is the single source of truth for where its content lives,
+          # so this step reads rather than decides. An entry that configures no Id is named by the
+          # root metadata in its container; "Identify the space from its root metadata" finishes the
+          # resolution after login, with the parser the host uses.
           $overlay = ".private/smartdocs.internal/$env:INTERNAL_CONFIG_PATH"
           if (-not (Test-Path $overlay)) {
             Write-Error "Configuration overlay missing from smartdocs.internal checkout: $overlay"
@@ -122,45 +136,98 @@ jobs:
           }
 
           $json = Get-Content $overlay -Raw | ConvertFrom-Json
-          $space = @($json.Site.Spaces | Where-Object { $_.Id -eq $env:SPACE_ID })[0]
-          if (-not $space) {
-            $known = ($json.Site.Spaces | ForEach-Object { $_.Id }) -join ', '
-            Write-Error "Overlay declares no space with Id '$env:SPACE_ID'. Known spaces: $known"
-            exit 1
-          }
+          # Positions matter (space-index and the host's Site:Spaces:<n>), so nothing is filtered out.
+          $spaces = if ($null -ne $json.Site.Spaces) { @($json.Site.Spaces) } else { @() }
 
-          # A FileSystem space is served from the host's own disk; uploading to blob storage would
-          # succeed and change nothing, which is the worst kind of green run.
-          if ($space.Source -ne 'Blob') {
-            Write-Error "Space '$env:SPACE_ID' has Source '$($space.Source)' and is not published from this workflow"
-            exit 1
+          # This repository is public. Mask every storage location the overlay names before any of them
+          # can reach a later log line - including the ones probed to find a space by its metadata.
+          function Get-AccountName($entry) {
+            # The app addresses storage by URI; the Azure CLI wants the bare account name.
+            $uri = $null
+            if ([Uri]::TryCreate("$($entry.Blob.AccountUri)", [UriKind]::Absolute, [ref]$uri)) { $uri.Host.Split('.')[0] }
           }
-          if (-not $space.Blob.AccountUri -or -not $space.Blob.ContainerName) {
-            Write-Error "Space '$env:SPACE_ID' does not declare Blob:AccountUri and Blob:ContainerName"
-            exit 1
+          foreach ($entry in $spaces) {
+            $name = Get-AccountName $entry
+            if ($name) { Write-Host "::add-mask::$name" }
+            if ($entry.Blob.ContainerName) { Write-Host "::add-mask::$($entry.Blob.ContainerName)" }
           }
-
-          # The app addresses storage by URI; the Azure CLI wants the bare account name.
-          $account = ([Uri]$space.Blob.AccountUri).Host.Split('.')[0]
-          $container = $space.Blob.ContainerName
           $webAppName = $json.Deployment.WebAppName
-          # Blob names are paths inside the space; the host keys its cache on the mounted path, so the
-          # invalidation call prefixes each changed name with the space's route segment.
-          $routePrefix = "$($space.RouteBase)".Trim().Trim('/')
-
-          # This repository is public. Mask before these values reach any later log line.
-          Write-Host "::add-mask::$account"
-          Write-Host "::add-mask::$container"
           if ($webAppName) { Write-Host "::add-mask::$webAppName" }
 
-          @(
-            "STORAGE_ACCOUNT=$account",
-            "STORAGE_CONTAINER=$container",
-            "WEBAPP_NAME=$webAppName",
-            "CONTENT_ROUTE_PREFIX=$routePrefix"
-          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $index = -1
+          if ($env:SPACE_INDEX) {
+            $position = 0
+            if (-not [int]::TryParse($env:SPACE_INDEX, [ref]$position) -or $position -lt 0 -or $position -ge $spaces.Count) {
+              Write-Error "space-index '$env:SPACE_INDEX' is not a position in Site:Spaces (0..$($spaces.Count - 1))"
+              exit 1
+            }
+            if ($spaces[$position].Id -and $spaces[$position].Id -ne $env:SPACE_ID) {
+              Write-Error "Site:Spaces:$position is configured as space '$($spaces[$position].Id)', not '$env:SPACE_ID'"
+              exit 1
+            }
+            $index = $position
+          }
+          for ($i = 0; $i -lt $spaces.Count; $i++) {
+            if ($spaces[$i].Id -and $spaces[$i].Id -eq $env:SPACE_ID -and $index -ne $i) {
+              if ($index -ge 0) {
+                # A configured Id is reserved; the host would refuse the same Id from metadata.
+                Write-Error "Space '$env:SPACE_ID' is configured at Site:Spaces:$i, not at space-index $index"
+                exit 1
+              }
+              $index = $i
+              break
+            }
+          }
 
-          Write-Host "Resolved destination for space '$env:SPACE_ID'"
+          $candidates = @()
+          if ($index -lt 0) {
+            # No entry names the space, so it is one of the Blob entries the host names by their metadata.
+            $candidates = @(for ($i = 0; $i -lt $spaces.Count; $i++) {
+              $entry = $spaces[$i]
+              if (-not $entry.Id -and $entry.Source -eq 'Blob' -and (Get-AccountName $entry) -and $entry.Blob.ContainerName) { $i }
+            })
+            if ($candidates.Count -eq 0) {
+              $known = ($spaces | ForEach-Object { $_.Id } | Where-Object { $_ }) -join ', '
+              Write-Error "Overlay declares no space with Id '$env:SPACE_ID' and no Blob space that takes its Id from its root metadata. Configured Ids: $known"
+              exit 1
+            }
+          }
+          else {
+            $space = $spaces[$index]
+            # A FileSystem space is served from the host's own disk; uploading to blob storage would
+            # succeed and change nothing, which is the worst kind of green run.
+            if ($space.Source -ne 'Blob') {
+              Write-Error "Space '$env:SPACE_ID' has Source '$($space.Source)' and is not published from this workflow"
+              exit 1
+            }
+            if (-not (Get-AccountName $space) -or -not $space.Blob.ContainerName) {
+              Write-Error "Space '$env:SPACE_ID' does not declare Blob:AccountUri and Blob:ContainerName"
+              exit 1
+            }
+          }
+
+          $settings = @(
+            "WEBAPP_NAME=$webAppName",
+            "SPACE_CANDIDATES=$($candidates -join ',')"
+          )
+          if ($index -ge 0) {
+            $settings += "STORAGE_ACCOUNT=$(Get-AccountName $space)"
+            $settings += "STORAGE_CONTAINER=$($space.Blob.ContainerName)"
+            $settings += "SPACE_ID_CONFIGURED=$([bool]$space.Id)"
+            # Blob names are paths inside the space; the host keys its cache on the mounted path, so the
+            # invalidation call prefixes each changed name with the space's route segment. A configured
+            # RouteBase - even an empty one - is what the host mounts; without one it mounts the
+            # route-base of the root metadata, read in the next resolution step.
+            if ($null -ne $space.PSObject.Properties['RouteBase']) {
+              $settings += "CONTENT_ROUTE_PREFIX=$("$($space.RouteBase)".Trim().Trim('/'))"
+              $settings += "SPACE_ROUTE_CONFIGURED=True"
+            }
+            Write-Host "Resolved Site:Spaces:$index for space '$env:SPACE_ID' from configuration"
+          }
+          else {
+            Write-Host "Space '$env:SPACE_ID' is one of Site:Spaces:$($candidates -join ', '), named by their root metadata"
+          }
+          $settings | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Stage content
         shell: pwsh
@@ -228,6 +295,100 @@ jobs:
             --federated-token $oidc.value --output none
           if ($LASTEXITCODE -ne 0) { Write-Error "Azure OIDC login failed"; exit 1 }
 
+      - name: Identify the space from its root metadata
+        shell: pwsh
+        env:
+          NUGET_PACKAGES: ${{ runner.workspace }}\.nuget\packages
+          PYTHONWARNINGS: ignore
+        run: |
+          # The host completes a Spaces entry from the root metadata.yml in its container: a blank Id
+          # becomes space.id and an absent RouteBase becomes space.route-base. This step applies the
+          # same rule with the host's own parser, to the metadata about to be published. It runs right
+          # after login, while the federated credential is fresh, and before anything is written.
+          function Get-SpaceDescription([string[]]$Files) {
+            # One describe-space line per file, in order; each line carries its own status. Only stdout is
+            # captured: the build's diagnostics reach the log directly.
+            $output = @(dotnet run --project eng\metadata-checks\MetadataChecks.csproj -c Release -- describe-space @Files)
+            $lines = @($output | ForEach-Object { "$_" } | Where-Object { $_.StartsWith('{') })
+            if ($lines.Count -ne $Files.Count) {
+              Write-Error "Could not describe the root metadata:`n$($output -join "`n")"
+              exit 1
+            }
+            , @($lines | ForEach-Object { $_ | ConvertFrom-Json })
+          }
+
+          $published = (Get-SpaceDescription @(Join-Path $env:CONTENT_STAGE 'metadata.yml'))[0]
+          if ($env:SPACE_ID_CONFIGURED -ne 'True') {
+            # The host will mount this content under the space.id it declares, so it must be the space asked for.
+            if ($published.status -ne 'Valid' -or -not $published.id) {
+              Write-Error "The space configures no Id and the root metadata.yml being published declares none ($($published.status) $($published.problem))"
+              exit 1
+            }
+            if ($published.id -ne $env:SPACE_ID) {
+              Write-Error "The root metadata.yml being published names space '$($published.id)', not '$env:SPACE_ID'"
+              exit 1
+            }
+          }
+
+          $settings = @()
+          if (-not $env:STORAGE_CONTAINER) {
+            # Find the container whose root metadata declares the space, as the host does at startup.
+            # A container or file that does not exist declares nothing; any other failure stops the run
+            # rather than guess.
+            $json = Get-Content ".private/smartdocs.internal/$env:INTERNAL_CONFIG_PATH" -Raw | ConvertFrom-Json
+            $spaces = @($json.Site.Spaces)
+            $probe = Join-Path $env:RUNNER_TEMP 'smartdocs-space-probe'
+            Remove-Item -Recurse -Force $probe -ErrorAction SilentlyContinue
+            $files = [ordered]@{}
+            foreach ($i in @($env:SPACE_CANDIDATES.Split(',') | ForEach-Object { [int]$_ })) {
+              $account = ([Uri]$spaces[$i].Blob.AccountUri).Host.Split('.')[0]
+              $container = $spaces[$i].Blob.ContainerName
+              $exists = az storage blob exists --account-name $account --container-name $container `
+                --name metadata.yml --auth-mode login --only-show-errors --query exists -o tsv
+              if ($LASTEXITCODE -ne 0) { Write-Error "Could not read the root metadata of Site:Spaces:$i"; exit 1 }
+              if ("$exists".Trim() -ne 'true') { continue }
+              $target = Join-Path $probe "$i/metadata.yml"
+              New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
+              az storage blob download --account-name $account --container-name $container `
+                --name metadata.yml --file $target --auth-mode login --only-show-errors -o none
+              if ($LASTEXITCODE -ne 0) { Write-Error "Could not read the root metadata of Site:Spaces:$i"; exit 1 }
+              $files[[string]$i] = $target
+            }
+            $found = @()
+            if ($files.Count -gt 0) {
+              $described = Get-SpaceDescription @($files.Values)
+              $keys = @($files.Keys)
+              for ($k = 0; $k -lt $keys.Count; $k++) {
+                if ($described[$k].status -eq 'Valid' -and $described[$k].id -eq $env:SPACE_ID) { $found += [int]$keys[$k] }
+              }
+            }
+            if ($found.Count -eq 0) {
+              Write-Error "No container of Site:Spaces:$env:SPACE_CANDIDATES declares space '$env:SPACE_ID' in its root metadata.yml. For a first publication, run this workflow with space-index set to the space's position in Site:Spaces."
+              exit 1
+            }
+            if ($found.Count -gt 1) {
+              Write-Error "The containers of Site:Spaces:$($found -join ', ') all declare space '$env:SPACE_ID'; run this workflow with space-index."
+              exit 1
+            }
+            $space = $spaces[$found[0]]
+            $settings += "STORAGE_ACCOUNT=$(([Uri]$space.Blob.AccountUri).Host.Split('.')[0])"
+            $settings += "STORAGE_CONTAINER=$($space.Blob.ContainerName)"
+            # An entry found by its metadata configures no RouteBase unless it states one.
+            if ($null -ne $space.PSObject.Properties['RouteBase']) {
+              $settings += "CONTENT_ROUTE_PREFIX=$("$($space.RouteBase)".Trim().Trim('/'))"
+              $settings += "SPACE_ROUTE_CONFIGURED=True"
+            }
+            Write-Host "Site:Spaces:$($found[0]) declares space '$env:SPACE_ID' in its root metadata"
+          }
+
+          if ($env:SPACE_ROUTE_CONFIGURED -ne 'True' -and -not ($settings -contains 'SPACE_ROUTE_CONFIGURED=True')) {
+            # Without a configured RouteBase the host mounts space.route-base, else the site root.
+            $route = if ($published.status -eq 'Valid' -and $published.routeBase) { "$($published.routeBase)".Trim().Trim('/') } else { '' }
+            $settings += "CONTENT_ROUTE_PREFIX=$route"
+          }
+          if ($settings.Count -gt 0) { $settings | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          Write-Host "Resolved destination for space '$env:SPACE_ID'"
+
       - name: Compute change set
         shell: pwsh
         env:
@@ -254,7 +415,7 @@ jobs:
 
           $remote = @{}
           foreach ($blob in @($remoteJson | ConvertFrom-Json)) {
-            if ($blob.name.StartsWith('_smartdocs/', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($blob.name -match '^(\.smartdocs|_smartdocs|\.render)(/|$)') { continue }
             if ($blob.name -and -not $blob.name.EndsWith('/')) { $remote[$blob.name.ToLowerInvariant()] = $blob }
           }
 
@@ -264,8 +425,8 @@ jobs:
           $localDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
           foreach ($file in Get-ChildItem $env:CONTENT_STAGE -Recurse -File) {
             $name = $file.FullName.Substring($env:CONTENT_STAGE.Length).TrimStart('\', '/').Replace('\', '/')
-            if ($name.StartsWith('_smartdocs/', [System.StringComparison]::OrdinalIgnoreCase)) {
-              throw 'The _smartdocs folder is reserved for publication control, not staged content.'
+            if ($name -match '^(\.smartdocs|_smartdocs|\.render)(/|$)') {
+              throw 'Publication control and rendering namespaces cannot be staged as content.'
             }
             [void]$local.Add($name)
             for ($slash = $name.LastIndexOf('/'); $slash -gt 0; $slash = $name.LastIndexOf('/', $slash - 1)) {
@@ -300,8 +461,10 @@ jobs:
       - name: Begin durable publication
         shell: pwsh
         run: |
-          if (Test-Path (Join-Path $env:CONTENT_STAGE '_smartdocs')) {
-            throw 'The _smartdocs folder is reserved for publication control.'
+          foreach ($reserved in '.smartdocs', '_smartdocs', '.render') {
+            if (Test-Path (Join-Path $env:CONTENT_STAGE $reserved)) {
+              throw "The $reserved folder is reserved for publication control."
+            }
           }
           az storage container create --account-name $env:STORAGE_ACCOUNT --name $env:STORAGE_CONTAINER `
             --auth-mode login --only-show-errors -o none
@@ -373,7 +536,7 @@ jobs:
           }
 
           $stale = @($remoteNames |
-            Where-Object { -not $_.StartsWith('_smartdocs/', [System.StringComparison]::OrdinalIgnoreCase) -and
+            Where-Object { $_ -notmatch '^(\.smartdocs|_smartdocs|\.render)(/|$)' -and
               -not $_.EndsWith('/') -and -not $directoryNames.Contains($_) -and -not $localSet.Contains($_) })
           if ($stale.Count -eq 0) {
             Write-Host "No stale blobs"

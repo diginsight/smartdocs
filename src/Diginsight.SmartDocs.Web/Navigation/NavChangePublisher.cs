@@ -1,5 +1,6 @@
 using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Authorization;
+using Diginsight.SmartDocs.Web.ContentSources;
 using Diginsight.SmartDocs.Web.Metadata;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
 using Diginsight.SmartDocs.Web.Shared.Sites;
@@ -14,9 +15,8 @@ namespace Diginsight.SmartDocs.Web.Navigation;
 /// value, the new <em>absolute</em> aggregate (plus its coverage) is pushed over <see cref="NavHub"/>,
 /// so sidebar counts and the footer total update live without polling.
 /// <para>
-/// It owns no counting logic. A content change calls <see cref="PublishChangeAsync"/>, which only
-/// stamps the changed folder's ancestor spine — the debounced, deepest-first drain does the folding
-/// and calls back here with exactly the prefixes whose value moved.
+/// The debounced drain folds the changed folder's ancestors. Markdown saves also notify readers
+/// directly, since an edit need not change any aggregate.
 /// </para>
 /// </summary>
 public sealed class NavChangePublisher(
@@ -76,7 +76,7 @@ public sealed class NavChangePublisher(
 
     /// <summary>
     /// Records a changed content <paramref name="path"/>: stamps the folder and every ancestor as
-    /// needing a refold. Synchronous, O(depth), no I/O — the drain is scheduled and debounced.
+    /// needing a refold, then sends visibility-filtered invalidations.
     /// An empty path is a whole-site change, handled by <see cref="RediscoverInBackground"/>.
     /// With warmup disabled, only invalidates metrics and notifies affected readers; no crawl runs.
     /// </summary>
@@ -97,6 +97,33 @@ public sealed class NavChangePublisher(
         else
         {
             metrics.Invalidate(FolderOf(normalized));
+            // An atomic save reports the temporary file as well as the final name. The
+            // temporary path mustn't trigger a lean-mode reload ahead of the article event.
+            if (normalized.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
+
+            if (normalized.EndsWith(".md", StringComparison.OrdinalIgnoreCase) &&
+                ContentKeyGuard.IsSafe(normalized) && spaces.TryResolve(normalized, out SpaceOptions space, out _))
+            {
+                foreach (RoleSet roles in activeRoleSets.Snapshot())
+                {
+                    try
+                    {
+                        if (await evaluator.IsSpaceVisibleAsync(space.Id, roles))
+                        {
+                            await hub.Clients.Group(ActiveRoleSets.GroupOf(roles))
+                                .SendAsync(NavHubContract.ArticleChanged, normalized);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        logger.LogWarning(ex, "Article change delivery failed for a role set");
+                    }
+                }
+
+                // Lean mode normally requests a document reload in lieu of a metrics drain.
+                // For a Markdown edit that would undo the in-place update and lose the selection.
+                return;
+            }
         }
 
         if (!metrics.WarmupEnabled || normalized.Length == 0 || MetadataFiles.IsCarrierKey(normalized))

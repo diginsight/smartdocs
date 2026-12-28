@@ -17,6 +17,8 @@ public sealed class CoordinatedSmartCache(
     ILogger<CoordinatedSmartCache> logger,
     BlobRevisionCoordinator? revisions = null) : ISmartCache
 {
+    internal bool IsImmutable(string path) => revisions?.ImmutableVersion(path) is not null;
+
     public async Task<T> GetAsync<T>(
         object key,
         Func<CancellationToken, Task<T>> fetchAsync,
@@ -30,16 +32,29 @@ public sealed class CoordinatedSmartCache(
         }
         while (true)
         {
-            string? revision = await revisions.VerifyAsync(path.Path, cancellationToken);
-            T value = await inner.GetAsync(path with { PublicationRevision = revision },
-                fetchAsync, operationOptions, callerType, cancellationToken);
-            if (revision == revisions.CurrentVersion(path.Path)) return value;
+            var capture = await revisions.CaptureAsync(path.Path, cancellationToken);
+            if (capture.Snapshots.Count == 0)
+                return await inner.GetAsync(key, fetchAsync, operationOptions, callerType, cancellationToken);
+            T value = await inner.GetAsync(path with { PublicationRevision = capture.Version },
+                ct => revisions.RunPinnedAsync(capture, fetchAsync, ct), operationOptions, callerType, cancellationToken);
+            if (capture.Version == revisions.CurrentVersion(path.Path)) return value;
         }
     }
 
-    public bool TryGetDirectFromMemory(object key, [NotNullWhen(true)] out Type? type, out object? value) =>
-        inner.TryGetDirectFromMemory(key is ContentPathCacheKey path && revisions is not null
-            ? path with { PublicationRevision = revisions.CurrentVersion(path.Path) } : key, out type, out value);
+    public bool TryGetDirectFromMemory(object key, [NotNullWhen(true)] out Type? type, out object? value)
+    {
+        if (key is ContentPathCacheKey path && revisions is not null)
+        {
+            if (!revisions.TryCurrentVersion(path.Path, out string? version))
+            {
+                type = null;
+                value = null;
+                return false;
+            }
+            key = path with { PublicationRevision = version };
+        }
+        return inner.TryGetDirectFromMemory(key, out type, out value);
+    }
 
     public void Invalidate(IInvalidationRule rule)
     {

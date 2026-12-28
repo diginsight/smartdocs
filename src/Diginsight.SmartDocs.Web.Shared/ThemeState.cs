@@ -119,9 +119,8 @@ public static class ThemeCatalog
     }
 
     /// <summary>
-    /// Renders a catalog as CSS. Each theme becomes one <c>.page.theme-{id}</c> rule whose body is
-    /// its tokens, which is exactly the shape these palettes had while they were hand-written into
-    /// the stylesheet — the difference is only who states them.
+    /// Renders each theme as one <c>.page.theme-{id}</c> rule. Default text mixes move
+    /// towards white on dark palettes and black on light ones, unless a token overrides them.
     /// </summary>
     public static string ToCss(IEnumerable<ThemeOption> themes)
     {
@@ -136,6 +135,7 @@ public static class ThemeCatalog
             }
 
             css.Append(".page.theme-").Append(id).AppendLine(" {");
+            css.Append("  --contrast-ink: ").Append(theme.Dark ? "#fff" : "#000").AppendLine(";");
 
             foreach ((string name, string value) in theme.Tokens)
             {
@@ -197,10 +197,6 @@ public static class ThemeCatalog
             option.Tokens[key] = value;
         }
 
-        // The built-ins keep the filled-pill selection the product has always used. Stating it here
-        // rather than in the stylesheet keeps every palette complete on its own terms.
-        option.Tokens["nav-active-bg"] = "var(--selected)";
-        option.Tokens["nav-active-fg"] = "var(--on-brand)";
         return option;
     }
 }

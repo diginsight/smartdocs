@@ -56,6 +56,28 @@ https://localhost:7280/signout-oidc
 
 Keep the registration's tenant and client IDs in the private configuration. Use a separate registration for another deployment rather than assuming app roles granted to one application apply to another.
 
+#### Optional desktop registration
+
+For a [desktop preview](../../../../../devops/client/README.md#choose-reader-access), leave the hosted registration unchanged. Register a separate single-tenant **Mobile and desktop applications** client with the redirect `http://localhost`. The viewer uses the system browser and authorization code flow with PKCE. Don't distribute a web client secret, service credential or certificate.
+
+In the **installed** `appsettings.json`, set the public application ID, directory ID and delegated scopes. Replace the placeholders with approved values. For example:
+
+```json
+{
+  "Desktop": {
+    "SignIn": {
+      "ClientId": "<desktop-application-guid>",
+      "TenantId": "<directory-guid>",
+      "Scopes": ["api://<resource-guid>/reader.read"]
+    }
+  }
+}
+```
+
+The viewer starts signed out and offers **Sign in** in both views. By default (`--rbacenabled $false`), signing in doesn't filter local files or load a role plugin. Set at least one scope explicitly for this case. With `--rbacenabled $true`, visibility starts with public content and changes to the reader's effective permissions after a successful sign-in and reload.
+
+For built-in roles, mirror app role values and assignments on the desktop registration. For a role provider, package a compatible module under `plugins`, reproduce the hosted role scopes, and confirm the required reader claims. Only with RBAC on does the viewer add the module's delegated scopes. Don't combine different API audiences in one request. Obtain consent or preauthorization and confirm the service accepts the desktop client before comparing the same reader in both contexts. Until then, use the hosted site to validate deployment-specific roles.
+
 ### 2. Choose the sign-in credential mode
 
 For the validated local, credential-free mode, allow **ID tokens** under **Implicit grant and hybrid flows**. The observed request uses `response_type=id_token` and `response_mode=form_post`; it doesn't redeem an authorization code. Don't describe that development setup as a tested certificate-based code flow.
@@ -247,6 +269,6 @@ validations:
 article_metadata:
   filename: "02-reader-access-provisioning.md"
   created: "2026-10-28"
-  last_updated: "2026-11-07"
+  last_updated: "2026-12-27"
   version: "1.1"
 -->

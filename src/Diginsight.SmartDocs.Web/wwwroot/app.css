@@ -4,6 +4,7 @@
        the host, so no customer's colours live in this file. Neutral on purpose. */
     --bg: #ffffff;
     --fg: #1f2328;
+    --contrast-ink: #000;
     --muted: #57606a;
     --border: #d0d7de;
     --sidebar: #f6f8fa;
@@ -20,11 +21,6 @@
 
     /* Secondary header band (section tabs). Themes that don't state it get a darkened topbar. */
     --topbar-2: #17539f;
-
-    /* Selected navigation entry. The default is the filled pill used by the palette themes; the
-       ApiDevice-style themes override it with a tinted-text treatment. */
-    --nav-active-bg: var(--selected);
-    --nav-active-fg: var(--on-brand);
 
     /* Header geometry: the fixed panels (notifications, collapsed-sidebar flyout) dock under the
        whole header, so its height is stated once here rather than repeated as a literal. */
@@ -144,6 +140,9 @@ body {
 }
 
 .page {
+    /* Resolve against the current palette here, not against the fallback colours on :root. */
+    --nav-active-bg: color-mix(in srgb, var(--selected) 10%, transparent);
+    --nav-active-fg: color-mix(in srgb, var(--brand) 65%, var(--contrast-ink));
     display: flex;
     flex-direction: column;
     height: 100vh;
@@ -163,6 +162,30 @@ body {
     position: sticky;
     top: 0;
     z-index: 20;
+}
+
+.desktop-access {
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+    padding: .15rem .55rem;
+    font-size: .8rem;
+    white-space: nowrap;
+}
+
+.desktop-reader {
+    white-space: nowrap;
+}
+
+.topbar > #desktop-signin-error:not(:empty) {
+    position: absolute;
+    top: 100%;
+    right: .75rem;
+    max-width: min(28rem, 90vw);
+    padding: .75rem;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid currentColor;
+    border-radius: .35rem;
 }
 
 /* ---- secondary header band: top-level section tabs (ApiDevice-style) ---- */
@@ -348,15 +371,27 @@ body {
     margin-left: auto;
 }
 
-/* The saved copy's update check, in the breadcrumb row so the label never shifts the article. */
+/* Status changes must not rewrap the trail, even when Retry appears. */
+.breadcrumb.status-only {
+    height: 0;
+    margin: 0;
+}
+
 .article-check {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    flex: 0 1 auto;
+    flex: 0 0 0;
     margin-left: auto;
     color: var(--muted);
     white-space: nowrap;
+}
+
+.article-check > span {
+    position: absolute;
+    right: 0;
+    background: var(--bg);
+    padding-inline: 0.35rem;
 }
 
 .article-check+.breadcrumb-nav {
@@ -588,6 +623,49 @@ body {
     height: auto;
 }
 
+.markdown-body .screenshot {
+    text-align: center;
+}
+
+.markdown-body p.screenshot {
+    margin: 1.5em 0 0.4em;
+}
+
+.markdown-body .screenshot > img,
+.markdown-body .screenshot > a > img {
+    display: block;
+    width: auto;
+    max-width: min(100%, 960px);
+    max-height: 70vh;
+    margin-inline: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 12px rgb(0 0 0 / 8%);
+}
+
+.markdown-body .screenshot a.full-size {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+    cursor: zoom-in;
+}
+
+.markdown-body .screenshot-caption {
+    font-size: 0.875em;
+    color: color-mix(in srgb, var(--muted) 70%, var(--contrast-ink));
+    text-align: center;
+}
+
+.markdown-body .screenshot-caption a {
+    color: inherit;
+}
+
+.markdown-body p.screenshot-caption {
+    max-width: min(100%, 960px);
+    margin: 0 auto 1.75em;
+}
+
 .markdown-body a {
     color: var(--brand);
 }
@@ -687,6 +765,24 @@ body {
 .markdown-body pre code {
     background: none;
     padding: 0;
+}
+
+/* Keep the monospace face at prose size and align both nesting orders with the mark. */
+.markdown-body mark code:not(pre *),
+.markdown-body code:has(mark):not(pre *),
+.markdown-body code:not(pre *) mark {
+    font-family: ui-monospace, monospace;
+    line-height: 1.2;
+    padding: 0.125em 0.3em 0;
+    border-radius: 2px;
+}
+
+.markdown-body mark code:not(pre *),
+.markdown-body code:not(pre *) mark {
+    background: color-mix(in srgb, var(--mark-bg) 80%, #ffbc00);
+    color: color-mix(in srgb, var(--mark-fg) 75%, var(--contrast-ink));
+    font-weight: 400;
+    margin-inline: -0.12em; /* Offset the mark's inline padding so there's no pale rim. */
 }
 
 /* Mermaid: not a code block. Show a muted hint until the client turns it into a centered SVG. */
@@ -1657,7 +1753,7 @@ body {
 }
 
 .space-switcher-item.active {
-    color: var(--brand);
+    color: var(--nav-active-fg);
     font-weight: 600;
     background: var(--nav-active-bg);
 }

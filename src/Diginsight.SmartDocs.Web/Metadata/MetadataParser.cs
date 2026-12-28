@@ -5,6 +5,7 @@ using System.Text;
 using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Authorization;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
+using Diginsight.SmartDocs.Web.Shared.Sites;
 using Microsoft.Extensions.Logging.Abstractions;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
@@ -53,7 +54,22 @@ public sealed class MetadataParser : IMetadataDocumentParser
     private static readonly HashSet<string> SpaceKeys = new(StringComparer.Ordinal)
     {
         "title", "icon", "icon-path", "stylesheet-path", "description", "repository-url", "default-theme",
+        "id", "route-base", "allow-gpt-bot", "access", "access-file-required", "role-scope", "prerender", "search",
     };
+
+    // Compared without case, '-' or '_'. Storage stays with the deployment. Identity and access keys must use
+    // their exact spelling, because ignoring a misspelled one would mount or expose the space differently.
+    private static readonly HashSet<string> DeploymentOwnedSpaceKeys = new(StringComparer.Ordinal)
+    {
+        "source", "blob", "filesystem",
+    };
+
+    private static readonly IReadOnlyDictionary<string, string> StrictSpaceKeys =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["id"] = "id", ["routebase"] = "route-base", ["allowgptbot"] = "allow-gpt-bot",
+            ["access"] = "access", ["accessfilerequired"] = "access-file-required", ["rolescope"] = "role-scope",
+        };
 
     private static readonly HashSet<string> ReservedNavigationKeys = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -96,26 +112,27 @@ public sealed class MetadataParser : IMetadataDocumentParser
             var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach ((string key, YamlNode node) in root)
             {
+                // Unknown fields are skipped so an older host keeps serving content written for a newer one.
+                // Known and reserved names stay strict, so a mis-cased or misplaced policy still fails closed.
+                NavigationKeys.TryGetValue(key, out string? canonical);
+                if (canonical is null && !ReservedNavigationKeys.Contains(key))
+                {
+                    continue;
+                }
+
                 if (!key.Equals(key.ToLowerInvariant(), StringComparison.Ordinal))
                 {
                     throw new MetadataFormatException("Versioned metadata keys must use their documented lowercase spelling.");
                 }
 
-                if (key.Equals("schema", StringComparison.OrdinalIgnoreCase))
+                if (key is "schema" or "access" or "repository" or "space")
                 {
                     continue;
                 }
 
-                if (key.Equals("access", StringComparison.OrdinalIgnoreCase) ||
-                    key.Equals("repository", StringComparison.OrdinalIgnoreCase) ||
-                    key.Equals("space", StringComparison.OrdinalIgnoreCase))
+                if (canonical is null)
                 {
-                    continue;
-                }
-
-                if (!NavigationKeys.TryGetValue(key, out string? canonical))
-                {
-                    throw new MetadataFormatException($"Unknown metadata key '{Safe(key)}'.");
+                    throw new MetadataFormatException($"Reserved key '{Safe(key)}' is not allowed at the top level.");
                 }
                 if (!aliases.Add(canonical))
                 {
@@ -138,18 +155,7 @@ public sealed class MetadataParser : IMetadataDocumentParser
             {
                 if (!isContentRoot)
                     throw new MetadataFormatException("'space' is supported only at a space's content root.");
-                Dictionary<string, YamlNode> fields = Mapping(spaceNode, "space", StringComparer.Ordinal);
-                RejectUnknown(fields, SpaceKeys, "space");
-                string? repositoryUrl = OptionalScalar(fields, "repository-url");
-                if (!string.IsNullOrEmpty(repositoryUrl) &&
-                    (!Uri.TryCreate(repositoryUrl, UriKind.Absolute, out Uri? uri) ||
-                     uri.Scheme is not ("http" or "https")))
-                    throw new MetadataFormatException("'space.repository-url' must be an HTTP(S) URL.");
-                space = new SpacePresentation(
-                    OptionalScalar(fields, "title"), OptionalScalar(fields, "icon"),
-                    OptionalScalar(fields, "icon-path"), OptionalScalar(fields, "stylesheet-path"),
-                    OptionalScalar(fields, "description"), repositoryUrl,
-                    OptionalScalar(fields, "default-theme"));
+                space = ParseSpace(spaceNode);
             }
             if (root.TryGetValue("repository", out YamlNode? repositoryNode))
             {
@@ -231,6 +237,101 @@ public sealed class MetadataParser : IMetadataDocumentParser
             OptionalScalar(fields, "visibility"),
             peer.ToImmutable(),
             publicValues);
+    }
+
+    internal static SpacePresentation ParseSpace(YamlNode node)
+    {
+        using var activity = Observability.ActivitySource.StartMethodActivity(logger);
+
+        Dictionary<string, YamlNode> fields = Mapping(node, "space", StringComparer.Ordinal);
+        RejectSpaceKeys(fields);
+        string? repositoryUrl = OptionalScalar(fields, "repository-url");
+        if (!string.IsNullOrEmpty(repositoryUrl) &&
+            (!Uri.TryCreate(repositoryUrl, UriKind.Absolute, out Uri? uri) ||
+             uri.Scheme is not ("http" or "https")))
+            throw new MetadataFormatException("'space.repository-url' must be an HTTP(S) URL.");
+
+        string? id = OptionalScalar(fields, "id");
+        if (fields.ContainsKey("id") && (string.IsNullOrWhiteSpace(id) || id.Any(char.IsControl)))
+            throw new MetadataFormatException("'space.id' must be a non-empty identifier without control characters.");
+
+        string? routeBase = OptionalScalar(fields, "route-base");
+        if (routeBase is not null)
+        {
+            string segment = routeBase.Trim().Trim('/');
+            if (segment.Length > 0 && (!char.IsAsciiLetterOrDigit(segment[0]) ||
+                segment.Any(static c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_'))))
+                throw new MetadataFormatException(
+                    "'space.route-base' must be '/' or one path segment of letters, digits, '.', '-' or '_' that starts with a letter or digit.");
+            routeBase = segment.Length == 0 ? "/" : "/" + segment;
+        }
+
+        string? access = OptionalScalar(fields, "access");
+        if (!SiteAuthorizationOptions.IsAcceptedRequirement(access))
+            throw new MetadataFormatException(
+                $"'space.access' accepts only an empty value or '{SiteAuthorizationOptions.Authenticated}'.");
+        access = string.IsNullOrWhiteSpace(access) ? (access is null ? null : string.Empty) : SiteAuthorizationOptions.Authenticated;
+
+        string? roleScope = OptionalScalar(fields, "role-scope");
+        if (roleScope?.Any(char.IsControl) == true)
+            throw new MetadataFormatException("'space.role-scope' must not contain control characters.");
+
+        var space = new SpacePresentation(
+            OptionalScalar(fields, "title"), OptionalScalar(fields, "icon"),
+            OptionalScalar(fields, "icon-path"), OptionalScalar(fields, "stylesheet-path"),
+            OptionalScalar(fields, "description"), repositoryUrl,
+            OptionalScalar(fields, "default-theme"),
+            id?.Trim(), routeBase, OptionalBoolean(fields, "allow-gpt-bot"), access,
+            OptionalBoolean(fields, "access-file-required"),
+            string.IsNullOrWhiteSpace(roleScope) ? null : roleScope.Trim(),
+            fields.TryGetValue("prerender", out YamlNode? prerender) ? ParsePrerender(prerender) : null,
+            fields.TryGetValue("search", out YamlNode? search) ? ParseSearch(search) : null);
+        activity?.SetOutput(new { space.Id, space.RouteBase, space.Access, space.AccessFileRequired });
+        return space;
+    }
+
+    private static SpacePrerenderMetadata ParsePrerender(YamlNode node)
+    {
+        const string path = "space.prerender";
+        var fields = Mapping(node, path, StringComparer.Ordinal);
+        CheckOptionSpelling(fields, path, "enabled", "write-back", "min-source-bytes");
+        long? minimum = null;
+        if (OptionalScalar(fields, "min-source-bytes") is string text)
+        {
+            if (!long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long bytes) || bytes < 0)
+                throw new MetadataFormatException("'space.prerender.min-source-bytes' must be a non-negative 64-bit integer.");
+            minimum = bytes;
+        }
+
+        return new(OptionalBoolean(fields, "enabled", path), OptionalBoolean(fields, "write-back", path), minimum);
+    }
+
+    private static SpaceSearchMetadata ParseSearch(YamlNode node)
+    {
+        const string path = "space.search";
+        var fields = Mapping(node, path, StringComparer.Ordinal);
+        CheckOptionSpelling(fields, path, "enabled", "client-enabled", "immutable-file-system");
+        return new(OptionalBoolean(fields, "enabled", path), OptionalBoolean(fields, "client-enabled", path),
+            OptionalBoolean(fields, "immutable-file-system", path));
+    }
+
+    private static void CheckOptionSpelling(Dictionary<string, YamlNode> fields, string path, params string[] known)
+    {
+        foreach (string key in fields.Keys)
+        {
+            if (known.Contains(key.ToLowerInvariant()) && !known.Contains(key))
+                throw new MetadataFormatException($"'{path}.{Safe(key)}' must use its documented lowercase spelling.");
+        }
+    }
+
+    private static bool? OptionalBoolean(Dictionary<string, YamlNode> fields, string key, string path = "space")
+    {
+        string? value = fields.TryGetValue(key, out YamlNode? node) ? Scalar(node, $"{path}.{key}") : null;
+        if (value is null)
+            return null;
+        return bool.TryParse(value.Trim(), out bool result)
+            ? result
+            : throw new MetadataFormatException($"'{path}.{key}' must be true or false.");
     }
 
     private static AccessFile ParseAccess(YamlNode node, string fingerprint)
@@ -325,6 +426,31 @@ public sealed class MetadataParser : IMetadataDocumentParser
         }
     }
 
+    private static void RejectSpaceKeys(Dictionary<string, YamlNode> fields)
+    {
+        foreach (string key in fields.Keys)
+        {
+            if (SpaceKeys.Contains(key))
+            {
+                continue;
+            }
+            if (SpaceKeys.Contains(key.ToLowerInvariant()))
+            {
+                throw new MetadataFormatException("Versioned metadata keys must use their documented lowercase spelling.");
+            }
+
+            string normalized = string.Concat(key.Where(static c => c is not ('-' or '_'))).ToLowerInvariant();
+            if (DeploymentOwnedSpaceKeys.Contains(normalized))
+            {
+                throw new MetadataFormatException($"'space.{Safe(key)}' is owned by the deployment configuration.");
+            }
+            if (StrictSpaceKeys.TryGetValue(normalized, out string? expected))
+            {
+                throw new MetadataFormatException($"'space.{Safe(key)}' must be spelled '{expected}'.");
+            }
+        }
+    }
+
     private static void ValidateNavigation(string key, string value)
     {
         bool valid = key switch
@@ -349,5 +475,5 @@ public sealed class MetadataParser : IMetadataDocumentParser
         return value.Length > 160 ? text + "..." : text;
     }
 
-    private sealed class MetadataFormatException(string message) : Exception(message);
+    internal sealed class MetadataFormatException(string message) : Exception(message);
 }

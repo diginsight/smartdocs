@@ -6,7 +6,23 @@
 @inject NavigationBootstrapState Bootstrap
 @implements IDisposable
 
-@if (Site.SignInEnabled)
+@if (Bootstrap.Desktop is { } desktop)
+{
+    @if (!desktop.RbacEnabled)
+    {
+        <span class="desktop-access" title="Access rules are bypassed. Reopen with RBAC enabled to apply them.">All files</span>
+    }
+    @if (desktop.IsSignedIn)
+    {
+        <span class="desktop-reader" title="Close the viewer to end this session">Signed in</span>
+    }
+    else
+    {
+        <button type="button" class="topmenu-btn" id="desktop-signin">Sign in</button>
+        <span id="desktop-signin-error" role="alert"></span>
+    }
+}
+else if (Site.SignInEnabled)
 {
     <div class="topmenu signin-menu">
         @if (_user?.Identity?.IsAuthenticated == true)

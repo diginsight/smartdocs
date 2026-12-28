@@ -25,7 +25,8 @@ public sealed class NavHub(
     NavChangePublisher publisher,
     ActiveRoleSets activeRoleSets,
     ForegroundRequestGate foreground,
-    ILogger<NavHub> logger) : Hub
+    ILogger<NavHub> logger,
+    IReaderRoleSource roleSource) : Hub
 {
     public override async Task OnConnectedAsync()
     {
@@ -34,7 +35,7 @@ public sealed class NavHub(
 
         await base.OnConnectedAsync();
 
-        RoleSet roles = RoleSet.FromPrincipal(Context.User);
+        RoleSet roles = roleSource.Resolve(Context.User);
         activeRoleSets.Add(Context.ConnectionId, roles);
         try
         {
