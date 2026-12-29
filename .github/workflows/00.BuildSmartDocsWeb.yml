@@ -324,7 +324,17 @@ jobs:
           ENVIRONMENT_NAME: ${{ inputs.environment-name }}
           RID: ${{ inputs.runtime-identifier }}
           INVALIDATE_KEY: ${{ secrets.SMARTDOCS_INVALIDATE_KEY }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: |
+          # The federated assertion expires 5 minutes after login; earlier steps can outlast it here.
+          $oidc = Invoke-RestMethod `
+            -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" } `
+            -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange"
+          az login --service-principal --username $env:AZURE_CLIENT_ID --tenant $env:AZURE_TENANT_ID `
+            --federated-token $oidc.value --output none
+          if ($LASTEXITCODE -ne 0) { throw 'Azure OIDC login failed.' }
+
           $site = az webapp list --query "[?name=='$env:WEBAPP_NAME'] | [0].{rg:resourceGroup, dns:defaultHostName}" -o json | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or !$site.rg -or !$site.dns) { throw 'Could not resolve the target App Service.' }
           $rg = $site.rg
@@ -357,10 +367,20 @@ jobs:
         shell: pwsh
         env:
           PYTHONWARNINGS: ignore
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: |
           Compress-Archive -Path "publish_smartdocs/*" -DestinationPath "smartdocs-deploy.zip" -Force
           $sizeMb = [math]::Round((Get-Item "smartdocs-deploy.zip").Length / 1MB, 1)
           Write-Host "Deploy payload: $sizeMb MB"
+
+          # Refresh the login: the federated assertion from the earlier login is valid for 5 minutes.
+          $oidc = Invoke-RestMethod `
+            -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" } `
+            -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange"
+          az login --service-principal --username $env:AZURE_CLIENT_ID --tenant $env:AZURE_TENANT_ID `
+            --federated-token $oidc.value --output none
+          if ($LASTEXITCODE -ne 0) { Write-Error "Azure OIDC login failed"; exit 1 }
 
           # Kudu basic authentication is disabled on these sites, so `az webapp deploy` — which
           # publishes with basic credentials — gets 401. Kudu does accept the Entra token from the
