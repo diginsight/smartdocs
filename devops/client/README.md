@@ -10,6 +10,8 @@ Download `SmartDocs-Desktop-<version>-win-x64-Setup.exe` from [GitHub Releases](
 - **A collection:** Save the YAML below as `team.spaces` or `team.smartdocs-spaces`. Both extensions use exactly the same format. Use **Open in SmartDocs** or **Open with**. Double-click uses your Windows default for that extension. Choose it under **Settings > Apps > Default apps**. The installer doesn't claim `.spaces` or ordinary YAML files. It registers the legacy default only if unassociated.
 - **A folder that opens a collection:** Put one `default.spaces` or `default.smartdocs-spaces` directly in the folder. Opening the folder then opens that file instead, without adding the parent as another space. The alternate spellings `defaut.spaces` and `defaut.smartdocs-spaces` also work. Matching ignores case.
 
+If **Open with** > **Diginsight.SmartDocs.Web** shows a generic icon, install the updated desktop build. Explorer uses the icon embedded in the viewer for that entry and for **Open** when SmartDocs is the default. Replacing `smartdocs.ico` alone won't update the executable.
+
 Before opening an unfamiliar folder, inspect its default file: `..` and absolute paths can select folders outside it. SmartDocs doesn't search parents or descendants, expand defaults inside entries (even `root: .`), or choose between conflicting files. An unreadable, invalid, or ambiguous default stops the launch. Open a specific file to bypass discovery. Rename the only default to `team.spaces` and reopen the folder to restore single-folder behavior.
 
 You can also run the viewer directly from the installation directory:
@@ -145,6 +147,8 @@ The publish script maps `-Environment devdoc` (also `devdocs`) to `diginsight/sm
 For commercial use of the compiler, see the [Inno Setup licensing terms](https://jrsoftware.org/inno-setup/purchase).
 
 The unsigned development installer is built in `artifacts\smartdocs-desktop`. The installer source lives here in `devops\client`; CI attaches binaries to workflow runs and releases rather than committing them to Git.
+
+The desktop publish sets `SmartDocsDesktopPublish=true` to embed [smartdocs.ico](smartdocs.ico) in the Windows executable. The installer check compares the executable's default icon with the installed icon file at all six sizes.
 
 To update the bundled Mermaid script, run `npm ci --prefix devops\client` and `npm run build:mermaid --prefix devops\client` before building the installer. Commit the regenerated bundle and its license notices together.
 

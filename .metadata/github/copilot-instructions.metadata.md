@@ -3,10 +3,18 @@ title: "Change history — copilot-instructions.md"
 description: "Per-version change history for copilot-instructions.md."
 document_id: "4c5a0333-081c-4dd1-9edf-cf47757cf04d"
 document_path: ".github/copilot-instructions.md"
-last_updated: "2026-12-11"
+last_updated: "2026-12-29"
 ---
 
 # Change history — copilot-instructions
+
+## v2.3.0 — 2026-12-29
+
+- Resolve identity and effective visibility per destination before deciding content or storage, including companions and host text. Visibility grants no authority.
+
+## v2.2.0 — 2026-12-29
+
+- Before writing a file or host text, resolve the destination repository's visibility with the content-classification rules; unless it is declared private, everything written there must be public-safe. This carries the rule to non-Markdown work, which the Markdown-scoped instruction doesn't load for.
 
 ## v2.1.0 — 2026-12-11
 

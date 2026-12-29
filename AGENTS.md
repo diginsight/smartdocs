@@ -1,6 +1,6 @@
 # Diginsight SmartDocs repository instructions
 
-Identity: `diginsight/smartdocs`. Use this checkout only. Do not stage, commit or push without explicit approval.
+Identity: `diginsight/smartdocs`. Work in this repository's checkout by default. When the requested work needs the internal peer declared in root `metadata.yml`, also allow the necessary local reads and edits in that existing checkout after verifying its identity, within workspace permissions and the peer's own rules. This exception doesn't cover other repositories. Do not stage, commit or push without explicit approval.
 Use [root metadata](metadata.yml) for classification when present; absent visibility requires public handling, not permission to publish.
 Never infer authorization for live systems, publication, credentials or external writes.
 

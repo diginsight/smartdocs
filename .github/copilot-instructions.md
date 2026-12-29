@@ -12,6 +12,12 @@ Keep `.github/` and `.copilot/context/` guidance repository-agnostic. Repository
 execution results belong at the roles declared in root instructions. Audit companions describe
 artifact evolution, not proof of this host's execution results.
 
+Before deciding what to include or where to store it, apply the
+[content-classification rules](instructions/content-classification.instructions.md) to each
+destination repository, including any companion. Establish identity and effective visibility
+before drafting files or host text. Use only public-safe content unless the destination is
+effectively private. Visibility never grants permission.
+
 For plan creation, standalone execution or Session 0 coordination, load the [execution rules](instructions/plan-execution.instructions.md)
 and [adaptive budget policy](../.copilot/context/04.00-planning/10.10-adaptive-execution-budget.md).
 Reaching the goal and preserving its rationale outrank resource targets; hard caps, safety and
@@ -23,7 +29,7 @@ outputs and its own beacon; Session 0 owns plan status, history and acceptance.
 
 <!--
 copilot_metadata:
-  version: "2.1.0"
-  last_updated: "2026-12-11"
+  version: "2.3.0"
+  last_updated: "2026-12-29"
   document_id: "4c5a0333-081c-4dd1-9edf-cf47757cf04d"
 -->
