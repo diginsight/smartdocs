@@ -3,7 +3,9 @@ name: 03 · Publish docs content
 # Publishes one space's Markdown to its blob container and tells the serving host to drop the
 # affected navigation branch.
 #
-# Upload alone never deletes, so a rename would leave the old article reachable forever. The stale
+# Current .smartdocs/ containers use the same leased publisher as manual deployments.
+# For legacy containers, upload alone never deletes, so a rename would leave the old article
+# reachable forever. The stale
 # sweep after the upload is what makes storage a mirror of the repository rather than an append-only
 # pile — and it runs after the upload, so a failed sweep leaves the site complete rather than gapped.
 #
@@ -118,7 +120,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Error "Configuration overlay clone failed"; exit 1 }
           # Leading slash anchors the pattern to a single file rather than every matching suffix.
           git -C $privatePath -c "http.extraheader=AUTHORIZATION: basic $auth" `
-            sparse-checkout set --no-cone "/$env:INTERNAL_CONFIG_PATH"
+            sparse-checkout set --no-cone "/$env:INTERNAL_CONFIG_PATH" `
+              '/devops/scripts/Publish-SpaceContent.ps1' '/devops/scripts/ImmutablePublication.ps1'
           if ($LASTEXITCODE -ne 0) { Write-Error "Configuration overlay sparse checkout failed"; exit 1 }
 
       - name: Resolve publish destination
@@ -211,6 +214,7 @@ jobs:
             "SPACE_CANDIDATES=$($candidates -join ',')"
           )
           if ($index -ge 0) {
+            $settings += "RESOLVED_SPACE_INDEX=$index"
             $settings += "STORAGE_ACCOUNT=$(Get-AccountName $space)"
             $settings += "STORAGE_CONTAINER=$($space.Blob.ContainerName)"
             $settings += "SPACE_ID_CONFIGURED=$([bool]$space.Id)"
@@ -371,6 +375,7 @@ jobs:
               exit 1
             }
             $space = $spaces[$found[0]]
+            $settings += "RESOLVED_SPACE_INDEX=$($found[0])"
             $settings += "STORAGE_ACCOUNT=$(([Uri]$space.Blob.AccountUri).Host.Split('.')[0])"
             $settings += "STORAGE_CONTAINER=$($space.Blob.ContainerName)"
             # An entry found by its metadata configures no RouteBase unless it states one.
@@ -458,7 +463,35 @@ jobs:
             "CHANGE_SET_FILE=$changeFile"
           ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Publish current storage layout
+        id: layout
+        shell: pwsh
+        env:
+          NUGET_PACKAGES: ${{ runner.workspace }}\.nuget\packages
+          PYTHONWARNINGS: ignore
+        run: |
+          az storage container create --account-name $env:STORAGE_ACCOUNT --name $env:STORAGE_CONTAINER `
+            --auth-mode login --only-show-errors -o none
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create or access the content container.' }
+          $current = az storage blob list --account-name $env:STORAGE_ACCOUNT --container-name $env:STORAGE_CONTAINER `
+            --prefix '.smartdocs/' --num-results 1 --query 'length(@)' --auth-mode login --only-show-errors -o tsv
+          if ($LASTEXITCODE -ne 0 -or $current -notin '0','1') { throw 'Cannot determine the publication layout.' }
+          if ($current -eq '0') {
+            'legacy=true' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ($env:INTERNAL_CONFIG_PATH -notmatch '^src/Diginsight\.SmartDocs\.Web/appsettings\.([a-zA-Z0-9_-]+)\.json$') {
+            throw 'Current publication requires an official environment overlay.'
+          }
+          $profile = $Matches[1]
+          if ($env:RESOLVED_SPACE_INDEX -notmatch '^\d+$') { throw 'Missing resolved space index.' }
+          $private = Join-Path $env:GITHUB_WORKSPACE '.private\smartdocs.internal'
+          & (Join-Path $private 'devops\scripts\Publish-SpaceContent.ps1') `
+            -Environment $profile -SpaceId $env:SPACE_ID -SpaceIndex $env:RESOLVED_SPACE_INDEX `
+            -InternalFolder $private -PublicFolder $env:GITHUB_WORKSPACE -SourcePath $env:CONTENT_STAGE -SkipInvalidate
+
       - name: Begin durable publication
+        if: steps.layout.outputs.legacy == 'true'
         shell: pwsh
         run: |
           foreach ($reserved in '.smartdocs', '_smartdocs', '.render') {
@@ -466,9 +499,6 @@ jobs:
               throw "The $reserved folder is reserved for publication control."
             }
           }
-          az storage container create --account-name $env:STORAGE_ACCOUNT --name $env:STORAGE_CONTAINER `
-            --auth-mode login --only-show-errors -o none
-          if ($LASTEXITCODE -ne 0) { throw 'Could not create or access the content container.' }
           $paths = @()
           if ($env:CHANGE_SET -eq 'paths' -and (Test-Path $env:CHANGE_SET_FILE)) {
             $paths = @(Get-Content $env:CHANGE_SET_FILE | Where-Object { $_ } | ForEach-Object {
@@ -480,6 +510,7 @@ jobs:
             -StateFile (Join-Path $env:RUNNER_TEMP 'smartdocs-publication.json') -Paths $paths
 
       - name: Upload to blob storage
+        if: steps.layout.outputs.legacy == 'true'
         shell: pwsh
         env:
           PYTHONWARNINGS: ignore
@@ -498,6 +529,7 @@ jobs:
           Write-Host "Uploaded $($uploaded.Count) files"
 
       - name: Remove stale blobs
+        if: steps.layout.outputs.legacy == 'true'
         shell: pwsh
         env:
           PYTHONWARNINGS: ignore
@@ -556,6 +588,7 @@ jobs:
           Write-Host "Deleted $($stale.Count) stale blob(s)"
 
       - name: Commit durable publication
+        if: steps.layout.outputs.legacy == 'true'
         shell: pwsh
         run: |
           ./eng/Publish-ContentRevision.ps1 -Phase Complete -Account $env:STORAGE_ACCOUNT `
