@@ -71,6 +71,26 @@ $VersionProjectPath = Join-Path $RepositoryRoot 'src' 'Diginsight.SmartDocs.Web'
 $DefaultUpstreamManifestPath = Join-Path $PSScriptRoot 'upstream-releases.json'
 $KeepFileName = '.gitkeep'
 
+function Invoke-GhWithRetry {
+    # The GitHub API can fail transiently (for example TLS handshake timeouts on the runner); such a
+    # failure must not read as a missing release. $LASTEXITCODE reflects the last attempt.
+    param(
+        [Parameter(Mandatory)]
+        [string[]] $Arguments,
+
+        [int] $Attempts = 5
+    )
+
+    for ($attempt = 1; ; $attempt++) {
+        $output = & gh @Arguments
+        if ($LASTEXITCODE -eq 0 -or $attempt -ge $Attempts) {
+            return $output
+        }
+        Write-Warning "gh $($Arguments[0]) $($Arguments[1]) failed (attempt $attempt of $Attempts); retrying."
+        Start-Sleep -Seconds (10 * $attempt)
+    }
+}
+
 function ConvertTo-RepositorySlug {
     [CmdletBinding()]
     param(
@@ -235,7 +255,7 @@ function Resolve-FloatingVersion {
         $prefix = [string[]] ($trimmed.Substring(0, $trimmed.Length - 2).Split('.'))
     }
 
-    $listed = & gh release list --repo $Repository --limit 200 --json tagName
+    $listed = Invoke-GhWithRetry @('release', 'list', '--repo', $Repository, '--limit', '200', '--json', 'tagName')
     if ($LASTEXITCODE -ne 0) {
         throw "Could not list the releases of '$Repository'."
     }
@@ -352,18 +372,23 @@ function Resolve-ReleaseTag {
         return $candidates[0]
     }
 
-    # Retry: a transient GitHub API failure must not read as a missing release.
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
+    foreach ($candidate in $candidates) {
+        & gh release view $candidate --repo $Repository --json tagName *> $null
+        if ($LASTEXITCODE -eq 0) {
+            return $candidate
+        }
+    }
+
+    # Distinguish a missing release from an unreachable API before reporting it as missing.
+    $available = Invoke-GhWithRetry @('release', 'list', '--repo', $Repository, '--limit', '10', '--json', 'tagName') 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        $tags = @(($available | ConvertFrom-Json).tagName)
         foreach ($candidate in $candidates) {
-            & gh release view $candidate --repo $Repository --json tagName *> $null
-            if ($LASTEXITCODE -eq 0) {
+            if ($candidate -in $tags) {
                 return $candidate
             }
         }
-        if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
     }
-
-    $available = & gh release list --repo $Repository --limit 10 --json tagName 2>$null
     $known = if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($available)) {
         (($available | ConvertFrom-Json).tagName) -join ', '
     }
@@ -588,7 +613,7 @@ try {
         }
         else {
             Write-Host "Downloading $($upstream.Repository) release $tag."
-            & gh release download $tag --repo $upstream.Repository --dir $upstreamPath --pattern '*.nupkg' --pattern 'SHA256SUMS' --pattern 'release-manifest.json'
+            Invoke-GhWithRetry @('release', 'download', $tag, '--repo', $upstream.Repository, '--dir', $upstreamPath, '--clobber', '--pattern', '*.nupkg', '--pattern', 'SHA256SUMS', '--pattern', 'release-manifest.json') | Out-Host
             if ($LASTEXITCODE -ne 0) {
                 throw "Could not download release '$tag' from '$($upstream.Repository)'."
             }
