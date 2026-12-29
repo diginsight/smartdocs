@@ -109,7 +109,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Error "Configuration overlay clone failed"; exit 1 }
           # Leading slash anchors the pattern to a single file rather than every matching suffix.
           git -C $privatePath -c "http.extraheader=AUTHORIZATION: basic $auth" `
-            sparse-checkout set --no-cone "/$env:INTERNAL_CONFIG_PATH"
+            sparse-checkout set --no-cone "/$env:INTERNAL_CONFIG_PATH" `
+              '/devops/scripts/Publish-SpaceContent.ps1' '/devops/scripts/ImmutablePublication.ps1'
           if ($LASTEXITCODE -ne 0) { Write-Error "Configuration overlay sparse checkout failed"; exit 1 }
 
       - name: Verify .NET SDK
@@ -294,6 +295,25 @@ jobs:
             --federated-token $oidc.value --output none
           if ($LASTEXITCODE -ne 0) { Write-Error "Azure OIDC login failed"; exit 1 }
 
+      - name: Verify Blob publications before changing App Service
+        shell: pwsh
+        env:
+          ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+          NUGET_PACKAGES: ${{ runner.workspace }}\.nuget\packages
+        run: |
+          $private = Join-Path $env:GITHUB_WORKSPACE '.private\smartdocs.internal'
+          $overlay = Get-Content "publish_smartdocs/appsettings.$env:ENVIRONMENT_NAME.json" -Raw | ConvertFrom-Json
+          for ($i = 0; $i -lt $overlay.Site.Spaces.Count; $i++) {
+            $space = $overlay.Site.Spaces[$i]
+            if ($space.Source -ne 'Blob') { continue }
+            Write-Host "::add-mask::$(([uri]$space.Blob.AccountUri).Host.Split('.')[0])"
+            Write-Host "::add-mask::$($space.Blob.ContainerName)"
+            Write-Host "Checking Site:Spaces:$i. Publish missing content before deploying the host."
+            & (Join-Path $private 'devops\scripts\Publish-SpaceContent.ps1') `
+              -Environment $env:ENVIRONMENT_NAME -SpaceIndex $i -InternalFolder $private `
+              -PublicFolder $env:GITHUB_WORKSPACE -CheckPublicationOnly
+          }
+
       - name: Configure App Service
         shell: pwsh
         env:
@@ -304,14 +324,28 @@ jobs:
           ENVIRONMENT_NAME: ${{ inputs.environment-name }}
           RID: ${{ inputs.runtime-identifier }}
           INVALIDATE_KEY: ${{ secrets.SMARTDOCS_INVALIDATE_KEY }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: |
-          $rg = az webapp list --query "[?name=='$env:WEBAPP_NAME'].resourceGroup | [0]" -o tsv
-          if (-not $rg) { Write-Error "Could not resolve resource group for the target App Service"; exit 1 }
+          # The federated assertion expires 5 minutes after login; earlier steps can outlast it here.
+          $oidc = Invoke-RestMethod `
+            -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" } `
+            -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange"
+          az login --service-principal --username $env:AZURE_CLIENT_ID --tenant $env:AZURE_TENANT_ID `
+            --federated-token $oidc.value --output none
+          if ($LASTEXITCODE -ne 0) { throw 'Azure OIDC login failed.' }
+
+          $site = az webapp list --query "[?name=='$env:WEBAPP_NAME'] | [0].{rg:resourceGroup, dns:defaultHostName}" -o json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$site.rg -or !$site.dns) { throw 'Could not resolve the target App Service.' }
+          $rg = $site.rg
+          Write-Host "::add-mask::$($site.dns)"
+          "WEBAPP_HOST=$($site.dns)" >> $env:GITHUB_ENV
 
           # Worker bitness must match the published RID, otherwise the host answers HTTP 500.32.
           $use32 = if ($env:RID -eq 'win-x86') { 'true' } else { 'false' }
           az webapp config set --name $env:WEBAPP_NAME --resource-group $rg `
             --use-32bit-worker-process $use32 --net-framework-version v4.0 | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the App Service worker.' }
           Write-Host "Worker bitness set for $env:RID (use32BitWorkerProcess=$use32)"
 
           # Only environment selection and the writable snapshot path are set here. Storage identity
@@ -326,16 +360,27 @@ jobs:
           az webapp config appsettings set `
             --name $env:WEBAPP_NAME --resource-group $rg `
             --settings $settings | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not update App Service settings.' }
           Write-Host "App settings updated"
 
       - name: Deploy to App Service
         shell: pwsh
         env:
           PYTHONWARNINGS: ignore
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: |
           Compress-Archive -Path "publish_smartdocs/*" -DestinationPath "smartdocs-deploy.zip" -Force
           $sizeMb = [math]::Round((Get-Item "smartdocs-deploy.zip").Length / 1MB, 1)
           Write-Host "Deploy payload: $sizeMb MB"
+
+          # Refresh the login: the federated assertion from the earlier login is valid for 5 minutes.
+          $oidc = Invoke-RestMethod `
+            -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" } `
+            -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange"
+          az login --service-principal --username $env:AZURE_CLIENT_ID --tenant $env:AZURE_TENANT_ID `
+            --federated-token $oidc.value --output none
+          if ($LASTEXITCODE -ne 0) { Write-Error "Azure OIDC login failed"; exit 1 }
 
           # Kudu basic authentication is disabled on these sites, so `az webapp deploy` — which
           # publishes with basic credentials — gets 401. Kudu does accept the Entra token from the
@@ -389,21 +434,9 @@ jobs:
           # A deploy that returns success while the host fails to start is the failure mode worth
           # catching here: the payload is self-contained, so a bitness or overlay mistake shows up
           # only on the first request.
-          if ([string]::IsNullOrWhiteSpace($env:WEBAPP_NAME)) {
-            Write-Error "WEBAPP_NAME was not resolved from the overlay"
-            exit 1
-          }
-          $rg = az webapp list --query "[?name=='$env:WEBAPP_NAME'].resourceGroup | [0]" -o tsv
-          # $host is a PowerShell automatic variable and cannot be assigned.
-          $hostName = az webapp show --name $env:WEBAPP_NAME --resource-group $rg --query defaultHostName -o tsv
-          if ([string]::IsNullOrWhiteSpace($hostName)) {
-            # Both deploy workflows share this runner and its az CLI session, so a sibling job
-            # logging out can empty this lookup. The default hostname is deterministic, so derive it
-            # rather than probing https:/// ten times and reporting a misleading failure.
-            $hostName = "$env:WEBAPP_NAME.azurewebsites.net"
-            Write-Host "Hostname lookup returned nothing; using the default hostname"
-          }
-          $url = "https://$hostName/"
+          # Do not require another Azure login after a long deployment.
+          if (!$env:WEBAPP_HOST) { throw 'App Service hostname was not resolved.' }
+          $url = "https://$env:WEBAPP_HOST/"
           for ($i = 1; $i -le 10; $i++) {
             try {
               $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 30

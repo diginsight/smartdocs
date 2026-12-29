@@ -231,13 +231,20 @@ jobs:
               /tr http://timestamp.acs.microsoft.com /td SHA256 $installer[0].FullName
             if ($LASTEXITCODE -ne 0) { throw 'Installer signing failed.' }
             $signature = Get-AuthenticodeSignature $installer[0].FullName
-            if ($signature.SignerCertificate.Thumbprint -ne $thumbprint) {
-              throw 'Installer signer does not match the published certificate.'
+            if ($signature.SignerCertificate.Thumbprint -ne $thumbprint -or
+                $null -eq $signature.TimeStamperCertificate -or $signature.Status -notin 'Valid','UnknownError') {
+              throw 'Installer signer, signature or timestamp verification failed.'
             }
-            $verification = (& $signTool verify /pa /sha1 $thumbprint $installer[0].FullName 2>&1 | Out-String)
-            if ($LASTEXITCODE -ne 0 -and $verification -notmatch
-                'A certificate chain processed, but terminated in a root\s+certificate which is not trusted by the trust provider') {
-              throw "Installer signature verification failed: $verification"
+            $verification = @(& $signTool verify /pa /sha1 $thumbprint $installer[0].FullName 2>&1)
+            if ($LASTEXITCODE -ne 0) {
+              # The stdout summary can arrive between lines of the stderr diagnostic.
+              $summary = @($verification -match '^\s*Number of errors:')
+              $diagnostics = ($verification -notmatch '^\s*Number of errors:') -join "`n"
+              if ($summary.Count -ne 1 -or $summary[0] -notmatch '^\s*Number of errors:\s*1\s*$' -or
+                  ([regex]::Matches($diagnostics, 'SignTool Error:')).Count -ne 1 -or
+                  $diagnostics -notmatch 'SignTool Error:\s*A certificate chain processed, but terminated in a root\s+certificate which is not trusted by the trust provider') {
+                throw "Installer signature verification failed: $verification"
+              }
             }
             # Do not let the expected untrusted-root exit code fail the job after verification.
             $global:LASTEXITCODE = 0
@@ -253,6 +260,21 @@ jobs:
         run: |
           $installer = @(Get-ChildItem release -Filter '*-Setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected exactly one desktop installer.' }
-          gh release create $env:GITHUB_REF_NAME $installer[0].FullName --repo $env:GITHUB_REPOSITORY `
-            --verify-tag --title "SmartDocs Desktop $($env:GITHUB_REF_NAME.Substring(9))" --generate-notes --latest=false
-          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release creation failed.' }
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $commit = gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $commit -cne $env:GITHUB_SHA) { throw 'Release tag does not match the build commit.' }
+
+          # A local publisher may have finished while the tag-triggered installer was building.
+          $result = gh release create $tag $installer[0].FullName --repo $repo `
+            --verify-tag --title "SmartDocs Desktop $($tag.Substring(9))" --generate-notes --latest=false 2>&1
+          if ($LASTEXITCODE -eq 0) { Write-Host $result; exit 0 }
+          if ("$result" -notmatch 'a release with the same tag name already exists') {
+            throw "GitHub Release creation failed: $result"
+          }
+          $existing = gh release view $tag --repo $repo --json tagName,isDraft,assets | ConvertFrom-Json
+          $assets = @($existing.assets | Where-Object { $_.name -ceq $installer[0].Name -and $_.state -eq 'uploaded' -and $_.size -gt 0 })
+          if ($LASTEXITCODE -ne 0 -or $existing.tagName -cne $tag -or $existing.isDraft -ne $false -or $assets.Count -ne 1) {
+            throw "Existing release $tag is incomplete or could not be verified. No assets were replaced."
+          }
+          Write-Host "Release $tag already contains $($installer[0].Name); keeping the published asset."
