@@ -352,11 +352,15 @@ function Resolve-ReleaseTag {
         return $candidates[0]
     }
 
-    foreach ($candidate in $candidates) {
-        & gh release view $candidate --repo $Repository --json tagName *> $null
-        if ($LASTEXITCODE -eq 0) {
-            return $candidate
+    # Retry: a transient GitHub API failure must not read as a missing release.
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        foreach ($candidate in $candidates) {
+            & gh release view $candidate --repo $Repository --json tagName *> $null
+            if ($LASTEXITCODE -eq 0) {
+                return $candidate
+            }
         }
+        if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
     }
 
     $available = & gh release list --repo $Repository --limit 10 --json tagName 2>$null
