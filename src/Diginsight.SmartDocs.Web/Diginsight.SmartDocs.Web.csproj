@@ -13,6 +13,11 @@
     <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
   </PropertyGroup>
 
+  <!-- Explorer draws the "Open" and "Open with" entries from the executable's embedded icon. -->
+  <PropertyGroup Condition="'$(SmartDocsDesktopPublish)' == 'true'">
+    <ApplicationIcon>..\..\devops\client\smartdocs.ico</ApplicationIcon>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(SmartDocsDesktopPublish)' == 'true'">
     <Content Update="appsettings.*.json" CopyToPublishDirectory="Never" />
   </ItemGroup>

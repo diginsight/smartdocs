@@ -51,9 +51,9 @@ Before the sweep, state the current work-item goal and collect each candidate's 
 
 Only explicit commitments and verified facts may become signals. A fallback or inference may constrain the current work, but MUST NOT become a signal until its condition is independently verified.
 
-For repository visibility, use this evidence order: repository metadata, authenticated repository-host result, explicit user statement, then unknown. A missing metadata file invokes the content-classification safety fallback; it does **not** establish that the repository is public and does not by itself justify a metadata, split, or disclosure-audit signal.
+Apply [Rule 0](../../instructions/content-classification.instructions.md) to each destination before choosing signal content or storage. Public-safe fallback neither proves public visibility nor justifies a metadata, split or disclosure-audit signal.
 
-Reconcile every candidate against the work item's latest scope before writing: discard it when it is now in scope or completed, and route it when an existing plan owns it.
+Reconcile every candidate against the work item's latest scope before writing: discard it when now in scope or completed; route it when an existing plan owns it.
 
 ### 1. Sweep
 

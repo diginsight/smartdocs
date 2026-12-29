@@ -1,8 +1,8 @@
 ---
-description: Classification rules for every authored Markdown file — when content must be split into a public document and an internal companion, how the companion is named and located, and the repository-visibility conditional that switches the split off
+description: Establish destination visibility before choosing content or storage for files and host text, and protect private companions.
 applyTo: '**/*.md'
-version: "1.2.1"
-last_updated: "2026-11-11"
+version: "1.4.0"
+last_updated: "2026-12-29"
 domain: "content-classification"
 context_dependencies:
   - ".copilot/context/05.00-security/"
@@ -12,33 +12,31 @@ context_dependencies:
 
 ## Purpose
 
-Ensure that no authored Markdown file discloses sensitive material, and that the detail withheld from a public document is preserved in full in its internal companion rather than lost.
+Keep public outputs shareable and preserve permitted private detail for authorized readers.
 
 ## Scope and precedence
 
-- These rules apply to **every** authored Markdown file, including files in intermediate folders such as `_validation/`, `_analysis/` and `_evidence/`, which are versioned in the public repository.
-- `repository-docs.instructions.md` layers additional rules on generated pages and dossiers under the documentation root. Where both apply, both apply; neither relaxes the other.
-- These rules govern the **sensitivity split** and do NOT apply when `metadata.yml` declares `repository.visibility: private`. They do not suppress a separate audience split required by a bound page shape.
+- The bootstrap carries these rules to **every file and host text**: drafts, analyses, plans, code, assets, intermediate folders, commit messages, branch and tag names, issues, pull requests, comments and release notes.
+- `repository-docs.instructions.md` also applies to generated pages and dossiers. Page-shape audience splits remain independent.
+- Portable guidance MUST be public-safe in every tree. Use roles and synthetic examples; skip peer resolution and all sensitivity-companion steps.
 
-## Rule 0 — read the repository declaration first
+## Rule 0 — establish visibility before placement
 
-Canonical repository-root `metadata.yml` uses `schema: smartdocs-metadata/v1`; read classification fields only under its `repository` mapping (`repository.visibility`, `repository.internal_peer`, `repository.deliberately_public`). Path bindings, agnosticism tokens, and other authoring-only facts live separately in `authoring-config.yml`; they are not access policy.
+1. **Identify each destination** before selecting facts, drafting or choosing storage. Resolve the receiving repository root or host target, not the working directory, workspace or source. Repeat for copies and changed targets. Stop writes to a mismatched or ambiguous target.
+2. **Read policy** only from the receiving root's schema-valid `metadata.yml`: `repository.visibility`, `repository.internal_peer`, `repository.deliberately_public`. Neither nested metadata nor `authoring-config.yml` sets visibility.
+3. **Check available evidence.** Reuse an established, uncontested private declaration without a live query or new record. To accept a new, changed, stale or disputed private claim, obtain current, independent confirmation for that exact repository from an authorized source: host metadata, explicit owner confirmation or an authoritative record. Document that decision (source, date, identity, result and gaps) only where permitted. No particular provider is required. Names, paths, missing access, empty searches and 404s never prove privacy.
+4. **Decide effective visibility.** Only a confirmed `private` declaration without conflict permits private handling. Any credible indication of public exposure takes precedence. Public, absent, invalid, unknown, conflicting or unverified policy means **public-safe**, even with external claims of privacy. Report discrepancies. A fallback isn't proof of public visibility. Visibility grants no permission.
+5. **Apply the result.** Effective `private` ends the sensitivity procedure: no split, alias, peer step or scan. Otherwise every output MUST be public-safe from the first draft. For non-portable documents in that case, run the [classification procedure](../prompt-snippets/content-classification-and-split.md), including the companion fetch, before drafting or editing.
 
-- An artifact that creates or updates a document MUST read `metadata.yml` **before writing**.
-- When `repository.visibility: private`, skip only the sensitivity split: use real names, with no sensitivity companion or peer sync. Keep any page-shape audience companion required by its contract.
-- When the file is absent, or `repository.visibility` is missing or unrecognised, the repository MUST be treated as **`public`**. It MUST NEVER be assumed private.
+**Peer gate:** Check authority before peer access. Before reading or storing companion content, aliases or private assets, verify the existing peer root and exact declared identity, then independently apply Rule 0 there. Unless effectively private, stop dependent work and report the gap. NEVER substitute another location.
 
 ## Rules — public documents
 
-- A sensitive value MUST NEVER be written into a public document, at any point, including as a placeholder to be removed later.
-- A public document MUST name resources by **role** (`the docs app service`). It MUST NEVER use opaque tokens (`RESOURCE_1`) — an unreadable document cannot be reviewed.
+- NEVER put sensitive values in public outputs, even temporarily. Name resources by readable **role**, never opaque tokens.
 - A value listed under `repository.deliberately_public` in `metadata.yml` MUST NOT be aliased.
 - A public document MUST NEVER quote content from an internal companion.
-- A public document MAY state that a companion exists, what it adds, and its path. Until the rendering application enforces authorization, that pointer MUST be written as a **backticked path, not a Markdown link**.
-- The companion pointer MUST be placed in the document's **References section** (or its terminal provenance section). It MUST NEVER occupy a heading, a table-of-contents entry, a section of its own, or any position before the document's substantive content.
-- Where several pages have companions, the per-page companion table MUST live in the References section of the **entry-point page only**, never repeated on each page.
-- The body MAY carry **at most one short note** about the split, and only where withholding changes how a passage reads — typically that resources are named by role. That note MUST NOT name the peer repository, repeat the companion path, or enumerate companions.
-- A public document MUST satisfy **reader independence**: it MUST read as a complete account for a reader with no access to the peer. It MUST NEVER be structured so that such a reader is repeatedly referred to material they cannot obtain.
+- Describe what a companion adds only in terminal **References** or provenance. Until rendering enforces authorization, use a backticked path, never a link. NEVER put pointers in headings, contents or standalone sections. For multiple pages keep the table on the entry page only.
+- The public document MUST stand alone. Allow at most one short body note if withholding affects interpretation; omit peer names, paths and lists.
 - When in doubt, the fact MUST be classified sensitive.
 
 ## Rules — internal companions
@@ -48,34 +46,30 @@ Canonical repository-root `metadata.yml` uses `schema: smartdocs-metadata/v1`; r
 - It MUST carry `classification: internal` and `publish: false` in its metadata. Neither is an access control; both are declarations.
 - It MUST be **complete**, not a list of redactions: real identifiers, the as-built diagrams, the commands as executed, and the date any state was verified.
 - A correction to an earlier internal statement MUST be recorded **as a correction**, never applied silently.
-- Non-Markdown internal assets MUST be placed in an `_internal/` folder.
+- Non-Markdown internal assets MUST go in the verified private peer's `_internal/` folder.
 
 ## Rules — ordering and failure
 
 - The internal companion MUST be written **before** its public sibling. A partial failure must never leave internal facts stranded in the public tree.
 - Before modifying a document that may already have a companion, the artifact MUST fetch the existing companion from the internal peer.
-- A failed fetch MUST abort the task. It MUST NEVER be treated as "no companion exists" and MUST NEVER degrade into writing a new one from scratch.
+- A failed fetch MUST abort the affected pair. NEVER treat it as "no companion exists" or write a replacement from scratch.
 - Where local and remote companions diverge and neither is an ancestor of the other, the artifact MUST stop and surface the divergence rather than overwrite.
 
 ## Rules — captures and intermediate folders
 
 - A screenshot or captured asset MUST be checked for sensitive material **in the image**, including browser address bars, window titles and terminal prompts.
-- An image that cannot be made safe MUST be re-captured or cropped. It MUST NEVER be published on the assumption that it will not be read.
-- A capture that cannot be made safe MUST be placed in `_internal/`.
+- An image that cannot be made safe MUST be re-captured or cropped, or placed in `_internal/`. It MUST NEVER be published on the assumption that it will not be read.
 
 ## Quality checklist
 
-- [ ] `metadata.yml` read before writing; `repository.visibility` honoured
-- [ ] No sensitive value present in any public file, at any revision of this change
-- [ ] Resources named by role, readably
-- [ ] Internal companion written first, at the path-parallel location, and complete
-- [ ] Companion pointer present as a backticked path, **in the References section** — not in a heading, the table of contents, or before the substantive content
-- [ ] Public document passes **reader independence**: read straight through by someone with no peer access, it is a complete account
-- [ ] Existing companion fetched before modification, or the task aborted
+- [ ] Each destination resolved before placement; any required peer independently verified private
+- [ ] No sensitive value in any public file or host text, at any revision; resources named by role, readably
+- [ ] Existing companion fetched first, or the task aborted; companion written first, path-parallel and complete
+- [ ] Companion pointer is a backticked path **in References**, and the public document passes **reader independence**
 - [ ] Captured images checked for in-image disclosure
 
 ## References
 
-- **📖** `.copilot/context/05.00-security/10.10-classification-and-split-model.md` — the model, the taxonomy and the reasoning
+- **📖** `.copilot/context/05.00-security/10.10-classification-and-split-model.md` — the model and its reasoning
 - **📖** `.github/prompt-snippets/content-classification-and-split.md` — the procedure to run
-- **📖** `.github/instructions/repository-docs.instructions.md` — additional rules for generated pages and dossiers
+- **📖** `.github/instructions/repository-docs.instructions.md` — generated-page and dossier rules

@@ -51,8 +51,12 @@ jobs:
               -p:RestoreLockedMode=true -p:SmartDocsDesktopPublish=true -p:CompressionEnabled=false `
               "-p:Version=$version" --artifacts-path (Join-Path $stage 'build') -o $payload
             if ($LASTEXITCODE -ne 0) { throw 'SmartDocs Desktop publish failed.' }
-            if (-not (Test-Path -LiteralPath (Join-Path $payload 'wwwroot\_framework\blazor.web.js'))) {
-              throw 'The packaged SmartDocs web assets are missing.'
+            # The viewer's security policy blocks CDN stylesheets, so the icon font must ship locally.
+            foreach ($asset in '_framework\blazor.web.js', 'lib\bootstrap-icons\bootstrap-icons.min.css',
+                'lib\bootstrap-icons\fonts\bootstrap-icons.woff2') {
+              if (-not (Test-Path -LiteralPath (Join-Path $payload "wwwroot\$asset"))) {
+                throw "The packaged SmartDocs web asset is missing: $asset"
+              }
             }
             New-Item -ItemType Directory -Force -Path $output | Out-Null
             & $env:SMARTDOCS_ISCC "/DDesktopVersion=$version" "/DDesktopPayload=$payload" "/DDesktopOutput=$output" `
@@ -76,6 +80,22 @@ jobs:
           $spaces = "$classes\$progId"
           $suffixes = '.spaces', '.smartdocs-spaces'
           $installDir = Join-Path $env:RUNNER_TEMP 'SmartDocs installer smoke'
+          function Get-IconHash($path, [int]$size) {
+            $image = [System.Drawing.Icon]::ExtractIcon($path, 0, $size)
+            if ($null -eq $image) { throw "Missing default icon: $path" }
+            $stream = [IO.MemoryStream]::new()
+            $bitmap = $null
+            try {
+              $bitmap = $image.ToBitmap()
+              $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+              $stream.Position = 0
+              (Get-FileHash -InputStream $stream).Hash
+            } finally {
+              if ($bitmap) { $bitmap.Dispose() }
+              $stream.Dispose()
+              $image.Dispose()
+            }
+          }
           function Assert-Value($key, $name, $expected) {
             $actual = if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue($name) }
             if ($null -eq $expected) {
@@ -92,6 +112,11 @@ jobs:
             $expected = "`"$exe`" --desktop `"%1`""
             $icon = Join-Path $installDir 'smartdocs.ico'
             if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { throw 'Installed SmartDocs icon missing.' }
+            foreach ($size in 16, 24, 32, 48, 64, 256) {
+              if ((Get-IconHash $exe $size) -ne (Get-IconHash $icon $size)) {
+                throw "The viewer's default icon doesn't match smartdocs.ico at $size px."
+              }
+            }
             Assert-Value "$spaces\DefaultIcon" '' $icon
             Assert-Value "$spaces\shell\open" '' 'Open'
             Assert-Value "$spaces\shell\open" Icon $icon

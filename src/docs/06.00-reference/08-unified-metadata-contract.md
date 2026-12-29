@@ -229,12 +229,12 @@ spaces:
 
 ## 🗂️ Repository classification
 
-The `repository` value is a mapping with these optional fields. Omitted scalar fields have no declared value. It is authoring metadata, not a grant or runtime space-visibility rule.
+Before choosing content or storage, identify the repository that will receive each file or host message. Check its root `repository` mapping against current evidence for that identity. Repeat this check independently for a companion repository. The fields below are optional authoring policy. They don't determine host visibility, change runtime space access, or grant permission to write or publish.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | Scalar | Repository identity used by authoring guidance |
-| `visibility` | Scalar | `private` skips the public/internal split; `public` applies it. Missing or unrecognized values are diagnosed and treated as public |
+| `visibility` | Scalar | An established, uncontested `private` declaration skips the sensitivity split. Confirm new, changed, stale, or disputed private claims with the owner, host, or an authoritative record. Use public-safe content for `public`, missing, invalid, unknown, conflicting, or unverified policy. That fallback doesn't prove the repository is public. |
 | `internal_peer` | Mapping; omitted means no peer settings | Describes the path-parallel companion repository; null isn't a valid mapping |
 | `deliberately_public` | Sequence of non-null scalars; omitted means no declared exceptions | Classification exceptions explicitly allowed in public text; null isn't a valid sequence |
 
