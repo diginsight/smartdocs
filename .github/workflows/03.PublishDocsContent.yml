@@ -493,9 +493,12 @@ jobs:
           az storage container create --account-name $env:STORAGE_ACCOUNT --name $env:STORAGE_CONTAINER `
             --auth-mode login --only-show-errors -o none
           if ($LASTEXITCODE -ne 0) { throw 'Could not create or access the content container.' }
-          $current = az storage blob list --account-name $env:STORAGE_ACCOUNT --container-name $env:STORAGE_CONTAINER `
-            --prefix '.smartdocs/' --num-results 1 --query 'length(@)' --auth-mode login --only-show-errors -o tsv
-          if ($LASTEXITCODE -ne 0 -or $current -notin '0','1') { throw 'Cannot determine the publication layout.' }
+          # Count in PowerShell: a JMESPath query with parentheses is mis-parsed by az.cmd on Windows.
+          $listed = az storage blob list --account-name $env:STORAGE_ACCOUNT --container-name $env:STORAGE_CONTAINER `
+            --prefix '.smartdocs/' --num-results 1 --auth-mode login --only-show-errors -o json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the publication layout.' }
+          $current = "$(@($listed | ConvertFrom-Json).Count)"
+          if ($current -notin '0','1') { throw 'Cannot determine the publication layout.' }
           if ($current -eq '0') {
             'legacy=true' >> $env:GITHUB_OUTPUT
             exit 0
