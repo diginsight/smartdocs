@@ -87,7 +87,7 @@ The checks are a console project, script files, workflow steps and written manua
 |---|---|---|
 | `eng/metadata-checks/` (`test-navigation`) | Integration checks, a console project | By hand; two commands also run in publication <!-- ^[metadata-checks/devops-hand-only-groups,metadata-checks/devops-ci-validate-tree,metadata-checks/devops-ci-describe-space] --> |
 | `eng/search-client-checks/` (`search-worker.test.mjs`) | Browser script checks | By hand <!-- ^[smartdocs-web-client/code-check-sources] --> |
-| `eng/sync/Sync-Downstream.Tests.ps1` (the sync script) | Script tests | By hand <!-- ^[smartdocs-web/devops-no-test-gate] --> |
+| `eng/sync/`, `devops/scripts/tests/` (`*.Tests.ps1`) | Script tests | By hand <!-- ^[smartdocs-web/devops-no-test-gate,smartdocs-web/devops-deploy-script-test] --> |
 | `scripts/docs/`, `scripts/pe/fixtures/` (`test_*.py`) | Documentation and tooling tests | By hand <!-- ^[pe-artifacts/code-tooling-tests,smartdocs-web/devops-no-test-gate] --> |
 | Workflow steps (smoke check) | Publication and deployment gates | On push or manual start <!-- ^[smartdocs-web/devops-20,smartdocs-web/devops-27] --> |
 | Desktop workflow (silent install) | Installer checks | On a desktop tag or manual start <!-- ^[smartdocs-web/devops-desktop-triggers,desktop-installer/devops-gates-install] --> |
@@ -126,6 +126,7 @@ The second table lists the checks you run by hand, where a date is a recorded pa
 | `validate-file <metadata.yml>` | One metadata file is valid. <!-- ^[metadata-checks/code-command-validate] --> | No run recorded <!-- ^[metadata-checks/code-results-none] --> |
 | `Test-Publication.ps1` | Publication markers handle failed writes, against a stand-in cloud tool. <!-- ^[metadata-checks/code-publication-script] --> | 30 November 2026 <!-- ^[metadata-checks/code-results-storage] --> |
 | `search-worker.test.mjs`, `search-dialog.test.mjs`, [`browser-smoke.py`](https://github.com/diginsight/smartdocs/blob/main/eng/search-client-checks/browser-smoke.py) | The browser side of search is exercised. <!-- ^[smartdocs-web-client/code-check-sources] --> | No run recorded in a validation record <!-- ^[smartdocs-web-client/code-check-sources] --> |
+| `00.00-deploy-smartdocs.Tests.ps1` | The deployment script packs, sends and checks as asserted, with a simulated build and App Service. <!-- ^[smartdocs-web/devops-deploy-script-test] --> | Passed, 30 December 2026 <!-- ^[smartdocs-web/devops-deploy-script-test] --> |
 | `Sync-Downstream.Tests.ps1` | Tests the script that synchronizes a downstream copy. <!-- ^[smartdocs-web/devops-no-test-gate] --> | No run recorded |
 | `test_*.py` under `scripts/` | Tests the documentation and guidance tooling. <!-- ^[pe-artifacts/code-tooling-tests] --> | No run recorded |
 | Browser sequences (live saves) | What a person saw in a visible browser or SmartDocs Desktop. <!-- ^[metadata-checks/code-results-suites] --> | 29 December 2026, [desktop icons](../90.00-issues/202612/20261229.01-desktop-fixes/_validation/20261229.01-validation-sequence.md) |

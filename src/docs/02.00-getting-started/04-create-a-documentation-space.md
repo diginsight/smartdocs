@@ -24,7 +24,48 @@ This path is for the person who sets up a new documentation collection. At the e
 
 ## 🎯 Newcomer path
 
-A *space* is one folder of documentation that SmartDocs shows as a collection of its own. A file named `metadata.yml`, written in YAML Ain't Markup Language (YAML), describes it: the one at the top of the folder names the space, and one in a subfolder shapes that folder's menu entry. <!-- ^[smartdocs-content/configuration-root-only-blocks,smartdocs-content/configuration-folder-keys] -->
+A *space* is **one folder of documentation** that SmartDocs shows as a collection of its own, with its own title, address and menu. <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-content/data-key-space-presentation] -->
+
+In the picture, from a local run, the folder `team-handbook` is shown as a space (1). Each article in it is a menu entry (2), and so is each subfolder (3). <!-- ^[smartdocs-web/environment-space-samples] -->
+
+![A folder in an editor, beside the same folder shown as a space with its own menu](./images/sl-one-space.png)
+<!-- capture: slot=sl-one-space; asset=images/sl-one-space.png; date=2026-12-30 -->
+
+*One folder, and the [space](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Shared/Sites/SiteOptions.cs) it becomes (as of 30/12/2026).*
+
+### Where a space gets its properties
+
+A space has properties, such as its title, icon and colours. You can set them in two places:
+
+- **In the content**, in a file named `metadata.yml` at the top of the folder, written in YAML Ain't Markup Language (YAML). It travels with the articles. <!-- ^[smartdocs-content/configuration-root-only-blocks] --> Another `metadata.yml` in a subfolder shapes that folder's menu entry. <!-- ^[smartdocs-content/configuration-folder-keys] -->
+- **In the site's settings**, in an `appsettings` file. A value here overrides the same property in `metadata.yml`. <!-- ^[smartdocs-content/data-space-composition] -->
+
+In the picture, both files give the space a title. The site uses the one from the settings (1), so the title in `metadata.yml` is crossed out. The description is only in `metadata.yml`, so it comes from there (2). <!-- ^[smartdocs-web/environment-space-samples] -->
+
+![Two files that set a space's properties, and the site showing a value from each](./images/sl-space-properties.png)
+<!-- capture: slot=sl-space-properties; asset=images/sl-space-properties.png; date=2026-12-30 -->
+
+*A space built from [both files](../06.00-reference/10-spaces-and-site.md#which-value-wins) (as of 30/12/2026).*
+
+### Several spaces at a time
+
+SmartDocs can show several spaces together. Where you list them depends on how you read them:
+
+- **On a site**, list them under `Site:Spaces` in an `appsettings` file. Each entry only has to say where its content is: a folder, or a container in an Azure storage account. <!-- ^[smartdocs-web/configuration-space-keys,smartdocs-web/data-mounted-namespace] --> In the picture, each folder in the settings (1 to 3) is a space on the site. <!-- ^[smartdocs-web/environment-space-samples] -->
+
+  ![Settings that list three folders, beside the site showing each folder as a space](./images/sl-spaces-in-settings.png)
+  <!-- capture: slot=sl-spaces-in-settings; asset=images/sl-spaces-in-settings.png; date=2026-12-30 -->
+
+  *Three spaces in the [site's settings](../06.00-reference/10-spaces-and-site.md#space-fields), and the site that shows them (as of 30/12/2026).*
+
+- **In SmartDocs Desktop**, list the folders in a file whose name ends in `.spaces`, also written in YAML. Open that file, and all its folders open in one window. <!-- ^[smartdocs-web/code-desktop-collections] --> In the picture, each line with a `root` (1 to 3) is a space in the viewer. <!-- ^[smartdocs-web/environment-space-samples] -->
+
+  ![A .spaces file that lists three folders, beside SmartDocs Desktop showing them](./images/sl-spaces-in-collection.png)
+  <!-- capture: slot=sl-spaces-in-collection; asset=images/sl-spaces-in-collection.png; date=2026-12-30 -->
+
+  *The same three spaces in a [collection file](../06.00-reference/10-spaces-and-site.md#desktop-collections) and in SmartDocs Desktop (as of 30/12/2026).*
+
+The steps below create one space from a folder on your computer.
 
 ## 📋 Prerequisites
 
@@ -148,6 +189,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-content/data.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/configuration.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/data.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web-shared/code.md", observed: "2026-12-30"}
   gates: "pass"

@@ -60,6 +60,12 @@ access:
 | `requires` | What a reader needs, all of it <!-- ^[smartdocs-content/data-key-access-requires] --> | `[Read]` |
 | `roles` | What each role grants in this space <!-- ^[smartdocs-content/data-key-access-roles] --> | `{Reader: [Read]}` |
 
+In the picture, the space **Release notes** only asks its readers to sign in (1). This reader hasn't (2), so only the other two spaces are shown (3). It was taken in SmartDocs Desktop with access rules turned on. <!-- ^[smartdocs-web/environment-access-sample] -->
+
+![An access section that requires sign-in, beside the two spaces a signed-out reader sees](../06.00-reference/images/sl-access-policy.png)
+
+*An access policy and its effect in the [desktop viewer](09-desktop-viewer.md#previewing-reader-access) (as of 30/12/2026).*
+
 The built-in permission `authenticated` means "any signed-in reader". A space can require it, but can't declare it or grant it through a role. <!-- ^[smartdocs-web/code-80] --> The [Access policy schema](../06.00-reference/07-access-file-schema.md) lists the exact rules.
 
 ## 🔀 Key flows
@@ -183,6 +189,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-authorization/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-content/data.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/security.md", observed: "2026-11-02"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->

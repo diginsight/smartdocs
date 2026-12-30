@@ -42,6 +42,8 @@ The workflow is configured to build the application as a self-contained executab
 - **Defined in**: `.github/workflows/00.BuildSmartDocsWeb.yml` <!-- ^[devops-02] -->
 - **Components**: `smartdocs-web`, `smartdocs-web-client`, `smartdocs-web-shared`
 
+To deploy from your own computer, without this workflow and the private scripts it calls, follow the [steps to deploy manually](../02.00-getting-started/05-host-and-publish.md#steps-to-deploy-manually). <!-- ^[devops-deploy-script] -->
+
 This page describes the workflow as it is on `main` at commit `935f970`. <!-- ^[devops-web-deploy-job] --> The checkout at commit `5f1ba91` differs in one step: it only checks that each content space is published. <!-- ^[devops-publication-verification-gate] -->
 
 ## ⚡ Triggers

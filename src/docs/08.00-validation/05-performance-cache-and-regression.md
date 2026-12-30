@@ -24,7 +24,7 @@ Use this page to choose a check for a caching or behaviour change, or a tool to 
 
 ## 🎯 What it proves
 
-A check asserts behaviour and passes or fails. A measurement reports numbers for one machine, content set and moment. No application test or measurement ran for this documentation. <!-- ^[metadata-checks/code-exit-codes,smartdocs-web/devops-measure-local,metadata-checks/code-results-suites] -->
+A check asserts behaviour and passes or fails. A measurement reports numbers for one machine, content set and moment. No application test ran for this documentation. <!-- ^[metadata-checks/code-exit-codes,smartdocs-web/devops-measure-local,metadata-checks/code-results-suites] --> One measurement did: [How it scales](../03.00-architecture/01-system-architecture.md#how-it-scales) compares 1,000 articles with 100,000. <!-- ^[smartdocs-web/environment-scale-comparison] -->
 
 - **Kind**: integration checks and performance measurements <!-- ^[metadata-checks/code-command-line,smartdocs-web/devops-measure-deployed] -->
 - **Component under test**: the web host, its caches and the article reader <!-- ^[metadata-checks/code-group-blob-recovery,smartdocs-web/devops-measure-browser] -->
@@ -58,7 +58,7 @@ The measurement tools answer a different question: how fast or how costly someth
 | `measure-search <articles>` | Search index build time, size, memory and query timings. <!-- ^[metadata-checks/code-group-search] --> | No run recorded <!-- ^[metadata-checks/code-results-none] --> |
 | `measure-document-telemetry` | What arrives when telemetry is exported to a local receiver. <!-- ^[metadata-checks/code-group-telemetry] --> | No run recorded <!-- ^[metadata-checks/code-results-none] --> |
 
-`Smartdocs.ContentTree.Generate.ps1` creates synthetic content for local measurements, 100,000 articles by default. <!-- ^[smartdocs-web/devops-measure-local] -->
+`Smartdocs.ContentTree.Generate.ps1` creates synthetic content for local measurements, 100,000 articles by default. <!-- ^[smartdocs-web/devops-measure-local] --> **Correct its output before you use it:** on 30 December 2026 the host showed an empty menu for such a tree, because the script marks every article `publish: false` and leaves the `schema` line out of each `metadata.yml`. <!-- ^[smartdocs-web/environment-scale-generator] --> The comparison in [How it scales](../03.00-architecture/01-system-architecture.md#how-it-scales) used generated content that follows the current rules.
 
 ## 🚫 What it does not prove
 
@@ -118,6 +118,7 @@ verification_stamp:
     - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/metadata-checks/devops.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->

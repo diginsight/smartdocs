@@ -24,6 +24,8 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web-client/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/desktop-installer/configuration.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-content/security.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-content/data.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->
@@ -48,7 +50,7 @@ Read this page when you add a set of content to a site, change how it is named a
 - **Component**: `smartdocs-web`, with types from the shared library
 - **Declared in**: `SiteOptions.cs` (`SiteOptions`, `SpaceOptions`) <!-- ^[smartdocs-web-shared/configuration-site-binding,smartdocs-web-shared/configuration-space-fields] -->
 
-A **space** is one set of content mounted at its own address in a site. The switcher appears only when the site has more than one space; it lists them and marks the current one. <!-- ^[smartdocs-web-client/code-space-switcher] -->
+A **space** is one set of content mounted at its own address in a site; [Create a documentation space](../02.00-getting-started/04-create-a-documentation-space.md#newcomer-path) shows a folder becoming one. The switcher appears only when the site has more than one space; it lists them and marks the current one. <!-- ^[smartdocs-web-client/code-space-switcher] -->
 
 On a local run with two sample spaces, open the switcher in the top bar. The list (1) names both spaces. <!-- ^[smartdocs-web-client/code-space-switcher] -->
 
@@ -60,6 +62,12 @@ On a local run with two sample spaces, open the switcher in the top bar. The lis
 ## 📋 Space fields
 
 A deployment lists spaces in `Site:Spaces`. Keys below are relative to one entry, `Site:Spaces:<index>`, and all are read at startup. <!-- ^[smartdocs-web/configuration-space-keys] -->
+
+In the picture, each folder in the settings (1 to 3) is one space on the site. Its title, icon and colours come from the folder's own `metadata.yml`. <!-- ^[smartdocs-web/environment-space-samples] -->
+
+![Settings that list three folders, beside the site showing each folder as a space](../02.00-getting-started/images/sl-spaces-in-settings.png)
+
+*Three entries in [`Site:Spaces`](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Shared/Sites/SiteOptions.cs), and the site they make (as of 30/12/2026).*
 
 ### Say where the content is
 
@@ -88,6 +96,11 @@ These fields decide the space's identity, address and look.
 | `Icon`<br>Example: `📘` | Emoji or icon <!-- ^[smartdocs-web/configuration-space-keys] --> | string; empty<br>Depends on: `IconPath` wins<br>Restart: Yes |
 | `IconPath`<br>Example: `images/icon.svg` | Image inside the space's content <!-- ^[smartdocs-web/configuration-space-keys] --> | path; empty<br>Depends on: replaces `Icon`<br>Restart: Yes |
 | `StylesheetPath`<br>Example: `styles/space.css` | Stylesheet for this space only <!-- ^[smartdocs-web/configuration-space-keys] --> | path; empty<br>Depends on: metadata<br>Restart: Yes |
+| `AccentColor`<br>Example: `#0f766e` | Colour of links and selections, and of the title bar when `HeaderColor` is empty <!-- ^[smartdocs-web/configuration-space-colours,smartdocs-content/data-key-space-colours] --> | `#rgb` or `#rrggbb`; empty<br>Depends on: another value stops the host<br>Restart: Yes |
+| `AccentColorDark`<br>Example: `#5eead4` | The accent in dark themes <!-- ^[smartdocs-web/configuration-space-colours,smartdocs-content/data-key-space-colours] --> | `#rgb` or `#rrggbb`; `AccentColor`<br>Depends on: `AccentColor`<br>Restart: Yes |
+| `HeaderColor`<br>Example: `#0f766e` | Colour of the title bar, behind white text <!-- ^[smartdocs-web/configuration-space-colours,smartdocs-content/data-key-space-colours] --> | `#rgb` or `#rrggbb`; empty<br>Depends on: metadata<br>Restart: Yes |
+| `BodyColor`<br>Example: `#f2faf8` | Light background of the article, the side panes and the space's card <!-- ^[smartdocs-web/configuration-space-colours,smartdocs-content/data-key-space-colours] --> | `#rgb` or `#rrggbb`; empty<br>Depends on: metadata<br>Restart: Yes |
+| `BodyColorDark`<br>Example: `#10201d` | The same background in dark themes <!-- ^[smartdocs-web/configuration-space-colours,smartdocs-content/data-key-space-colours] --> | `#rgb` or `#rrggbb`; the theme's own<br>Depends on: metadata<br>Restart: Yes |
 | `Description`<br>Example: `Product guides` | Summary on the space index <!-- ^[smartdocs-web/configuration-space-keys] --> | string; empty<br>Depends on: metadata<br>Restart: Yes |
 | `RepositoryUrl`<br>Example: `https://example.com/repo` | Link to the source repository <!-- ^[smartdocs-web/configuration-space-keys] --> | URL (web address); empty<br>Depends on: metadata<br>Restart: Yes |
 | `DefaultTheme`<br>Example: `cosmo` | Theme of this space, with its own saved preference <!-- ^[smartdocs-web/configuration-space-keys] --> | theme id; empty<br>Depends on: a configured unknown id stops startup<br>Restart: Yes |
@@ -148,9 +161,15 @@ A restricted space needs sign-in configured; see [reader identity](01-configurat
 
 On a site, the host reads each space's root `metadata.yml` once at startup and uses its `space` block to complete the configured entry. <!-- ^[smartdocs-web/configuration-space-composition] --> Restart the host after publishing a change to that block. <!-- ^[smartdocs-web-shared/configuration-composition-source] -->
 
+In the picture, both sides give a title. The site uses the configured one (1), so the title in `metadata.yml` is crossed out. The description is only in `metadata.yml`, so it comes from there (2). <!-- ^[smartdocs-web/environment-space-samples] -->
+
+![Two files that set a space's properties, and the site showing a value from each](../02.00-getting-started/images/sl-space-properties.png)
+
+*A space as the [host](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Sites/SpaceMetadataComposer.cs) composes it from both files (as of 30/12/2026).*
+
 | Fields | Rule |
 |---|---|
-| `RouteBase`, `Title`, `Icon`, `IconPath`, `StylesheetPath`, `Description`, `RepositoryUrl`, `DefaultTheme`, `AllowGptBot` | a key present in configuration wins, even when empty; metadata fills absent keys <!-- ^[smartdocs-web-shared/configuration-composition-precedence] --> |
+| `RouteBase`, `Title`, `Icon`, `IconPath`, `StylesheetPath`, the five colours, `Description`, `RepositoryUrl`, `DefaultTheme`, `AllowGptBot` | a key present in configuration wins, even when empty; metadata fills absent keys <!-- ^[smartdocs-web-shared/configuration-composition-precedence,smartdocs-web/configuration-space-colours] --> |
 | `Prerender`, `Search` | configuration first, then metadata, then, where there is one, the site value <!-- ^[smartdocs-web-shared/configuration-composition-precedence,smartdocs-web-shared/configuration-prerender-options] --> |
 | `Id`, `Access`, `RoleScope` | unlike the keys above, a blank value in configuration counts as unset, so metadata fills it <!-- ^[smartdocs-web-shared/configuration-composition-precedence,smartdocs-web-shared/configuration-access-combination] --> |
 | `AccessFileRequired` | `true` when either side sets it <!-- ^[smartdocs-web-shared/configuration-access-combination] --> |
@@ -179,7 +198,7 @@ The entry it completes can be this short:
 }
 ```
 
-A wrong space setting has one of two effects. The host **refuses to start** when there is no space, an identifier is duplicated, a route has more than one segment or is duplicated, two spaces claim the root, the source is unknown, a `Blob` space has no container, or `Access` has another value. <!-- ^[smartdocs-web-shared/configuration-space-validation] --> It **leaves one space out** when that space has no identifier after the merge, or when an identifier or route supplied by metadata collides with another. A space with a configured identifier still mounts if its metadata is invalid or unreadable. <!-- ^[smartdocs-web-shared/configuration-composition-skips] -->
+A wrong space setting has one of two effects. The host **refuses to start** when there is no space, an identifier is duplicated, a route has more than one segment or is duplicated, two spaces claim the root, the source is unknown, a `Blob` space has no container, a configured colour isn't `#rgb` or `#rrggbb`, or `Access` has another value. <!-- ^[smartdocs-web-shared/configuration-space-validation,smartdocs-web/configuration-space-colours] --> It **leaves one space out** when that space has no identifier after the merge, or when an identifier or route supplied by metadata collides with another. A space with a configured identifier still mounts if its metadata is invalid or unreadable. <!-- ^[smartdocs-web-shared/configuration-composition-skips] -->
 
 A request goes to the prefixed space with the longest matching route, otherwise to the space at the root. With no root space, the root shows a generated index of spaces. <!-- ^[smartdocs-web-shared/configuration-route-resolution] -->
 
@@ -193,6 +212,8 @@ Branding and themes apply to the whole deployment, and all are read at startup. 
 | `Site:Branding:LogoPath`<br>Example: `_branding/logo.svg` | Logo: a full web address, or a file looked up in the spaces <!-- ^[smartdocs-web-shared/configuration-branding-logo] --> | string; empty<br>Depends on: falls back to the icon<br>Restart: Yes |
 | `Site:Branding:IconClass`<br>Example: `bi-book` | Icon when there is no logo <!-- ^[smartdocs-web/configuration-branding-keys] --> | icon class; `bi-lightbulb-fill`<br>Depends on: `LogoPath`<br>Restart: Yes |
 | `Site:Branding:DefaultTheme`<br>Example: `cosmo` | Theme applied on first load <!-- ^[smartdocs-web/configuration-branding-keys] --> | theme id; empty<br>Depends on: theme list and space `DefaultTheme`<br>Restart: Yes |
+| `Site:Branding:ThemesSelectionEnabled`<br>Example: `false` | Shows the theme list and **Reset theme** in the About menu <!-- ^[smartdocs-web/configuration-theme-switches] --> | Boolean; `true`<br>Depends on: nothing<br>Restart: Yes |
+| `Site:Branding:ThemesSwitchEnabled`<br>Example: `false` | Shows the light and dark switch in the title bar <!-- ^[smartdocs-web/configuration-theme-switches] --> | Boolean; `true`<br>Depends on: nothing<br>Restart: Yes |
 | `Site:Themes`<br>Example: see below | Replaces the built-in themes when it has an entry with an `Id` <!-- ^[smartdocs-web-shared/configuration-theme-catalog] --> | list of `Id`, `Name`, `Dark`, `Tokens`; empty<br>Depends on: every `DefaultTheme`<br>Restart: Yes |
 
 A logo stored as content is served to everyone, even from a protected space, so don't put anything private in it. A path naming a metadata file is refused and the built-in icon is shown. <!-- ^[smartdocs-web/security-44,smartdocs-web/code-route-branding-logo] -->
@@ -229,6 +250,12 @@ The built-in themes are `cosmo`, `sandstone`, `solarized-light`, `minty`, `githu
 
 SmartDocs Desktop builds its spaces from the folder or collection file you open, not from `Site:Spaces`. <!-- ^[smartdocs-web/configuration-precedence-desktop] --> A collection is a `.spaces` or `.smartdocs-spaces` YAML file of at most 64 KiB with 1 to 32 entries. A folder holding one `default.spaces` or `default.smartdocs-spaces` opens that file; the viewer also accepts the misspellings `defaut.spaces` and `defaut.smartdocs-spaces`. <!-- ^[smartdocs-web/code-desktop-collections,desktop-installer/configuration-collection-settings,smartdocs-web/code-desktop-target-folder] -->
 
+In the picture, each line with a `root` in the file (1 to 3) is a space in the viewer. <!-- ^[smartdocs-web/environment-space-samples] -->
+
+![A .spaces file that lists three folders, beside SmartDocs Desktop showing them](../02.00-getting-started/images/sl-spaces-in-collection.png)
+
+*A collection file and the [desktop viewer](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Desktop/DesktopViewer.Collections.cs) that opened it (as of 30/12/2026).*
+
 Version 2 needs only `root` for each entry. An entry's settings override the folder's root metadata, except that access requirements only tighten and a `roleScope` differing from the folder's stops the launch. <!-- ^[smartdocs-web/code-desktop-collections,desktop-installer/configuration-collection-settings] --> This complete example mixes a plain folder, a partial override and a full definition:
 
 ```yaml
@@ -246,6 +273,11 @@ spaces:
     icon: "📘"
     iconPath: images/logo.svg
     stylesheetPath: styles/manual.css
+    accentColor: "#2563eb"
+    accentColorDark: "#60a5fa"
+    headerColor: "#1d4ed8"
+    bodyColor: "#f1f5fe"
+    bodyColorDark: "#161f31"
     description: Installation and maintenance instructions.
     repositoryUrl: https://example.org/manual
     defaultTheme: cosmo

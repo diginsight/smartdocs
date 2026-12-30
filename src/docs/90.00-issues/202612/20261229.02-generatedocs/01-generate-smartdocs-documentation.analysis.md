@@ -332,10 +332,13 @@ Not applicable: this is a planning analysis. To re-verify the baseline, read the
 A coordinator and 16 sessions wrote the documentation on 30 December 2026 (✅ done).
 
 - **Pages:** 85, which are Home and ten chapters. 45 existing pages were updated and 40 are new.
-- **Pictures:** 30 new ones, each with a caption, a description and a recorded origin.
+- **Pictures:** 52 new ones, each with a caption, a description and a recorded origin.
 - **Paths for newcomers:** six Getting started pages, from reading a site to hosting one. The two local set-up paths were followed step by step on a test host.
 - **Reviews:** two sessions that hadn't written the pages read all of them in a browser and reported 15 blockers, 79 major and 141 minor defects ([first report](./asset/run/rendered-review-1.md), [second report](./asset/run/rendered-review-2.md)). The writers corrected them.
 - **Retest:** 89 of the 94 blockers and majors were fixed. The other five, and six more found on the way, were corrected afterwards and checked by the coordinator.
+- **Key messages:** at the owner's request, Home, Getting started and Architecture were revised the same day. They now lead with four ideas: hyper-scale, dynamic, multisource, and one rendering on a server and on your computer. [How it scales](../../../03.00-architecture/01-system-architecture.md#how-it-scales) backs the first one with a measurement of 1,000 and 100,000 articles.
+- **Concept pictures:** also at the owner's request, each major concept that a reader sets up is now shown right after its definition: a space, its properties, several spaces at a time, folder settings, front matter, the menu rules and an access policy. The space colours and theme switches added in commit `6e8fd65` are documented too.
+- **Manual deployment first:** also at the owner's request, [Host a site and publish to it](../../../02.00-getting-started/05-host-and-publish.md) now leads from a folder to a site in four illustrated steps, and CI/CD comes after. The work added a public deployment script, `devops/scripts/00.00-deploy-smartdocs.ps1`, with its test. It was tried up to the finished package, not on Azure.
 - **Follow-up:** the [findings register](./asset/run/findings-register.md) and the [signals](./02-signals.md) hold what a page can't fix.
 
 ## 📚 Additional information
@@ -346,13 +349,13 @@ A coordinator and 16 sessions wrote the documentation on 30 December 2026 (✅ d
 
 ## ✔️ Resolution status
 
-Resolved. The documentation is complete and verified in this checkout; nothing is staged, committed or published, because that's the owner's decision. Twelve pages say openly what the public sources don't answer, mainly how the cloud resources are created and what the private publisher does.
+Resolved. The documentation is complete and verified, and the owner committed and published it on 30 December 2026. Twelve pages say openly what the public sources don't answer, mainly how the cloud resources are created and what the private publisher does.
 
 ## 📚 Documentation closure (✅ done)
 
 | Evidence | Outcome |
 |---|---|
-| Change set | `src/docs`: 85 pages, 30 pictures and 3 menu files. `tests/validation/bindings/10.00-documentation-config.md`: new. This work item. No product, workflow or guidance file changed |
+| Change set | `src/docs`: 85 pages, 52 pictures and 3 menu files. `tests/validation/bindings/10.00-documentation-config.md`: new. `devops/scripts`: the public deployment script and its test, new. This work item. No product, workflow or guidance file changed |
 | Execution reference | [Plan](./01-generate-smartdocs-documentation.plan.md), execution history of Sessions 0 to 16 |
 | Resulting behaviour | The product is unchanged. Its documentation now covers search, SmartDocs Desktop, access control, publication and operation |
 | Work-item analysis | This page is updated. [Findings register](./asset/run/findings-register.md), [signals](./02-signals.md) and [other signals](./03-other-signals.md) are new |

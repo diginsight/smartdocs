@@ -9,7 +9,7 @@ source_sets: [composition-root, entry-points, domain-model]
 
 # Rendering
 
-SmartDocs turns your Markdown into web pages while the site runs, so writing a page needs no site build. <!-- ^[smartdocs-web/code-render-on-demand] --> This page shows when that happens, what gets stored and which Markdown syntax you can use.
+SmartDocs turns your Markdown into web pages while the site runs. Writing a page needs no site build, and an open page follows the changes you save. <!-- ^[smartdocs-web/code-render-on-demand,smartdocs-web-client/code-article-live-refresh] --> This page shows when that happens, what gets stored and which Markdown syntax you can use.
 
 ## 📚 Table of contents
 

@@ -27,7 +27,7 @@ verification_stamp:
     - dossier: "_evidence/smartdocs-web/data.md"
       observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/environment.md"
-      observed: "2026-08-18"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/devops.md"
       observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web-client/code.md"
@@ -56,6 +56,7 @@ This page shows the whole of SmartDocs: who uses it, which parts make it up and 
 - [🧭 System context](#system-context)
 - [🧱 Structure](#structure)
 - [🔀 Key flows](#key-flows)
+- [📈 How it scales](#how-it-scales)
 - [🔗 Dependencies](#dependencies)
 - [🛡️ Cross-cutting structure](#cross-cutting-structure)
 - [💡 Design decisions](#design-decisions)
@@ -64,9 +65,9 @@ This page shows the whole of SmartDocs: who uses it, which parts make it up and 
 
 ## 🎯 Purpose and context
 
-Diginsight SmartDocs turns folders of Markdown files into a documentation website. Readers browse a menu that mirrors the folders, read pages and search them; authors only publish files. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-23,smartdocs-web/code-search-corpus] -->
+Diginsight SmartDocs renders Markdown files as documentation: dynamically, at hyper scale and from several sources. Readers browse a menu that mirrors the folders, read pages and search them; authors only save or publish files. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-23,smartdocs-web/code-search-corpus] -->
 
-The central design commitment is that a page doesn't need a site build: it can be turned into HyperText Markup Language (HTML) when it's first requested, and the menu is discovered level by level as it's browsed. <!-- ^[smartdocs-web/code-render-on-demand,smartdocs-web/code-23] --> Most of the architecture follows from doing that work on demand and then avoiding doing it twice.
+The central design commitment is that a page doesn't need a site build: it can be turned into HyperText Markup Language (HTML) when it's first requested, and the menu is discovered level by level as it's browsed. <!-- ^[smartdocs-web/code-render-on-demand,smartdocs-web/code-23] --> Most of the architecture follows from doing that work on demand and then avoiding doing it twice. It's also what lets people write and read at the same time, and what keeps a [very large site](#how-it-scales) as quick to read as a small one.
 
 ## 🧭 System context
 
@@ -166,6 +167,36 @@ A count shows as `…` while nothing is known, `≥ N` while only a minimum is k
 ### Search and changes
 
 Where a space enables it, search finds passages from a per-space index; see [Search](07-search.md). <!-- ^[smartdocs-web/code-search-enablement,smartdocs-web/code-search-database] --> When content changes, the host drops the affected cached entries and tells connected browsers; see [Caching and invalidation](05-caching-and-invalidation.md). <!-- ^[smartdocs-web/code-nav-change-publication] -->
+
+## 📈 How it scales
+
+The work for one reader doesn't depend on how many articles a site holds. A request reads one menu level or one article, and the host reuses what it has already read. <!-- ^[smartdocs-web/code-23,smartdocs-web/code-render-on-demand,smartdocs-web/code-cache-registration] --> The work that needs every article runs in the background: counting them for the footer, and building a search index for each space. <!-- ^[smartdocs-web/code-nav-count-folding,smartdocs-web/code-search-corpus] -->
+
+This table compares two generated libraries on one laptop. They were measured on 30 December 2026 with a release build, and with logging and telemetry turned off.
+
+| What was measured | 1,000 articles | 100,000 articles |
+|---|---|---|
+| Open an article nobody has opened yet | 7 to 11 ms <!-- ^[smartdocs-web/environment-scale-comparison] --> | 7 to 9 ms <!-- ^[smartdocs-web/environment-scale-comparison] --> |
+| Open a menu folder nobody has opened yet | 23 to 27 ms <!-- ^[smartdocs-web/environment-scale-comparison] --> | 18 to 19 ms <!-- ^[smartdocs-web/environment-scale-comparison] --> |
+| First page sent to the browser | 104 KB <!-- ^[smartdocs-web/environment-scale-comparison] --> | 104 KB <!-- ^[smartdocs-web/environment-scale-comparison] --> |
+| Count all articles, in the background | 4 to 7 s <!-- ^[smartdocs-web/environment-scale-comparison] --> | 1.5 to 3 min <!-- ^[smartdocs-web/environment-scale-comparison,smartdocs-web/environment-scale-limits] --> |
+| Build the search index, in the background | 2 s <!-- ^[smartdocs-web/environment-scale-comparison] --> | 5 min <!-- ^[smartdocs-web/environment-scale-comparison] --> |
+| Memory of the host, after both | 185 MB <!-- ^[smartdocs-web/environment-scale-comparison] --> | 2.4 GB <!-- ^[smartdocs-web/environment-scale-comparison] --> |
+
+What a reader waits for stays the same; the background work and the memory grow. In the picture, the footer counts 100,000 articles (1), while the menu holds only the folders that are open (2).
+
+![An article deep in a large library, with 100,000 articles counted in the footer](../images/sl-many-articles.png)
+
+*The [reading view](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Client/Layout/MainLayout.razor) over 100,000 generated articles (as of 30/12/2026).*
+
+Plan for these effects before you run a very large site.
+
+| On a very large site | What to do |
+|---|---|
+| **Memory limits the background work.** With 1 GB for 100,000 articles, pages still opened in about 24 ms, but the count stopped. With 2 GB it finished. <!-- ^[smartdocs-web/environment-scale-limits] --> | Give the host at least 2 GB for 100,000 articles, and more if it also builds the search index. |
+| **Console logging costs time.** It's on in the base settings, and it raised the time to open an article from about 10 to 90 ms. <!-- ^[smartdocs-web/environment-scale-limits] --> | Set `Observability:ConsoleEnabled` to `false` where speed matters. |
+| **Filter menu…** loads the list of all articles: 22 MB for 100,000, and almost two minutes the first time. <!-- ^[smartdocs-web/environment-scale-limits] --> | Use **Search** instead. Most queries took about 15 ms; a phrase found in every article took 1.4 s. <!-- ^[smartdocs-web/environment-scale-comparison] --> |
+| **Two limits apply to each space**: a search index of 512 mebibytes (MiB) unless you raise it, and a sealed storage release that lists roughly 80,000 files at most. <!-- ^[smartdocs-web/environment-scale-limits] --> | Divide a very large library into several spaces. |
 
 ## 🔗 Dependencies
 

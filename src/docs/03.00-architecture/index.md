@@ -23,6 +23,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/data.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/configuration.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web-client/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web-shared/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-authorization/code.md", observed: "2026-12-30"}
@@ -44,9 +45,18 @@ This chapter explains how SmartDocs works, from the whole system down to its par
 
 ## 🎯 Introduction
 
-SmartDocs turns folders of Markdown files into a documentation website, and this chapter shows you how. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-23] --> A server program, called the *host*, reads your files and turns a page into HyperText Markup Language (HTML) when it's needed, so you don't build the site first. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-render-on-demand] --> An application in your browser then takes over and asks the host for further pages. <!-- ^[smartdocs-web/code-05,smartdocs-web-client/code-02,smartdocs-web-client/code-04] --> When the host learns that content changed, it drops what it had saved and tells the connected browsers. <!-- ^[smartdocs-web/code-nav-change-publication] -->
+SmartDocs renders Markdown files as documentation, dynamically, at hyper scale and from several sources, and this chapter shows you how. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-23,smartdocs-web/data-mounted-namespace] --> A server program, called the *host*, reads your files and turns a page into HyperText Markup Language (HTML) when it's needed, so you don't build the site first. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-render-on-demand] --> An application in your browser then takes over and asks the host for further pages. <!-- ^[smartdocs-web/code-05,smartdocs-web-client/code-02,smartdocs-web-client/code-04] --> When the host learns that content changed, it drops what it had saved and tells the connected browsers. <!-- ^[smartdocs-web/code-nav-change-publication] -->
 
-The picture shows the layers and which one depends on which. Each arrow starts at the part that needs the other. The dashed arrow marks an optional role provider, which you build separately to supply reader roles. <!-- ^[smartdocs-authorization/code-module-interface,smartdocs-authorization/code-module-activation] -->
+Four ideas shape the design:
+
+| Idea | How the design delivers it | Explained in |
+|---|---|---|
+| **Dynamic**: people write and read at the same time | A page is rendered when it's opened, and a change notice refreshes the open ones. <!-- ^[smartdocs-web/code-render-on-demand,smartdocs-web/code-nav-change-publication] --> | [Rendering](06-rendering.md), [Caching and invalidation](05-caching-and-invalidation.md) |
+| **Hyper-scale**: size doesn't slow a reader | A request reads one menu level or one article; counting and search indexing run in the background. <!-- ^[smartdocs-web/code-23,smartdocs-web/environment-scale-comparison] --> | [How it scales](01-system-architecture.md#how-it-scales) |
+| **Multisource**: storage accounts and folders | Each space, which is one set of content, has its own source, and the host joins them. <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-web/code-09] --> | [Content sources and storage](10-sources-and-storage.md) |
+| **Server and client**: one rendering in both places | The same host runs on a server or, as SmartDocs Desktop, on your own computer. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-window] --> | [Desktop viewer](09-desktop-viewer.md) |
+
+The next picture shows the layers and which one depends on which. Each arrow starts at the part that needs the other. The dashed arrow marks an optional role provider, which you build separately to supply reader roles. <!-- ^[smartdocs-authorization/code-module-interface,smartdocs-authorization/code-module-activation] -->
 
 <!-- diagram: dg-logical-architecture -->
 
@@ -103,6 +113,7 @@ The browser client calls the host over Hypertext Transfer Protocol (HTTP), and b
 - **Your files are the source.** Search indexes and stored renderings are derived from them, and no database server holds your documentation. <!-- ^[smartdocs-web/data-01] -->
 - **The host decides who reads what.** If you declare no requirement, everyone can read the content, signed in or not. <!-- ^[smartdocs-web/code-46,smartdocs-web/code-47,smartdocs-web/configuration-34,smartdocs-web/configuration-36,smartdocs-web/code-81] -->
 - **Publish only what you trust.** SmartDocs trusts the content it publishes, so give publishing rights only to people you trust. <!-- ^[smartdocs-web-shared/code-html-unsanitized] -->
+- **Size doesn't change how fast an article opens.** It does change how much memory and background work a site needs. <!-- ^[smartdocs-web/environment-scale-comparison] -->
 - **SmartDocs Desktop is the same host.** It serves only your computer and shows pages in its own window. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-host-configuration,smartdocs-web/code-desktop-window] -->
 
 ## 🔗 Related

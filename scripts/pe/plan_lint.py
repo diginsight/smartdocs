@@ -2691,7 +2691,7 @@ def lint_file(path: str, kind: str, *, prospective: bool = False) -> list[Findin
                         "session is accepted and closure passes (10.40-plan-session-design.md)",
                     )
 
-            if session_table and handoff_heading:
+            if topology == "coordinated" and session_table and handoff_heading:
                 messages_by_session: dict[int, str] = {}
                 for _, message, _ in start_message_setups(handoff_section, Path(path).name):
                     match = SESSION_REFERENCE_RE.search(message)
@@ -2702,7 +2702,7 @@ def lint_file(path: str, kind: str, *, prospective: bool = False) -> list[Findin
                 producer_table = matching_table(
                     body, {"Step", "Mechanism", "Needs", "State", "Session"}
                 )
-                if topology == "coordinated" and producer_table is not None:
+                if producer_table is not None:
                     session_column = table_column(producer_table[1], "Session")
                     state_column = table_column(producer_table[1], "State")
                     if session_column is not None and state_column is not None:
