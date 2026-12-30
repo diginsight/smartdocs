@@ -8,7 +8,7 @@ space:
   accent-color: "#5384ed"
   accent-color-dark: "#4b73d4"
   header-color: "#2563eb"
-  body-color: "#f0f4fd"
+  body-color: "#f8fafe"
   body-color-dark: "#161f31"
   description: A documentation platform for rendering and navigating Markdown from multiple sources.
   repository-url: https://github.com/diginsight/smartdocs
