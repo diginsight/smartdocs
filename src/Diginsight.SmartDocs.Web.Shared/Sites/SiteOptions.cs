@@ -213,6 +213,12 @@ public sealed class BrandingOptions
 
     /// <summary>Named theme applied on first load; users may override it locally.</summary>
     public string DefaultTheme { get; set; } = string.Empty;
+
+    /// <summary>Show the theme picker and reset action in the About menu.</summary>
+    public bool ThemesSelectionEnabled { get; set; } = true;
+
+    /// <summary>Show the independent light/dark switch in the title bar.</summary>
+    public bool ThemesSwitchEnabled { get; set; } = true;
 }
 
 /// <summary>
@@ -296,6 +302,15 @@ public sealed class SpaceShellInfo
     public string RepositoryUrl { get; set; } = string.Empty;
     public string DefaultTheme { get; set; } = string.Empty;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string AccentColor { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string AccentColorDark { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string HeaderColor { get; set; } = string.Empty;
+    public string BodyColor { get; set; } = string.Empty;
+    public string BodyColorDark { get; set; } = string.Empty;
+
     public static SpaceShellInfo From(SpaceOptions space) => new()
     {
         Id = space.Id,
@@ -307,7 +322,32 @@ public sealed class SpaceShellInfo
         Description = space.Description,
         RepositoryUrl = space.RepositoryUrl,
         DefaultTheme = space.DefaultTheme,
+        AccentColor = space.AccentColor,
+        AccentColorDark = space.AccentColorDark,
+        HeaderColor = space.HeaderColor,
+        BodyColor = space.BodyColor,
+        BodyColorDark = space.BodyColorDark,
     };
+
+    [JsonIgnore]
+    public string? SurfaceStyle
+    {
+        get
+        {
+            string? style = null;
+            if (!string.IsNullOrEmpty(AccentColor))
+                style = $"--space-accent: {AccentColor}; --space-accent-dark: {(string.IsNullOrEmpty(AccentColorDark) ? AccentColor : AccentColorDark)};";
+            if (!string.IsNullOrEmpty(BodyColor))
+                style += $"--space-body: {BodyColor};";
+            if (!string.IsNullOrEmpty(BodyColorDark))
+                style += $"--space-body-dark: {BodyColorDark};";
+            return style;
+        }
+    }
+
+    [JsonIgnore]
+    public string? PageStyle => string.IsNullOrEmpty(HeaderColor) ? SurfaceStyle
+        : $"--space-header: {HeaderColor}; {SurfaceStyle}";
 
     private static string ContentUrl(SpaceOptions space, string path) =>
         string.IsNullOrWhiteSpace(path) ? string.Empty
@@ -460,6 +500,25 @@ public sealed class SpaceOptions
     /// preference; otherwise it inherits the site's theme and shared preference.
     /// </summary>
     public string DefaultTheme { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional hex colour (<c>#rgb</c> or <c>#rrggbb</c>) for links, selections and the default header.
+    /// </summary>
+    public string AccentColor { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional repository accent for dark themes. When omitted, <see cref="AccentColor"/> remains in use.
+    /// </summary>
+    public string AccentColorDark { get; set; } = string.Empty;
+
+    /// <summary>Optional title bar colour behind white text, independent of the surface accents.</summary>
+    public string HeaderColor { get; set; } = string.Empty;
+
+    /// <summary>Optional light background shared by the article, side panes and index card.</summary>
+    public string BodyColor { get; set; } = string.Empty;
+
+    /// <summary>Optional dark background. Omit it to keep the dark theme's own background.</summary>
+    public string BodyColorDark { get; set; } = string.Empty;
 
     /// <summary>Whether GPTBot may crawl this space's published content. Denied by default.</summary>
     public bool AllowGptBot { get; set; }

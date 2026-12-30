@@ -106,6 +106,8 @@ public sealed record MetadataSnapshotEnvelope(
             (Space?.IconPath?.Length ?? 0) + (Space?.StylesheetPath?.Length ?? 0) +
             (Space?.Description?.Length ?? 0) + (Space?.RepositoryUrl?.Length ?? 0) +
             (Space?.DefaultTheme?.Length ?? 0) + (Space?.Id?.Length ?? 0) +
+            (Space?.AccentColor?.Length ?? 0) + (Space?.AccentColorDark?.Length ?? 0) +
+            (Space?.HeaderColor?.Length ?? 0) + (Space?.BodyColor?.Length ?? 0) + (Space?.BodyColorDark?.Length ?? 0) +
             (Space?.RouteBase?.Length ?? 0) + (Space?.Access?.Length ?? 0) + (Space?.RoleScope?.Length ?? 0) +
             (Navigation?.Values?.Sum(static p => p.Key.Length + p.Value.Length) ?? 0) +
             (Access?.Permissions.Sum(static p => p.Name.Length + (p.Value?.Length ?? 0)) ?? 0) +

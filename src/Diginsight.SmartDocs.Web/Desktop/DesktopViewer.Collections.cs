@@ -107,6 +107,11 @@ internal sealed partial class DesktopViewer
             Description = supplied.Description ?? folder?.Description,
             RepositoryUrl = supplied.RepositoryUrl ?? folder?.RepositoryUrl,
             DefaultTheme = supplied.DefaultTheme ?? folder?.DefaultTheme,
+            AccentColor = supplied.AccentColor ?? folder?.AccentColor,
+            AccentColorDark = supplied.AccentColorDark ?? folder?.AccentColorDark,
+            HeaderColor = supplied.HeaderColor ?? folder?.HeaderColor,
+            BodyColor = supplied.BodyColor ?? folder?.BodyColor,
+            BodyColorDark = supplied.BodyColorDark ?? folder?.BodyColorDark,
             Options = supplied with
             {
                 Access = string.IsNullOrEmpty(supplied.Access) ? folder?.Access : supplied.Access,
@@ -178,6 +183,11 @@ internal sealed partial class DesktopViewer
                 ("space", "stylesheetPath") => "stylesheet-path",
                 ("space", "repositoryUrl") => "repository-url",
                 ("space", "defaultTheme") => "default-theme",
+                ("space", "accentColor") => "accent-color",
+                ("space", "accentColorDark") => "accent-color-dark",
+                ("space", "headerColor") => "header-color",
+                ("space", "bodyColor") => "body-color",
+                ("space", "bodyColorDark") => "body-color-dark",
                 ("space", "allowGptBot") => "allow-gpt-bot",
                 ("space", "accessFileRequired") => "access-file-required",
                 ("space", "roleScope") => "role-scope",

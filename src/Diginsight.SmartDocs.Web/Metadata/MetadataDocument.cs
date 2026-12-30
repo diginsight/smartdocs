@@ -32,6 +32,8 @@ public sealed record SpacePresentation(
     string? Description,
     string? RepositoryUrl,
     string? DefaultTheme,
+    string? AccentColor = null,
+    string? AccentColorDark = null,
     string? Id = null,
     string? RouteBase = null,
     bool? AllowGptBot = null,
@@ -39,7 +41,10 @@ public sealed record SpacePresentation(
     bool? AccessFileRequired = null,
     string? RoleScope = null,
     SpacePrerenderMetadata? Prerender = null,
-    SpaceSearchMetadata? Search = null);
+    SpaceSearchMetadata? Search = null,
+    string? HeaderColor = null,
+    string? BodyColor = null,
+    string? BodyColorDark = null);
 
 public sealed record SpacePrerenderMetadata(bool? Enabled, bool? WriteBack, long? MinSourceBytes);
 

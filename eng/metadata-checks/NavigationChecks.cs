@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Diginsight.SmartDocs.Web.Client;
 using Diginsight.SmartDocs.Web.Client.Layout;
 using Diginsight.SmartDocs.Web.Shared;
+using Diginsight.SmartDocs.Web.Shared.Components;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
+using Diginsight.SmartDocs.Web.Shared.Rendering;
 using Diginsight.SmartDocs.Web.Shared.Sites;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -26,6 +29,10 @@ internal static class NavigationChecks
         services.AddSingleton(site);
         services.AddSingleton<SidebarState>();
         services.AddSingleton<NavStats>();
+        services.AddSingleton<ArticleState>();
+        services.AddSingleton<TocState>();
+        services.AddSingleton<ThemeState>();
+        services.AddSingleton<HttpClient>();
         services.AddSingleton<NavigationManager, TestNavigation>();
         services.AddSingleton<IJSRuntime, NoJavaScript>();
         var navigation = new TestProvider(bootstrap, article);
@@ -53,7 +60,48 @@ internal static class NavigationChecks
             var children = await client.GetChildrenAsync("gateway");
             assert(children.SequenceEqual([article]),
                 "hydrated provider does not acquire a synthetic Home that would be added twice on refresh");
+
+            var layout = await renderer.RenderComponentAsync<MainLayout>();
+            assert(layout.ToHtmlString().Contains("Light themes") && layout.ToHtmlString().Contains("theme-btn"),
+                "existing sites retain both theme controls by default");
+            foreach (bool picker in new[] { false, true })
+            foreach (bool toggle in new[] { false, true })
+            {
+                var options = SiteShellOptions.From(new SiteOptions
+                {
+                    Branding = new() { ThemesSelectionEnabled = picker, ThemesSwitchEnabled = toggle },
+                    Spaces = [new() { Id = "gateway", RouteBase = "/gateway", BodyColor = "#eef", BodyColorDark = "#123" }],
+                });
+                string json = JsonSerializer.Serialize(options, JsonSerializerOptions.Web);
+                site.Apply(JsonSerializer.Deserialize<SiteShellOptions>(json, JsonSerializerOptions.Web)!);
+                html = layout.ToHtmlString();
+                assert(html.Contains(">License</a>") && html.Contains("Light themes") == picker &&
+                    html.Contains("Dark themes") == picker && html.Contains("theme-swatch") == picker &&
+                    html.Contains("Reset theme") == picker && html.Contains("fixed-theme") == !picker &&
+                    html.Contains("theme-btn") == toggle,
+                    $"the browser shell renders independent theme controls (picker: {picker}, switch: {toggle})");
+            }
+
+            string index = (await renderer.RenderComponentAsync<SpaceIndex>()).ToHtmlString();
+            foreach (string surface in new[] { html, index })
+                assert(surface.Contains("--space-body: #eef") && surface.Contains("--space-body-dark: #123"),
+                    "the layout and index tile show both configured body colours even without an accent");
+            site.Spaces[0].BodyColor = site.Spaces[0].BodyColorDark = "";
+            site.Spaces[0].AccentColor = "#abc";
+            index = (await renderer.RenderComponentAsync<SpaceIndex>()).ToHtmlString();
+            assert(index.Contains("--space-accent: #abc") && !index.Contains("--space-body"),
+                "an accent alone supplies no body colour");
         });
+
+        var theme = new ThemeState();
+        theme.ApplyPreference("minty", "nord", selectionEnabled: false);
+        assert(theme.ThemeId == theme.DefaultDark, "fixed palettes restore only the saved mode");
+        theme.Toggle();
+        assert(theme.ThemeId == "minty", "switching back restores the configured light palette");
+        theme.ApplyPreference("nord", "darkly", selectionEnabled: false);
+        assert(theme.ThemeId == "nord", "a saved dark palette cannot replace a fixed dark default");
+        theme.ApplyPreference("minty", "nord");
+        assert(theme.ThemeId == "nord", "selectable palettes still restore the reader's exact choice");
 
         await ArticlePreviewChecks.RunAsync(assert);
     }

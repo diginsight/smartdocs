@@ -189,6 +189,19 @@ public class Program
                     throw new InvalidOperationException(
                         $"Space '{space.Id}' DefaultTheme '{space.DefaultTheme}' is not in the site's theme catalog.");
                 }
+
+                void ValidateColor(string key, string value)
+                {
+                    if (!string.IsNullOrEmpty(value) && !MetadataParser.IsHexColor(value))
+                        throw new InvalidOperationException(
+                            $"Space '{space.Id}' {key} '{value}' must be a #rgb or #rrggbb colour.");
+                }
+
+                ValidateColor(nameof(space.AccentColor), space.AccentColor);
+                ValidateColor(nameof(space.AccentColorDark), space.AccentColorDark);
+                ValidateColor(nameof(space.HeaderColor), space.HeaderColor);
+                ValidateColor(nameof(space.BodyColor), space.BodyColor);
+                ValidateColor(nameof(space.BodyColorDark), space.BodyColorDark);
             }
 
             SignInConfiguration signIn = desktop is null ? SignInConfiguration.From(configuration) : new(false);

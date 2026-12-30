@@ -201,6 +201,11 @@ internal sealed partial class DesktopViewer
             settings[key + "StylesheetPath"] = space.StylesheetPath;
             settings[key + "RepositoryUrl"] = space.RepositoryUrl;
             settings[key + "DefaultTheme"] = space.DefaultTheme;
+            settings[key + "AccentColor"] = space.AccentColor;
+            settings[key + "AccentColorDark"] = space.AccentColorDark;
+            settings[key + "HeaderColor"] = space.HeaderColor;
+            settings[key + "BodyColor"] = space.BodyColor;
+            settings[key + "BodyColorDark"] = space.BodyColorDark;
             settings[key + "RouteBase"] = space.RouteBase;
             settings[key + "Source"] = "FileSystem";
             settings[key + "FileSystem:RootPath"] = space.Root;
@@ -431,6 +436,11 @@ internal sealed partial class DesktopViewer
         space.Description = presentation.Description ?? space.Description;
         space.RepositoryUrl = presentation.RepositoryUrl ?? space.RepositoryUrl;
         space.DefaultTheme = presentation.DefaultTheme ?? space.DefaultTheme;
+        space.AccentColor = presentation.AccentColor ?? space.AccentColor;
+        space.AccentColorDark = presentation.AccentColorDark ?? space.AccentColorDark;
+        space.HeaderColor = presentation.HeaderColor ?? space.HeaderColor;
+        space.BodyColor = presentation.BodyColor ?? space.BodyColor;
+        space.BodyColorDark = presentation.BodyColorDark ?? space.BodyColorDark;
     }
 
     private static string FindEdge()
@@ -538,6 +548,11 @@ internal sealed partial class DesktopViewer
         public string? StylesheetPath { get; set; }
         public string? RepositoryUrl { get; set; }
         public string? DefaultTheme { get; set; }
+        public string? AccentColor { get; set; }
+        public string? AccentColorDark { get; set; }
+        public string? HeaderColor { get; set; }
+        public string? BodyColor { get; set; }
+        public string? BodyColorDark { get; set; }
         public string? RouteBase { get; set; }
         public string Root { get; set; } = "";
     }

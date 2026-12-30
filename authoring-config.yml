@@ -36,7 +36,6 @@ alignment:
   - scripts/Smartdocs.Deployed.Experiment.ps1
   - scripts/Smartdocs.Deployed.Load.ps1
   - scripts/Smartdocs.Deployed.Measure.ps1
-  - scripts/Smartdocs.Instances.Kill.ps1
   - scripts/Smartdocs.Local.CpuCost.ps1
   - scripts/Smartdocs.Startup.Measure.ps1
   - scripts/performance/replay-timed-articles.js

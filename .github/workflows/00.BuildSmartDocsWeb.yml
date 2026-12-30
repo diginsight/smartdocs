@@ -295,7 +295,7 @@ jobs:
             --federated-token $oidc.value --output none
           if ($LASTEXITCODE -ne 0) { Write-Error "Azure OIDC login failed"; exit 1 }
 
-      - name: Verify Blob publications before changing App Service
+      - name: Verify Blob publications and initialize missing markers before changing App Service
         shell: pwsh
         env:
           ENVIRONMENT_NAME: ${{ inputs.environment-name }}
@@ -303,15 +303,41 @@ jobs:
         run: |
           $private = Join-Path $env:GITHUB_WORKSPACE '.private\smartdocs.internal'
           $overlay = Get-Content "publish_smartdocs/appsettings.$env:ENVIRONMENT_NAME.json" -Raw | ConvertFrom-Json
+          # The private publisher only creates a marker if neither layout has one and the
+          # existing content passes validation. Never mirror or prune source files here.
+          $failed = @()
           for ($i = 0; $i -lt $overlay.Site.Spaces.Count; $i++) {
             $space = $overlay.Site.Spaces[$i]
             if ($space.Source -ne 'Blob') { continue }
             Write-Host "::add-mask::$(([uri]$space.Blob.AccountUri).Host.Split('.')[0])"
             Write-Host "::add-mask::$($space.Blob.ContainerName)"
-            Write-Host "Checking Site:Spaces:$i. Publish missing content before deploying the host."
-            & (Join-Path $private 'devops\scripts\Publish-SpaceContent.ps1') `
-              -Environment $env:ENVIRONMENT_NAME -SpaceIndex $i -InternalFolder $private `
-              -PublicFolder $env:GITHUB_WORKSPACE -CheckPublicationOnly
+            if ($space.Id) { Write-Host "::add-mask::$($space.Id)" }
+            Write-Host "Checking Site:Spaces:$i."
+            try {
+              & (Join-Path $private 'devops\scripts\Publish-SpaceContent.ps1') `
+                -Environment $env:ENVIRONMENT_NAME -SpaceIndex $i -InternalFolder $private `
+                -PublicFolder $env:GITHUB_WORKSPACE -EnsurePublication -Confirm:$false
+            } catch {
+              # Validator diagnostics can include private blob names and policy details.
+              $reason = switch -Regex ($_.Exception.Message) {
+                'requires a root access policy' { 'Required root access policy is missing. Publish it from the source.'; break }
+                'metadata' { 'Metadata validation failed. Validate the content privately.'; break }
+                '403|AuthorizationPermissionMismatch' { 'Check Blob read/list permissions and marker create permission.'; break }
+                default { ($_.Exception.Message -split '\r?\n')[0] }
+              }
+              Write-Host "::error::Site:Spaces:$i failed publication verification: $reason"
+              $failed += $i
+            }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "Check Site:Spaces indexes $($failed -join ', ') in smartdocs.internal. Preview without writing:"
+            foreach ($i in $failed) {
+              Write-Host "  .\devops\scripts\Publish-SpaceContent.ps1 -Environment $env:ENVIRONMENT_NAME -SpaceIndex $i -EnsurePublication -WhatIf"
+            }
+            Write-Host "If content or policy is missing, review and publish from the intended sources:"
+            Write-Host "  .\devops\scripts\01.00-deploy-docs.ps1 -Environment $env:ENVIRONMENT_NAME -PlanOnly"
+            Write-Host "  .\devops\scripts\01.00-deploy-docs.ps1 -Environment $env:ENVIRONMENT_NAME"
+            exit 1
           }
 
       - name: Configure App Service

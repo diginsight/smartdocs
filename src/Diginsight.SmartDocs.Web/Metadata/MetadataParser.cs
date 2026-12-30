@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Diginsight.Diagnostics;
 using Diginsight.SmartDocs.Web.Authorization;
 using Diginsight.SmartDocs.Web.Shared.Navigation;
@@ -54,6 +55,7 @@ public sealed class MetadataParser : IMetadataDocumentParser
     private static readonly HashSet<string> SpaceKeys = new(StringComparer.Ordinal)
     {
         "title", "icon", "icon-path", "stylesheet-path", "description", "repository-url", "default-theme",
+        "accent-color", "accent-color-dark", "header-color", "body-color", "body-color-dark",
         "id", "route-base", "allow-gpt-bot", "access", "access-file-required", "role-scope", "prerender", "search",
     };
 
@@ -239,6 +241,8 @@ public sealed class MetadataParser : IMetadataDocumentParser
             publicValues);
     }
 
+    internal static bool IsHexColor(string value) => Regex.IsMatch(value, @"\A#(?:[0-9a-fA-F]{3}){1,2}\z");
+
     internal static SpacePresentation ParseSpace(YamlNode node)
     {
         using var activity = Observability.ActivitySource.StartMethodActivity(logger);
@@ -266,6 +270,14 @@ public sealed class MetadataParser : IMetadataDocumentParser
             routeBase = segment.Length == 0 ? "/" : "/" + segment;
         }
 
+        string? Color(string key)
+        {
+            string? value = OptionalScalar(fields, key);
+            if (value is not null && !IsHexColor(value))
+                throw new MetadataFormatException($"'space.{key}' must be a #rgb or #rrggbb hex colour.");
+            return value;
+        }
+
         string? access = OptionalScalar(fields, "access");
         if (!SiteAuthorizationOptions.IsAcceptedRequirement(access))
             throw new MetadataFormatException(
@@ -281,11 +293,15 @@ public sealed class MetadataParser : IMetadataDocumentParser
             OptionalScalar(fields, "icon-path"), OptionalScalar(fields, "stylesheet-path"),
             OptionalScalar(fields, "description"), repositoryUrl,
             OptionalScalar(fields, "default-theme"),
+            Color("accent-color"), Color("accent-color-dark"),
             id?.Trim(), routeBase, OptionalBoolean(fields, "allow-gpt-bot"), access,
             OptionalBoolean(fields, "access-file-required"),
             string.IsNullOrWhiteSpace(roleScope) ? null : roleScope.Trim(),
             fields.TryGetValue("prerender", out YamlNode? prerender) ? ParsePrerender(prerender) : null,
-            fields.TryGetValue("search", out YamlNode? search) ? ParseSearch(search) : null);
+            fields.TryGetValue("search", out YamlNode? search) ? ParseSearch(search) : null,
+            HeaderColor: Color("header-color"),
+            BodyColor: Color("body-color"),
+            BodyColorDark: Color("body-color-dark"));
         activity?.SetOutput(new { space.Id, space.RouteBase, space.Access, space.AccessFileRequired });
         return space;
     }
