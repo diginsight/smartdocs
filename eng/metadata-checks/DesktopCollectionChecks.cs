@@ -195,6 +195,9 @@ internal static class DesktopCollectionChecks
                 icon: Book
                 iconPath: images/logo.svg
                 stylesheetPath: styles/manual.css
+                headerColor: "#234567"
+                bodyColor: "#eef"
+                bodyColorDark: "#112233"
                 description: Help
                 repositoryUrl: https://example.org/manual
                 defaultTheme: cosmo
@@ -218,7 +221,8 @@ internal static class DesktopCollectionChecks
                 "Aliases distinguish copies without changing either checkout or dropping its floor.");
             Assert(Load(full).Spaces.Single() is
                 { Id: "example.manual", RouteBase: "/manual", Title: "Equipment", Icon: "Book", IconPath: "images/logo.svg",
-                  StylesheetPath: "styles/manual.css", Description: "Help", RepositoryUrl: "https://example.org/manual",
+                  StylesheetPath: "styles/manual.css", HeaderColor: "#234567", Description: "Help", RepositoryUrl: "https://example.org/manual",
+                  BodyColor: "#eef", BodyColorDark: "#112233",
                   DefaultTheme: "cosmo", Access: "authenticated", AccessFileRequired: true, RoleScope: "manual", AllowGptBot: false,
                   Search: { Enabled: true, ClientEnabled: false, ImmutableFileSystem: false },
                   Prerender: { Enabled: false, WriteBack: false, MinSourceBytes: 45 },

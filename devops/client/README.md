@@ -133,9 +133,9 @@ the `smartdocs.internal` root with the .NET 10 SDK and Inno Setup 6 installed:
 
 ```powershell
 winget install --id JRSoftware.InnoSetup --exact --scope user   # once, if Inno Setup 6 isn't installed
-.\devops\scripts\02.00-build-installer.ps1 -Version 0.1.0
-.\devops\scripts\02.01-run-installer.ps1 -Version 0.1.0 -Interactive $true
-.\devops\scripts\02.02-publish-installer.ps1 -Version 0.1.0 -Environment devdoc -WhatIf
+.\devops\scripts\02.01-build-installer.ps1 -Version 0.1.0
+.\devops\scripts\02.02-run-installer.ps1 -Version 0.1.0 -Interactive $true
+.\devops\scripts\02.03-publish-installer.ps1 -Version 0.1.0 -Environment devdoc -WhatIf
 ```
 
 The scripts locate a sibling public checkout named `smartdocs.01` or `smartdocs`; pass `-PublicFolder <path>` if it is elsewhere. The build script finds `ISCC.exe` on `PATH`, through the Inno Setup uninstall registration, or in the per-user and Program Files install folders. Pass `-Iscc <path>` to use a different compiler. All three scripts require the same `-Version` and use the public checkout's `artifacts\smartdocs-desktop` by default; `-OutputDirectory <path>` overrides that location. The run script launches the specified installer and waits for it to finish. Pass `-Interactive $false` for a silent install, or `-WhatIf` to preview without installing.

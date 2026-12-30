@@ -201,6 +201,11 @@ internal static class SpaceMetadataComposer
         Fill(nameof(SpaceOptions.StylesheetPath), metadata.StylesheetPath, v => space.StylesheetPath = v);
         Fill(nameof(SpaceOptions.Description), metadata.Description, v => space.Description = v);
         Fill(nameof(SpaceOptions.RepositoryUrl), metadata.RepositoryUrl, v => space.RepositoryUrl = v);
+        Fill(nameof(SpaceOptions.AccentColor), metadata.AccentColor, v => space.AccentColor = v);
+        Fill(nameof(SpaceOptions.AccentColorDark), metadata.AccentColorDark, v => space.AccentColorDark = v);
+        Fill(nameof(SpaceOptions.HeaderColor), metadata.HeaderColor, v => space.HeaderColor = v);
+        Fill(nameof(SpaceOptions.BodyColor), metadata.BodyColor, v => space.BodyColor = v);
+        Fill(nameof(SpaceOptions.BodyColorDark), metadata.BodyColorDark, v => space.BodyColorDark = v);
         if (metadata.DefaultTheme is { Length: > 0 } theme && config[nameof(SpaceOptions.DefaultTheme)] is null &&
             !acceptsTheme(theme))
         {

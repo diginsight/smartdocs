@@ -135,6 +135,12 @@ internal static class MetadataRegressionChecks
         Invalid("schema: smartdocs-metadata/v1\nrepository: {id: example/docs}", "Nested classification must fail.", false);
         Invalid("schema: smartdocs-metadata/v1\nspace: {title: Nested}", "Nested presentation must fail.", false);
         Invalid("schema: smartdocs-metadata/v1\nspace: {source: Blob}", "Space metadata cannot change its content source.");
+        Invalid("schema: smartdocs-metadata/v1\nspace: {header-color: '#123; color: red'}",
+            "The header colour must contain only a hex colour.");
+        Invalid("schema: smartdocs-metadata/v1\nspace: {body-color: '#fff; color: red'}",
+            "The body colour cannot introduce another style declaration.");
+        Invalid("schema: smartdocs-metadata/v1\nspace: {body-color-dark: '#12345'}",
+            "The dark body colour must be a three- or six-digit hex colour.");
         Invalid("schema: smartdocs-metadata/v1\nspace: {repository-url: 'javascript:alert(1)'}",
             "Untrusted repository links cannot use executable schemes.");
         Assert(parser.Parse([0xff], true).Status == MetadataStatus.Invalid, "Invalid UTF-8 must fail.");
@@ -166,6 +172,9 @@ internal static class MetadataRegressionChecks
                   description: From disk
                   icon-path: images/book.svg
                   stylesheet-path: styles/books.css
+                  header-color: "#246"
+                  body-color: "#eef"
+                  body-color-dark: "#112233"
                   repository-url: https://example.org/books
                   default-theme: cosmo
                   future-presentation: ignored
@@ -180,6 +189,9 @@ internal static class MetadataRegressionChecks
                 builder.Configuration["Site:Spaces:0:Id"] == "local" &&
                 builder.Configuration["Site:Spaces:0:RouteBase"] == "/" &&
                 builder.Configuration["Site:Spaces:0:Icon"] == "📚" &&
+                builder.Configuration["Site:Spaces:0:HeaderColor"] == "#246" &&
+                builder.Configuration["Site:Spaces:0:BodyColor"] == "#eef" &&
+                builder.Configuration["Site:Spaces:0:BodyColorDark"] == "#112233" &&
                 builder.Configuration["Site:Spaces:0:Description"] == "From disk",
                 "The local viewer applies root presentation to its site and space.");
             string manifest = Path.Combine(root, "team.smartdocs-spaces");
@@ -202,6 +214,9 @@ internal static class MetadataRegressionChecks
                 multi.Configuration["Site:Spaces:0:Description"] == "From disk" &&
                 multi.Configuration["Site:Spaces:0:IconPath"] == "images/book.svg" &&
                 multi.Configuration["Site:Spaces:0:StylesheetPath"] == "styles/books.css" &&
+                multi.Configuration["Site:Spaces:0:HeaderColor"] == "#246" &&
+                multi.Configuration["Site:Spaces:0:BodyColor"] == "#eef" &&
+                multi.Configuration["Site:Spaces:0:BodyColorDark"] == "#112233" &&
                 multi.Configuration["Site:Spaces:0:RepositoryUrl"] == "https://example.org/books" &&
                 multi.Configuration["Site:Spaces:0:DefaultTheme"] == "cosmo" &&
                 multi.Configuration["Site:Spaces:0:RouteBase"] == "/guides",
@@ -279,7 +294,7 @@ internal static class MetadataRegressionChecks
             ["c"] = MetadataOutcome.Missing,
             ["d"] = Meta("{id: alpha, route-base: delta}"),
             ["e"] = Meta("{id: epsilon, route-base: /}"),
-            ["g"] = Meta("{id: gamma, default-theme: cosmo}"),
+            ["g"] = Meta("{id: gamma, default-theme: cosmo, accent-color: '#abc', header-color: '#234567', body-color: '#eef', body-color-dark: '#123'}"),
         };
         List<SpaceOptions> spaces = Compose(new()
         {
@@ -299,6 +314,7 @@ internal static class MetadataRegressionChecks
             ["Site:Spaces:5:RouteBase"] = "/zeta",
             ["Site:Spaces:6:Blob:ContainerName"] = "g",
             ["Site:Spaces:6:RouteBase"] = "/gamma",
+            ["Site:Spaces:6:BodyColorDark"] = "#222",
         }, space => space.Blob.ContainerName == "f"
             ? throw new IOException($"read {++unreadableReads}")
             : metadata[space.Blob.ContainerName]);
@@ -313,6 +329,12 @@ internal static class MetadataRegressionChecks
         Assert(spaces[2] is { RouteBase: "/zeta", Title: "" } && unreadableReads == 3,
             "Unreadable metadata is retried, then a configured space mounts from configuration alone.");
         Assert(spaces[3] is { RouteBase: "/gamma", DefaultTheme: "cosmo" }, "A configured route base wins over the default.");
+        var shell = SpaceShellInfo.From(spaces[3]);
+        Assert(shell.PageStyle?.Contains("--space-header: #234567") == true &&
+            shell.SurfaceStyle?.Contains("#abc") == true && !shell.SurfaceStyle.Contains("#234567") &&
+            shell.SurfaceStyle.Contains("--space-body: #eef") && shell.SurfaceStyle.Contains("--space-body-dark: #222") &&
+            shell.PageStyle.Contains(shell.SurfaceStyle),
+            "The card and page share the root body colour and dark override, but only the page gets the header.");
         new SpaceRegistry(spaces);
 
         List<SpaceOptions> features = Compose(new()

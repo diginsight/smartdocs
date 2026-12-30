@@ -232,6 +232,7 @@
     }
   ],
   "$defs": {
+    "hexColor": { "type": "string", "pattern": "^#(?:[0-9a-fA-F]{3}){1,2}$" },
     "space": {
       "type": "object",
       "properties": {
@@ -242,6 +243,11 @@
         "description": { "$ref": "#/$defs/scalar" },
         "repository-url": { "$ref": "#/$defs/scalar" },
         "default-theme": { "$ref": "#/$defs/scalar" },
+        "accent-color": { "$ref": "#/$defs/scalar" },
+        "accent-color-dark": { "$ref": "#/$defs/scalar" },
+        "header-color": { "$ref": "#/$defs/hexColor" },
+        "body-color": { "$ref": "#/$defs/hexColor" },
+        "body-color-dark": { "$ref": "#/$defs/hexColor" },
         "id": {
           "type": "string",
           "pattern": "\\S"

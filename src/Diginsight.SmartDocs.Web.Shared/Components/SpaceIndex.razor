@@ -9,7 +9,7 @@
     <ul class="space-index-list">
         @foreach (SpaceShellInfo space in Site.Spaces)
         {
-            <li class="space-card">
+            <li class="space-card @(string.IsNullOrEmpty(space.AccentColor) ? null : "space-accent")" style="@space.SurfaceStyle">
                 <div class="space-card-summary">
                     <a class="space-card-title" href="@space.HomeRoute">
                         @if (!string.IsNullOrWhiteSpace(space.IconUrl) || !string.IsNullOrWhiteSpace(space.Icon))

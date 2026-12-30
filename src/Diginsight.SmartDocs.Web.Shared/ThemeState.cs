@@ -272,13 +272,18 @@ public sealed class ThemeState
     }
 
     /// <summary>Restores a scope's default and saved choice without saving either as a new choice.</summary>
-    public void ApplyPreference(string? defaultTheme, string? savedTheme = null)
+    public void ApplyPreference(string? defaultTheme, string? savedTheme = null, bool selectionEnabled = true)
     {
         ThemeOption? configured = options.FirstOrDefault(o => o.Id == defaultTheme);
         DefaultThemeId = configured?.Id ?? DefaultLight;
         lastLight = configured?.Dark == true ? null : DefaultThemeId;
         lastDark = configured?.Dark == true ? DefaultThemeId : null;
-        SetCurrent(options.FirstOrDefault(o => o.Id == savedTheme)?.Id ?? DefaultThemeId);
+        ThemeOption? saved = options.FirstOrDefault(o => o.Id == savedTheme);
+        // A fixed site keeps the saved light/dark mode, not a previously selectable palette.
+        if (!selectionEnabled && saved is not null)
+            SetCurrent(saved.Dark ? lastDark ?? DefaultDark : lastLight ?? DefaultLight);
+        else
+            SetCurrent(saved?.Id ?? DefaultThemeId);
     }
 
     public void SetTheme(string? id)

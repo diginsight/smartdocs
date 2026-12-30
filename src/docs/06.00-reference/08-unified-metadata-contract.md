@@ -160,6 +160,11 @@ Each key fills the `Site:Spaces[]` setting of the same name:
 | `description` | One-line summary on the space's index card | `description: Guides for the product.` | `Description` |
 | `repository-url` | HTTP(S) URL of the source repository, linked from the index | `repository-url: https://github.com/example/product` | `RepositoryUrl` |
 | `default-theme` | Theme ID from the site's catalog; an ID the catalog doesn't contain is ignored with a warning | `default-theme: cosmo` | `DefaultTheme` |
+| `accent-color` | Quoted `#rgb` or `#rrggbb` accent for links, selections and the default header. It doesn't tint the background | `accent-color: "#5384ed"` | `AccentColor` |
+| `accent-color-dark` | Dark-theme accent in the same format. Defaults to `accent-color` | `accent-color-dark: "#4b73d4"` | `AccentColorDark` |
+| `header-color` | Optional title bar colour in the same format for both themes. The navigation bar uses a darker shade. Choose a colour with at least 4.5:1 contrast against white text | `header-color: "#2563eb"` | `HeaderColor` |
+| `body-color` | Optional light-mode background for the article, both side panes and the repository card. Use a quoted `#rgb` or `#rrggbb` value | `body-color: "#f0f4fd"` | `BodyColor` |
+| `body-color-dark` | Optional dark-mode background for the same surfaces. It doesn't inherit the light colour | `body-color-dark: "#161f31"` | `BodyColorDark` |
 | `allow-gpt-bot` | Boolean; lets GPTBot crawl the space's published content. Denied by default | `allow-gpt-bot: true` | `AllowGptBot` |
 | `access` | Empty or `authenticated`; a space floor added to the file's own requirements | `access: authenticated` | `Access` |
 | `access-file-required` | Boolean; when `true`, a root file without an `access` section hides the space | `access-file-required: true` | `AccessFileRequired` |
@@ -170,6 +175,8 @@ Each key fills the `Site:Spaces[]` setting of the same name:
 | `prerender.enabled` | Reads stored renderings when available | `prerender: {enabled: true}` | `Prerender:Enabled` |
 | `prerender.write-back` | Stores missing or stale renderings after serving them. Requires prerendering and write access to storage | `prerender: {write-back: false}` | `Prerender:WriteBack` |
 | `prerender.min-source-bytes` | Minimum source size for storing a rendering, a nonnegative 64-bit integer. Zero includes every article | `prerender: {min-source-bytes: 4096}` | `Prerender:MinSourceBytes` |
+
+Omit a background to let the theme show through the repository card in that mode. To keep the palette fixed but allow light/dark switching, set `Site:Branding:ThemesSelectionEnabled` to `false` and leave `Site:Branding:ThemesSwitchEnabled` at `true`. The fixed background defaults to white in light mode and black in dark mode. The switch uses the configured default theme and the first theme of the opposite mode in the site's catalog.
 
 The host combines configuration and the root file once, at startup:
 
@@ -186,7 +193,7 @@ The [desktop RBAC switch](../../../devops/client/README.md#choose-reader-access)
 
 Desktop recognizes `.spaces` and `.smartdocs-spaces` interchangeably. The YAML `version`, not the extension, selects the rules. A folder with one `default.spaces` or `default.smartdocs-spaces` opens that file instead. The spellings `defaut.spaces` and `defaut.smartdocs-spaces` also match, ignoring case. Inspect paths before opening unfamiliar collections: they can point outside the folder. Conflicting or invalid defaults stop the launch. An explicit file bypasses discovery. Rename the only default to `team.spaces` and reopen the folder to restore single-folder behavior.
 
-**Direct folder without a default or version 1.** Both read `title`, `icon`, `icon-path`, `stylesheet-path`, `description`, `repository-url`, `default-theme`, `access`, `access-file-required`, and `role-scope` from `space`. The root wins for display settings. A direct folder opens as `local` at `/`, with `space.title` or the folder name as the shell title. A version 1 file owns the collection title, IDs, and routes. For example, this file mounts `guides` at `/guide`, even if the folder declares `/product`:
+**Direct folder without a default or version 1.** Both read `title`, `icon`, `icon-path`, `stylesheet-path`, `description`, `repository-url`, `default-theme`, `accent-color`, `accent-color-dark`, `header-color`, `body-color`, `body-color-dark`, `access`, `access-file-required`, and `role-scope` from `space`. The root wins for display settings. A direct folder opens as `local` at `/`, with `space.title` or the folder name as the shell title. A version 1 file owns the collection title, IDs, and routes. For example, this file mounts `guides` at `/guide`, even if the folder declares `/product`:
 
 ```yaml
 version: 1
@@ -214,6 +221,11 @@ spaces:
     description: Installation and maintenance instructions.
     repositoryUrl: https://example.org/manual
     defaultTheme: cosmo
+    accentColor: "#5384ed"
+    accentColorDark: "#4b73d4"
+    headerColor: "#2563eb"
+    bodyColor: "#f0f4fd"
+    bodyColorDark: "#161f31"
     allowGptBot: false
     access: ""
     accessFileRequired: false

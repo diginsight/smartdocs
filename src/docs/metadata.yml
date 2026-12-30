@@ -3,6 +3,12 @@ space:
   id: diginsight.smartdocs
   route-base: /diginsight.smartdocs
   title: SmartDocs
-  icon: "📘"
+  icon: "📄"
+  icon-path: images/smartdocs.svg
+  accent-color: "#5384ed"
+  accent-color-dark: "#4b73d4"
+  header-color: "#2563eb"
+  body-color: "#f0f4fd"
+  body-color-dark: "#161f31"
   description: A documentation platform for rendering and navigating Markdown from multiple sources.
   repository-url: https://github.com/diginsight/smartdocs

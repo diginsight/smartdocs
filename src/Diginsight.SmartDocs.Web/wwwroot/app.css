@@ -147,8 +147,58 @@ body {
     flex-direction: column;
     height: 100vh;
     overflow: hidden;
-    background: var(--bg);
+    background: var(--space-surface, var(--bg));
     color: var(--fg);
+}
+
+/* The index has no active space, so each card resolves its own repository colour. */
+.page,
+.space-card {
+    --space-surface: var(--space-body);
+}
+
+.page.is-dark,
+.page.is-dark .space-card {
+    --space-surface: var(--space-body-dark);
+}
+
+.page.fixed-theme {
+    --space-surface: var(--space-body, #fff);
+}
+
+.page.fixed-theme.is-dark {
+    --space-surface: var(--space-body-dark, #000);
+}
+
+.page.page.space-accent,
+.space-card.space-accent {
+    --selected: var(--space-accent);
+    --brand: color-mix(in srgb, var(--selected) 48%, var(--contrast-ink));
+    --on-brand: var(--bg);
+}
+
+.page.is-dark.space-accent,
+.page.is-dark .space-card.space-accent {
+    --selected: var(--space-accent-dark);
+}
+
+.page.page.space-accent {
+    --topbar: color-mix(in srgb, var(--selected) 55%, var(--bg));
+    --topbar-2: color-mix(in srgb, var(--selected) 72%, var(--bg));
+    --bar-ink: color-mix(in srgb, var(--selected) 18%, var(--contrast-ink));
+}
+
+.page.is-dark.space-accent {
+    --topbar: color-mix(in srgb, var(--selected) 42%, var(--bg));
+    --topbar-2: color-mix(in srgb, var(--selected) 28%, var(--bg));
+    --bar-overlay: var(--bg);
+}
+
+.page.page.space-header {
+    --topbar: var(--space-header);
+    --topbar-2: color-mix(in srgb, var(--space-header) 82%, #000);
+    --bar-ink: #fff;
+    --bar-overlay: #000;
 }
 
 .topbar {
@@ -158,7 +208,7 @@ body {
     padding: 0.6rem 0.75rem;
     min-height: var(--topbar-h);
     background: var(--topbar);
-    color: #fff;
+    color: var(--bar-ink, #fff);
     position: sticky;
     top: 0;
     z-index: 20;
@@ -198,7 +248,7 @@ body {
     min-height: var(--tabbar-h);
     padding: 0 0.75rem;
     background: var(--topbar-2);
-    color: #fff;
+    color: var(--bar-ink, #fff);
     position: relative;
     z-index: 19;
 }
@@ -227,12 +277,12 @@ body {
 
 .tabbar .topmenu-link:hover,
 .tabbar .topmenu-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
+    background: color-mix(in srgb, var(--bar-overlay, #fff) 12%, transparent);
     border-bottom-color: rgba(255, 255, 255, 0.7);
 }
 
 .tabbar .topmenu-item.open>.topmenu-btn {
-    background: rgba(255, 255, 255, 0.12);
+    background: color-mix(in srgb, var(--bar-overlay, #fff) 12%, transparent);
     border-bottom-color: #fff;
 }
 
@@ -242,14 +292,14 @@ body {
     gap: 0.75rem;
     font-weight: 700;
     font-size: 1.1rem;
-    color: #fff;
+    color: var(--bar-ink, #fff);
     text-decoration: none;
     white-space: nowrap;
     flex: 0 0 auto;
 }
 
 .brand .bi {
-    color: #fff;
+    color: inherit;
     font-size: 1.35rem;
 }
 
@@ -277,7 +327,7 @@ body {
 .sidebar {
     width: var(--sidebar-width);
     flex: 0 0 var(--sidebar-width);
-    background: var(--bg);
+    background: var(--space-surface, var(--bg));
     padding: 0.5rem 0.25rem;
 }
 
@@ -327,6 +377,7 @@ body {
     max-width: 100%;
     min-height: 0;
     overflow: auto;
+    background: var(--space-surface, var(--bg));
 }
 
 .article-layout {
@@ -482,7 +533,7 @@ body {
     flex: 0 0 var(--toc-width, 260px);
     width: var(--toc-width, 260px);
     min-width: 0;
-    background: var(--bg);
+    background: var(--space-surface, var(--bg));
     padding: 0.5rem 1rem 1.2rem;
     overflow-y: auto;
     min-height: 0;
@@ -841,8 +892,8 @@ body {
     min-width: 2.4rem;
     border: none;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.18);
-    color: rgba(255, 255, 255, 0.9);
+    background: color-mix(in srgb, var(--bar-overlay, #fff) 18%, transparent);
+    color: var(--bar-ink, rgba(255, 255, 255, 0.9));
     font: inherit;
     font-size: 0.92rem;
     text-align: left;
@@ -852,8 +903,8 @@ body {
 
 .topbar-search:hover,
 .topbar-search:focus-visible {
-    background: rgba(255, 255, 255, 0.28);
-    color: #fff;
+    background: color-mix(in srgb, var(--bar-overlay, #fff) 28%, transparent);
+    color: inherit;
 }
 
 .topbar-search .bi {
@@ -934,7 +985,7 @@ body {
     display: flex;
     align-items: center;
     gap: 0.35rem;
-    color: #fff;
+    color: var(--bar-ink, #fff);
     background: transparent;
     border: none;
     padding: 0.4rem 0.65rem;
@@ -948,7 +999,7 @@ body {
 
 .topmenu-link:hover,
 .topmenu-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
+    background: color-mix(in srgb, var(--bar-overlay, #fff) 15%, transparent);
 }
 
 .topmenu-btn .caret {
@@ -1044,7 +1095,7 @@ body {
 .theme-btn {
     border: 1px solid rgba(255, 255, 255, 0.4);
     background: transparent;
-    color: #fff;
+    color: var(--bar-ink, #fff);
     border-radius: 6px;
     padding: 0.2rem 0.5rem;
     cursor: pointer;
@@ -1054,17 +1105,17 @@ body {
 
 .nav-toggle:hover,
 .theme-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
+    background: color-mix(in srgb, var(--bar-overlay, #fff) 15%, transparent);
 }
 
-/* topbar icon buttons (search, notifications) — always white on the bar */
+/* topbar icon buttons (search, notifications) */
 .icon-btn {
     display: flex;
     align-items: center;
     justify-content: center;
     border: none;
     background: transparent;
-    color: #fff;
+    color: var(--bar-ink, #fff);
     border-radius: 6px;
     padding: 0.25rem 0.5rem;
     font-size: 1.05rem;
@@ -1073,11 +1124,11 @@ body {
 }
 
 .icon-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
+    background: color-mix(in srgb, var(--bar-overlay, #fff) 15%, transparent);
 }
 
 .icon-btn .bi {
-    color: #fff;
+    color: inherit;
 }
 
 /* ---- search overlay ---- */
@@ -1315,7 +1366,7 @@ body {
     position: sticky;
     top: 0;
     z-index: 3;
-    background: var(--bg);
+    background: var(--space-surface, var(--bg));
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -1443,7 +1494,7 @@ body {
     max-width: 320px;
     padding: 0.5rem 0.35rem;
     overflow-y: auto;
-    background: var(--bg);
+    background: var(--space-surface, var(--bg));
     border-right: 1px solid var(--border);
     box-shadow: 6px 0 18px rgba(0, 0, 0, 0.22);
     z-index: 40;
@@ -1544,6 +1595,17 @@ body {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+}
+
+.nav-ico .space-icon-image,
+.rail-btn .space-icon-image {
+    width: 1.15em;
+    height: 1.15em;
+}
+
+.nav-ico > span,
+.rail-btn > span {
+    line-height: 1;
 }
 
 .nav-section>details>summary {
@@ -1810,7 +1872,7 @@ body {
 }
 
 .space-card {
-    background: var(--bg);
+    background: var(--space-surface, transparent);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 16px;
@@ -1836,6 +1898,21 @@ body {
 
 .markdown-body .space-card-title:hover {
     color: var(--brand);
+}
+
+/* One slot for emoji and image icons: emoji advance widths differ, and images sit on the baseline. */
+.space-card-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    flex: 0 0 auto;
+}
+
+/* Keeps the title, not the icon, as the row's text baseline for the description that follows. */
+.space-card-icon + span {
+    align-self: baseline;
 }
 
 .space-card-desc {

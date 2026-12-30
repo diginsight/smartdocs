@@ -12,7 +12,7 @@
     {
         <span class="desktop-access" title="Access rules are bypassed. Reopen with RBAC enabled to apply them.">All files</span>
     }
-    @if (desktop.IsSignedIn)
+    else if (desktop.IsSignedIn)
     {
         <span class="desktop-reader" title="Close the viewer to end this session">Signed in</span>
     }

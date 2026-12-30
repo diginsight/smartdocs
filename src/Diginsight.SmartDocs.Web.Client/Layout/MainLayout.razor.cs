@@ -159,7 +159,7 @@ public partial class MainLayout
         _themeStorageKey = key;
         _defaultTheme = defaultTheme;
         _themeRevision++;
-        _themeReadPending = true;
+        _themeReadPending = Site.Branding.ThemesSelectionEnabled || Site.Branding.ThemesSwitchEnabled;
         Theme.ApplyPreference(defaultTheme);
     }
 
@@ -211,7 +211,7 @@ public partial class MainLayout
             // A navigation or reader choice while storage was read supersedes this result.
             if (revision == _themeRevision)
             {
-                Theme.ApplyPreference(_defaultTheme, saved);
+                Theme.ApplyPreference(_defaultTheme, saved, Site.Branding.ThemesSelectionEnabled);
             }
         }
 

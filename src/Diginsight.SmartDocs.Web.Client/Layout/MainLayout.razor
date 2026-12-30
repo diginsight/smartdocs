@@ -15,7 +15,11 @@
 
 <SpaceStylesheet Url="@_stylesheetUrl" />
 
-<div class="page theme-@Theme.ThemeId">
+<div class="page theme-@Theme.ThemeId @(Theme.Dark ? "is-dark" : null)
+            @(Site.Branding.ThemesSelectionEnabled ? null : "fixed-theme")
+            @(string.IsNullOrEmpty(_currentSpace?.AccentColor) ? null : "space-accent")
+            @(string.IsNullOrEmpty(_currentSpace?.HeaderColor) ? null : "space-header")"
+     style="@_currentSpace?.PageStyle">
     <header class="topbar">
         <a class="brand" href="">
             @if (Site.HasLogo)
@@ -40,9 +44,12 @@
         <button class="icon-btn" title="Notifications" @onclick="() => _notifyOpen = !_notifyOpen">
             <i class="bi bi-bell"></i>
         </button>
-        <button class="theme-btn" title="Toggle light/dark" @onclick="() => Theme.Toggle()">
-            @(Theme.Dark ? "☀️" : "🌙")
-        </button>
+        @if (Site.Branding.ThemesSwitchEnabled)
+        {
+            <button class="theme-btn" title="Toggle light/dark" @onclick="() => Theme.Toggle()">
+                @(Theme.Dark ? "☀️" : "🌙")
+            </button>
+        }
     </header>
 
     <nav class="tabbar">

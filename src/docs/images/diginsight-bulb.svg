@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="3 2 26 37" width="26" height="37">
+  <!-- One ray per space colour, intense at the centre and light at the edge for the themed top bar. -->
+  <defs>
+    <clipPath id="glass">
+      <path d="M16 2C8.8 2 3 7.7 3 14.8c0 4.2 2 7.2 4.5 9.7 1.8 1.9 3 3.5 3 5.5h11c0-2 1.2-3.6 3-5.5 2.5-2.5 4.5-5.5 4.5-9.7C29 7.7 23.2 2 16 2Z"/>
+    </clipPath>
+    <radialGradient id="yellow" gradientUnits="userSpaceOnUse" cx="16" cy="15" r="14">
+      <stop stop-color="#fde047"/><stop offset="1" stop-color="#fef9c3"/>
+    </radialGradient>
+    <radialGradient id="orange" gradientUnits="userSpaceOnUse" cx="16" cy="15" r="14">
+      <stop stop-color="#fb923c"/><stop offset="1" stop-color="#fed7aa"/>
+    </radialGradient>
+    <radialGradient id="green" gradientUnits="userSpaceOnUse" cx="16" cy="15" r="14">
+      <stop stop-color="#4ade80"/><stop offset="1" stop-color="#dcfce7"/>
+    </radialGradient>
+    <radialGradient id="blue" gradientUnits="userSpaceOnUse" cx="16" cy="15" r="14">
+      <stop stop-color="#60a5fa"/><stop offset="1" stop-color="#dbeafe"/>
+    </radialGradient>
+    <radialGradient id="azure" gradientUnits="userSpaceOnUse" cx="16" cy="15" r="14">
+      <stop stop-color="#38bdf8"/><stop offset="1" stop-color="#e0f2fe"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#glass)">
+    <path fill="url(#yellow)" d="M16 15-1.6-9.3H33.6Z"/>
+    <path fill="url(#orange)" d="M16 15 33.6-9.3 44.5 24.3Z"/>
+    <path fill="url(#green)" d="M16 15 44.5 24.3 16 45Z"/>
+    <path fill="url(#blue)" d="M16 15 16 45-12.5 24.3Z"/>
+    <path fill="url(#azure)" d="M16 15-12.5 24.3-1.6-9.3Z"/>
+  </g>
+  <rect fill="#fff" x="10.5" y="32" width="11" height="3" rx="1.5"/>
+  <rect fill="#fff" x="12" y="36" width="8" height="3" rx="1.5"/>
+</svg>

@@ -29,7 +29,7 @@ verification_stamp:
       observed: "2026-08-18"
     - dossier: "_evidence/smartdocs-web/security.md"
       observed: "2026-11-02"
-  open_gaps: 7
+  open_gaps: 8
 -->
 
 # Configuration settings
@@ -80,6 +80,8 @@ Values below are those declared **in this repository**. An empty value is not a 
 | `Site:Search:MaxIndexBytes` / `CacheBudgetBytes` | 536870912 / 2147483648 | Per-file byte ceiling and per-replica private disk budget. Reserve at least three times the file ceiling for staging and compaction. The cache is created on demand under the process's temporary directory, outside the content tree. |
 | `Site:Branding:ProductName` | `Diginsight SmartDocs` | ^[configuration-06] |
 | `Site:Branding:IconClass` | `bi-lightbulb-fill` | ^[configuration-06] |
+| `Site:Branding:ThemesSelectionEnabled` | `true` | Set to `false` to hide the palette list and **Reset theme** in **About**. With the switch enabled, SmartDocs restores only the saved light or dark mode, not a previously selected palette. <!-- ^[gap] --> |
+| `Site:Branding:ThemesSwitchEnabled` | `true` | Shows the light/dark button independently of the picker. Set both flags to `false` to use the configured default and ignore saved choices. <!-- ^[gap] --> |
 | `Site:Branding:LogoPath` | *(empty)* | ^[configuration-06] Resolved once at startup and served at `/_branding/logo` to every caller with public caching, even from a protected space; a path naming an access file is refused with an `Error` log entry and the built-in icon is shown ^[security-44] |
 
 ### `Site:Spaces`
@@ -91,6 +93,11 @@ The base file declares an **empty array**; array binding is by index, so don't d
 | `Id` | Required space identifier, from the entry or `space.id`; an entry with neither isn't mounted ^[configuration-17] |
 | `RouteBase` | Mount used by the registry; `space.route-base` fills it when the entry omits it ^[configuration-08] |
 | `IconPath` | Optional image path inside the space's content, shown instead of the emoji `Icon`; served through `/_content/` |
+| `AccentColor` | Optional `#rgb` or `#rrggbb` colour from `space.accent-color` in the content root's `metadata.yml`. It sets the link, selection, and default header colours without tinting the page or index card. <!-- ^[gap] --> |
+| `AccentColorDark` | Optional `#rgb` or `#rrggbb` dark-theme colour from `space.accent-color-dark` in `metadata.yml`. It replaces the repository accent in dark themes and defaults to `AccentColor` when omitted |
+| `HeaderColor` | Optional `#rgb` or `#rrggbb` colour from `space.header-color`. It sets the title bar and a darker navigation bar in both themes without changing the page or index card. Choose a dark colour with at least 4.5:1 contrast against white text |
+| `BodyColor` | Optional light background from `space.body-color`. The article, side panes and repository card share this colour, even without an accent. <!-- ^[gap] --> |
+| `BodyColorDark` | Optional dark background from `space.body-color-dark`. Omit either background to leave that mode untinted. With a fixed palette, the default is white in light mode and black in dark mode. <!-- ^[gap] --> |
 | `StylesheetPath` | Optional stylesheet path inside the space's content, linked in the head of that space's pages only and served through `/_content/` with the space's access rules. It lets the documentation repository own its presentation, for example screenshot frames; other spaces and the shell are unaffected, and an empty value links nothing |
 | `Source` and physical-source options | Supplied by the environment ^[configuration-07,configuration-17] |
 | `Search:ImmutableFileSystem` | `false`. Use `FileSystem:WatchForChanges` for editable sources. Set this only for a genuinely immutable directory updated through explicit invalidation or host restart; an unwatched mutable space cannot offer verified search. |
@@ -268,6 +275,8 @@ Management protection is deployment-specific and separate from reader roles. Ver
 The composition root, for every service registration decision it makes. ^[code-01] The deployment workflow, for the four application settings it writes. ^[devops-18]
 
 ## 🕳️ Open questions
+
+> **Not established in the dossier:** The theme controls and space colours postdate the last evidence capture. Their descriptions follow [the options model](../../Diginsight.SmartDocs.Web.Shared/Sites/SiteOptions.cs) and [the shell stylesheet](../../Diginsight.SmartDocs.Web/wwwroot/app.css). <!-- ^[gap] -->
 
 > **Not established**: the navigation warm-up, listing-probe, article-preview and full-text search settings (`Site:NavigationWarmupEnabled`, `Site:NavigationListingProbeEnabled`, `Site:ArticlePreviewEnabled`, `Site:Search:*`, `Search:ImmutableFileSystem`, `Observability:DocumentRetrievalEnabled`) were added after the last evidence capture and are described from the code that reads them, not from a dossier record. Re-run the repository-documentation update so each row gains its anchor. ^[gap]
 

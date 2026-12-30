@@ -1,4 +1,5 @@
 @inject ThemeState Theme
+@inject Diginsight.SmartDocs.Web.Shared.Sites.SiteShellState Site
 @implements IDisposable
 
 <div class="topmenu">
@@ -12,30 +13,28 @@
             <ul class="dropdown-list">
                 <li><a class="dropdown-link" href="/readme">About</a></li>
                 <li><a class="dropdown-link" href="/_content/LICENSE" target="_blank" rel="noopener">License</a></li>
-                <li class="dropdown-sep">
-                    <hr />
-                </li>
-
-                <li><span class="dropdown-subhead">Light themes</span></li>
-                @foreach (ThemeOption opt in Theme.Options.Where(o => !o.Dark))
+                @if (Site.Branding.ThemesSelectionEnabled)
                 {
-                    <li>@ThemeItem(opt)</li>
-                }
+                    <li class="dropdown-sep"><hr /></li>
+                    <li><span class="dropdown-subhead">Light themes</span></li>
+                    @foreach (ThemeOption opt in Theme.Options.Where(o => !o.Dark))
+                    {
+                        <li>@ThemeItem(opt)</li>
+                    }
 
-                <li><span class="dropdown-subhead">Dark themes</span></li>
-                @foreach (ThemeOption opt in Theme.Options.Where(o => o.Dark))
-                {
-                    <li>@ThemeItem(opt)</li>
-                }
+                    <li><span class="dropdown-subhead">Dark themes</span></li>
+                    @foreach (ThemeOption opt in Theme.Options.Where(o => o.Dark))
+                    {
+                        <li>@ThemeItem(opt)</li>
+                    }
 
-                <li class="dropdown-sep">
-                    <hr />
-                </li>
-                <li>
-                    <button class="dropdown-action" type="button" @onclick="() => Theme.Reset()">
-                        <span class="theme-swatch" style="visibility:hidden"></span>Reset theme
-                    </button>
-                </li>
+                    <li class="dropdown-sep"><hr /></li>
+                    <li>
+                        <button class="dropdown-action" type="button" @onclick="() => Theme.Reset()">
+                            <span class="theme-swatch" style="visibility:hidden"></span>Reset theme
+                        </button>
+                    </li>
+                }
             </ul>
         </div>
     </div>
