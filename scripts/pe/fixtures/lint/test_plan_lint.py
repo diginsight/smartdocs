@@ -1012,6 +1012,14 @@ Actionable: {verdict}
             invalid = plan_lint.lint_file(str(brief_path), "brief")
             self.assertIn("brief-judgement-limit", {finding.check_id for finding in invalid})
 
+    def test_standalone_launch_needs_a_start_message_but_no_processing_brief(self) -> None:
+        path = FIXTURE_ROOT.parent / "ready.plan.md"
+        source = path.read_text(encoding="utf-8").replace("---\n", "---\ntopology: standalone\n", 1)
+        checks = {f.check_id for f in self.findings_with_text(path, source)}
+        self.assertTrue(checks.isdisjoint({"plan-topology", "brief-start-message", "brief-completeness", "handoff-complete"}))
+        missing = source.replace("ready.plan.md", "other.plan.md")
+        self.assertIn("handoff-complete", {f.check_id for f in self.findings_with_text(path, missing)})
+
     def test_coordinated_promotion_defers_only_exact_pending_coordinator_brief_writes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "staged.plan.md"

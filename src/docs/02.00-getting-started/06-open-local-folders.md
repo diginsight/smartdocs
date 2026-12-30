@@ -12,7 +12,7 @@ source_sets: [entry-points, deployment-descriptor, authn-authz-surface]
 
 # Open local folders with SmartDocs Desktop
 
-This path is for anyone who wants to read Markdown folders on a Windows computer. At the end a folder, or several folders together, opens in a window with a menu, search and live updates, and nothing is uploaded.
+This path is for anyone who wants to read or write Markdown folders on a Windows computer. At the end a folder, or several folders together, opens in a window with a menu, search and live updates, and nothing is uploaded.
 
 ## 📚 Table of contents
 
@@ -38,23 +38,33 @@ You don't need administrator rights or a separate .NET installation. <!-- ^[desk
 
 ## ▶️ Steps
 
-1. **Download the installer.** From [GitHub Releases](https://github.com/diginsight/smartdocs/releases), download `SmartDocs-Desktop-<version>-win-x64-Setup.exe`. <!-- ^[desktop-installer/devops-release-assets] -->
-![alt text](images/00-download-the-installer.png)
-*Download the installer*
+1. **Download the installer.** From [GitHub Releases](https://github.com/diginsight/smartdocs/releases), download `SmartDocs-Desktop-<version>-win-x64-Setup.exe`, the file outlined in the picture. <!-- ^[desktop-installer/devops-release-assets] -->
+
+   ![Release page of SmartDocs Desktop with the installer outlined under Assets](./images/00-download-the-installer.png)
+
+   *The [release page](https://github.com/diginsight/smartdocs/releases), with the installer under Assets (as of 30/12/2026).*
 
 2. **Run it.** The installer is signed with a self-signed certificate, so expect an unknown-publisher warning. <!-- ^[desktop-installer/code-signature-limits] --> Continue only if you trust where the file came from. The [installer guide](https://github.com/diginsight/smartdocs/blob/main/devops/client/README.md) explains how to check the signature. Setup installs for your account only, into `%LOCALAPPDATA%\Programs\SmartDocs Desktop`, and adds no shortcut. <!-- ^[desktop-installer/configuration-setup-directives] -->
-![alt text](images/01-run-the-installer.png)
-*Run the installer*
 
-3. **Open a folder.** In File Explorer, right-click the folder, select **Show more options**, then **Open in SmartDocs**. <!-- ^[desktop-installer/code-context-menu] --> A window opens with the folder's menu and page. You can also start the viewer from its installation folder:
+   ![Setup window while it installs SmartDocs Desktop](./images/01-run-the-installer.png)
+
+   *[Setup](https://github.com/diginsight/smartdocs/blob/main/devops/client/smartdocs-desktop.iss) copying the files, with the user name hidden (as of 30/12/2026).*
+
+3. **Open a folder.** In File Explorer, right-click the folder, select **Show more options**, then **Open in SmartDocs**. <!-- ^[desktop-installer/code-context-menu] -->
+
+   ![File Explorer menu of a folder with Open in SmartDocs outlined](../03.00-architecture/images/01-right-click-open-in-smartdocs.png)
+
+   *[Open in SmartDocs](https://github.com/diginsight/smartdocs/blob/main/devops/client/smartdocs-desktop.iss) in the menu of a `docs` folder (as of 30/12/2026).*
+
+   A window opens with the folder's menu and page. You can also start the viewer from its installation folder:
 
    ```powershell
    .\Diginsight.SmartDocs.Web.exe --desktop "D:\Team notes"
    ```
 
-   In the picture, taken on a local run over a sample handbook folder, look at the menu (1) and the article (2). The **All files** badge in the top bar, also shown on the status page, means that access rules aren't being applied. <!-- ^[smartdocs-web-client/code-desktop-signin] -->
+   In the picture, taken on a local run over a sample handbook folder, look at the menu (1) and the article (2). The **All files** badge in the top bar (3), also shown on the status page, means that access rules aren't being applied. <!-- ^[smartdocs-web-client/code-desktop-signin] -->
 
-   ![SmartDocs Desktop showing a local folder](./images/sl-desktop-window.png)
+   ![SmartDocs Desktop in its own window, showing a local folder](./images/sl-desktop-window.png)
    <!-- capture: slot=sl-desktop-window; asset=images/sl-desktop-window.png; date=2026-12-30 -->
 
    *The [Desktop viewer](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Desktop/DesktopViewer.cs) on a local folder (as of 30/12/2026).*
@@ -85,7 +95,13 @@ You don't need administrator rights or a separate .NET installation. <!-- ^[desk
 
    *The [space switcher](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Client/Layout/SpaceSwitcher.razor) over a collection (as of 30/12/2026).*
 
-6. **Edit and save a file** in any editor. The viewer watches the folder and updates the open page. <!-- ^[smartdocs-web/code-desktop-host-configuration,smartdocs-web-client/code-hub-events] -->
+6. **Write with the viewer open.** Edit a file in any editor and save it. The viewer watches the folder and updates the open page, so you read the result while you write, and nothing is compiled. <!-- ^[smartdocs-web/code-desktop-host-configuration,smartdocs-web-client/code-hub-events,smartdocs-web/code-render-on-demand] -->
+
+   In the picture, from a local run, the outlined sentence (1) was saved a moment before, and the open page already shows it.
+
+   ![SmartDocs Desktop showing a sample handbook with the newly saved sentence outlined](../04.00-use-cases/images/sl-desktop-refresh.png)
+
+   *The [Desktop viewer](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Desktop/DesktopViewer.cs) after a saved edit (as of 30/12/2026).*
 
 To preview access rules, choose **Open in SmartDocs (RBAC enabled)** from **Show more options** instead, where RBAC means role-based access control. You start signed out, and after sign-in the viewer applies your roles. <!-- ^[desktop-installer/code-context-menu,smartdocs-authorization/security-desktop-reader-preview] --> Sign-in needs [desktop sign-in settings](../06.00-reference/01-configuration-settings.md#desktop-sign-in) first. <!-- ^[desktop-installer/configuration-signin-settings] -->
 

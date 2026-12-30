@@ -25,6 +25,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web/security.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->
@@ -75,6 +76,13 @@ access:
 ```
 
 In this example every reader must hold `Read`; role grants are combined within this space. <!-- ^[smartdocs-web/security-24,smartdocs-web/security-48] --> A reader who isn't signed in holds no permission. <!-- ^[smartdocs-content/security-access-roles] --> The smallest policy that only requires sign-in is `requires: [authenticated]`. <!-- ^[smartdocs-content/security-access-example] -->
+
+In the picture, the space **Release notes** has that smallest policy (1). The reader isn't signed in (2), so only the other two spaces are shown (3). It was taken in SmartDocs Desktop with access rules turned on. <!-- ^[smartdocs-web/environment-access-sample] -->
+
+![An access section that requires sign-in, beside the two spaces a signed-out reader sees](./images/sl-access-policy.png)
+<!-- capture: slot=sl-access-policy; asset=images/sl-access-policy.png; date=2026-12-30 -->
+
+*An access policy and its effect in the [desktop viewer](../03.00-architecture/09-desktop-viewer.md#previewing-reader-access) (as of 30/12/2026).*
 
 The root file's `space` section has three related keys. They add to the policy above and can't grant a permission. <!-- ^[smartdocs-content/security-restriction-granularity] -->
 

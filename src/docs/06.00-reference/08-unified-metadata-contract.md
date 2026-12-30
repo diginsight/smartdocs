@@ -28,6 +28,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-authorization/security.md", observed: "2026-12-30"}
     - {dossier: "_evidence/desktop-installer/configuration.md", observed: "2026-12-30"}
     - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->
@@ -136,6 +137,12 @@ Unversioned flat navigation and separate access or repository files are retired 
 
 Fields are local overrides; an omitted or null value uses the existing navigation defaults. <!-- ^[smartdocs-web/code-75] --> Text fields accept scalar values. <!-- ^[smartdocs-content/data-metadata-document] --> Numeric, Boolean, and date fields must have valid values. Don't supply more than one alias for a field. <!-- ^[smartdocs-web/code-73] -->
 
+In the picture, the folder `troubleshooting` (1) has its own `metadata.yml` (2). So the menu shows it as **Solve problems**, with a tools icon, after the articles numbered `01` and `02` (3). <!-- ^[smartdocs-web/environment-menu-samples] -->
+
+![A folder and its metadata file in an editor, above the menu entry they produce](./images/sl-folder-metadata.png)
+
+*A folder's `metadata.yml` and the [menu](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Client/Layout/DynNav.razor) entry it shapes (as of 30/12/2026).*
+
 Numeric and Boolean strings may contain surrounding whitespace, though unpadded values are easier to read. <!-- ^[smartdocs-content/data-metadata-reference-schema] -->
 
 | Field | Aliases | Type and effect | Example |
@@ -214,6 +221,11 @@ Each key fills the `Site:Spaces[]` setting of the same name:
 | `icon`<br>Example: `icon: "📘"`<br>Fills: `Icon` | Emoji or icon for the space <!-- ^[smartdocs-content/data-key-space-presentation] --> |
 | `icon-path`<br>Example: `icon-path: images/logo.svg`<br>Fills: `IconPath` | Image inside the space's content, preferred over `icon` <!-- ^[smartdocs-content/data-key-space-presentation] --> |
 | `stylesheet-path`<br>Example: `stylesheet-path: styles/space.css`<br>Fills: `StylesheetPath` | Stylesheet inside the space's content <!-- ^[smartdocs-content/data-key-space-presentation] --> |
+| `accent-color`<br>Example: `accent-color: "#2563eb"`<br>Fills: `AccentColor` | Colour of links and selections, and of the title bar when `header-color` is absent <!-- ^[smartdocs-content/data-key-space-colours] --> |
+| `accent-color-dark`<br>Example: `accent-color-dark: "#60a5fa"`<br>Fills: `AccentColorDark` | The accent in dark themes; it needs `accent-color`, which is used there when this key is absent <!-- ^[smartdocs-content/data-key-space-colours] --> |
+| `header-color`<br>Example: `header-color: "#1d4ed8"`<br>Fills: `HeaderColor` | Colour of the title bar, behind white text <!-- ^[smartdocs-content/data-key-space-colours] --> |
+| `body-color`<br>Example: `body-color: "#f1f5fe"`<br>Fills: `BodyColor` | Light background of the article, the side panes and the space's card on the list of spaces <!-- ^[smartdocs-content/data-key-space-colours] --> |
+| `body-color-dark`<br>Example: `body-color-dark: "#161f31"`<br>Fills: `BodyColorDark` | The same background in dark themes; when absent, the theme keeps its own <!-- ^[smartdocs-content/data-key-space-colours] --> |
 | `description`<br>Example: `description: Guides for the product.`<br>Fills: `Description` | Summary of the space <!-- ^[smartdocs-content/data-key-space-presentation] --> |
 | `repository-url`<br>Example: `repository-url: https://github.com/example/product`<br>Fills: `RepositoryUrl` | Absolute HTTP or HTTPS address of the source repository <!-- ^[smartdocs-content/data-key-space-presentation] --> |
 | `default-theme`<br>Example: `default-theme: cosmo`<br>Fills: `DefaultTheme` | Theme ID from the site's catalog; an ID the catalog doesn't contain is ignored with a warning <!-- ^[smartdocs-content/data-key-space-default-theme] --> |
@@ -228,6 +240,8 @@ Each key fills the `Site:Spaces[]` setting of the same name:
 | `prerender.write-back`<br>Example: `prerender: {write-back: false}`<br>Fills: `Prerender:WriteBack` | Stores renderings the host produces <!-- ^[smartdocs-web/code-render-write-back] --> |
 | `prerender.min-source-bytes`<br>Example: `prerender: {min-source-bytes: 4096}`<br>Fills: `Prerender:MinSourceBytes` | Minimum source size for storing a rendering, a nonnegative 64-bit integer; default 0 <!-- ^[smartdocs-content/data-key-space-prerender] --> |
 
+**Put colours in quotes.** Write them as `#rgb` or `#rrggbb`. Without quotes, YAML reads the `#` as the start of a comment, so the file passes validation but the colour isn't applied. <!-- ^[smartdocs-content/data-key-space-colours] -->
+
 This complete root file is valid and uses every `space` key. <!-- ^[smartdocs-content/data-metadata-reference-schema] -->
 
 ```yaml
@@ -239,6 +253,11 @@ space:
   icon: "📘"
   icon-path: images/logo.svg
   stylesheet-path: styles/space.css
+  accent-color: "#2563eb"
+  accent-color-dark: "#60a5fa"
+  header-color: "#1d4ed8"
+  body-color: "#f1f5fe"
+  body-color-dark: "#161f31"
   description: Guides for the product.
   repository-url: https://github.com/example/product
   default-theme: cosmo
@@ -250,7 +269,13 @@ space:
   prerender: {enabled: true, write-back: false, min-source-bytes: 4096}
 ```
 
-The host combines configuration and the root file once, at startup:
+The host combines configuration and the root file once, at startup. In the picture, both files give a title: the configured one is used (1), and the crossed-out one isn't. The description is only in `metadata.yml`, so it comes from there (2). <!-- ^[smartdocs-web/environment-space-samples] -->
+
+![Two files that set a space's properties, and the site showing a value from each](../02.00-getting-started/images/sl-space-properties.png)
+
+*A space as the [host](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Sites/SpaceMetadataComposer.cs) composes it from both files (as of 30/12/2026).*
+
+These rules decide which value is used:
 
 - **Configuration wins.** The file fills the keys a `Site:Spaces[]` entry omits. A key that is present is kept, even when empty, except that a blank `Id`, `Access` or `RoleScope` is filled from the file. <!-- ^[smartdocs-content/data-space-composition] --> For example, an entry that configures `"RouteBase": "/docs"` stays at `/docs` whatever `route-base` says.
 - **Search and prerender settings inherit individually.** An unset value falls back to the site setting, except `immutable-file-system`, which defaults to `false`. <!-- ^[smartdocs-content/data-key-space-search,smartdocs-content/data-key-space-prerender] --> With the file above, `"Prerender": {"MinSourceBytes": 0}` in the entry overrides `4096` without replacing `enabled` or `write-back`. <!-- ^[smartdocs-web/code-space-compose-precedence] -->
@@ -290,6 +315,11 @@ spaces:
     icon: "📘"
     iconPath: images/logo.svg
     stylesheetPath: styles/manual.css
+    accentColor: "#2563eb"
+    accentColorDark: "#60a5fa"
+    headerColor: "#1d4ed8"
+    bodyColor: "#f1f5fe"
+    bodyColorDark: "#161f31"
     description: Installation and maintenance instructions.
     repositoryUrl: https://example.org/manual
     defaultTheme: cosmo
@@ -350,6 +380,12 @@ repository:
 Unknown mapping keys are invalid. <!-- ^[smartdocs-content/data-metadata-unknown-and-reserved] --> A separate repository metadata file isn't read. <!-- ^[smartdocs-content/data-retired-metadata-forms] --> Preserve tool-specific authoring settings outside the SmartDocs metadata schema.
 
 ## 🔐 Space access policy
+
+The `access` section at a space's content root says who may read that space. <!-- ^[smartdocs-content/security-access-carrier] --> In the picture, the space **Release notes** only asks its readers to sign in (1). This reader hasn't (2), so only the other two spaces are shown (3). <!-- ^[smartdocs-web/environment-access-sample] -->
+
+![An access section that requires sign-in, beside the two spaces a signed-out reader sees](./images/sl-access-policy.png)
+
+*An access policy and its effect in the [desktop viewer](../03.00-architecture/09-desktop-viewer.md#previewing-reader-access) (as of 30/12/2026).*
 
 At a space's physical content root, `access` must be a mapping with these optional fields. <!-- ^[smartdocs-content/data-key-access] -->
 

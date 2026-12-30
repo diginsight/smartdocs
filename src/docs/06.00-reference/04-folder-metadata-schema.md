@@ -21,6 +21,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/data.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/security.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->
@@ -41,6 +42,13 @@ Read this page when you want to rename, reorder, hide or restyle a folder in the
 ## 🎯 Purpose
 
 A directory's `metadata.yml` supplies local navigation overrides. The host reads it through the shared metadata provider; a content root can also contain a space policy, but navigation fields don't grant access. <!-- ^[smartdocs-web/code-26,smartdocs-web/code-76,smartdocs-web/security-49] -->
+
+In the picture, the folder `troubleshooting` (1) has its own `metadata.yml` (2). So the menu shows it as **Solve problems**, with a tools icon, after the articles numbered `01` and `02` (3). <!-- ^[smartdocs-web/environment-menu-samples] -->
+
+![A folder and its metadata file in an editor, above the menu entry they produce](./images/sl-folder-metadata.png)
+<!-- capture: slot=sl-folder-metadata; asset=images/sl-folder-metadata.png; date=2026-12-30 -->
+
+*A folder's `metadata.yml` and the [menu](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Client/Layout/DynNav.razor) entry it shapes (as of 30/12/2026).*
 
 - **Kind**: navigation fields in the unified file schema.
 - **Component**: `smartdocs-web` and `smartdocs-web-shared`.

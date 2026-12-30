@@ -565,7 +565,7 @@ work_item_metadata:
       cost: "16 min wall, 0 delegate runs; AI units unavailable — too few usage checkpoints"
       variance: "planned 50 min · 900 AIU; actual 16 min · AIU unavailable; planned minutes assumed delegated discovery"
       judgement: ["map-pages-and-slots: 85 pages instead of about 78 — the owner's original request names journeys, diagrams and security categories the earlier tree missed"]
-      outputs: {manifest: "./asset/run/session-1.json", sha256: "16acfccb6c3254e4f52eb316c61050761b5e70bccdd926fae82e05e5c11a50de"}
+      outputs: {manifest: "./asset/run/session-1.json", sha256: "872d031a159fb340ead20ff10e8f7c0da660a1697a7a7c18886f994a3a76a041"}
       evidence: ["./asset/run/page-map.md", "./asset/run/shot-list.md"]
     - execution_id: "20261230T095023Z-environment-evidence"
       session: 4
@@ -581,7 +581,7 @@ work_item_metadata:
       cost: "17m wall, 3m active, AI units unavailable (insufficient usage checkpoints for requested interval), 2 delegate runs, 0 compactions (since 2026-12-30T10:50:23+01:00)"
       variance: "planned 60 min · 900 AIU; actual 17 min; all four captures taken signed out, so the portal sign-in was not needed"
       judgement: ["capture-deployed-environments: used a clean signed-out browser for every slot -- the signed-in profile could have shown a person"]
-      outputs: {manifest: "./asset/run/session-4.json", sha256: "24f91a8bc2c253f98f58cc43f515ba005b965c008ffda1cf4c90337051fde57f"}
+      outputs: {manifest: "./asset/run/session-4.json", sha256: "97407e1b7062db9d1472620f3dd3c6cb6ca9a541999221d2ef43197ba915b0af"}
       evidence: []
     - execution_id: "20261230T095020Z-host-evidence"
       session: 2
@@ -597,7 +597,7 @@ work_item_metadata:
       cost: "38m wall, 10m active, AI units unavailable (insufficient usage checkpoints for requested interval), 6 delegate runs, 0 compactions (since 2026-12-30T10:50:20+01:00)"
       variance: "planned 55 min · 900 AIU; actual 38 min; about 12 min of it was a follow-up caused by source folders missing from the first brief"
       judgement: ["investigate-host: settled configuration precedence by a local observation in a throwaway profile -- two candidate orders could not be told apart from source", "investigate-host: retired check-harness records from the host dossier -- they describe the metadata checker"]
-      outputs: {manifest: "./asset/run/session-2.json", sha256: "139ca4608634cf13073cd5308be0b4696d54b2569658da6069537cb81fe27a4c"}
+      outputs: {manifest: "./asset/run/session-2.json", sha256: "4e6d5ca0eab6bc27d4ba7e2be9a0511b8ef794a9ba9982c5bdec984b9eb8d9a7"}
       evidence: []
     - execution_id: "20261230T100917Z-local-captures"
       session: 7
@@ -613,7 +613,7 @@ work_item_metadata:
       cost: "29m wall, 27m active, AI units unavailable (insufficient usage checkpoints for requested interval), 2 delegate runs, 0 compactions (since 2026-12-30T11:09:17+01:00)"
       variance: "planned 55 min · 800 AIU; actual 28 min; 17 images and 5 text outputs; terminal pictures were not possible, so those slots became text"
       judgement: ["capture-local-ui: four terminal slots hold real command output as text -- Computer Use refuses terminal apps and text can be copied"]
-      outputs: {manifest: "./asset/run/session-7.json", sha256: "b4e1be5bdb89a1b2612770f7fa81655c46ca3f19f4aaa524af51ed39ff571444"}
+      outputs: {manifest: "./asset/run/session-7.json", sha256: "b7fd2d42a64d59bfd7b1e01e4ceacd0c9df7e721a0c89f604bb5df7c27455c54"}
       evidence: []
     - execution_id: "20261230T102933Z-components"
       session: 3
@@ -629,7 +629,7 @@ work_item_metadata:
       cost: "21m wall, 7m active, AI units unavailable (insufficient usage checkpoints for requested interval), 6 delegate runs, 0 compactions (since 2026-12-30T11:29:33+01:00)"
       variance: "planned 55 min · 900 AIU; actual 21 min; six delegate runs in one pass; seven components recorded; found that no Ctrl+K search shortcut exists, corrected in the writer guide and shot list; two publication observations kept in restricted notes"
       judgement: ["investigate-components: six specialist runs grouped by area -- the seven dossiers sit on disjoint files, so grouping by area read each source once"]
-      outputs: {manifest: "./asset/run/session-3.json", sha256: "0c42dfb9e1767a1eb873054ef4928231d940cece148c8b472ddb13eb90569fcd"}
+      outputs: {manifest: "./asset/run/session-3.json", sha256: "e030524157b9e50b85625d4d42a5a0441517d6e40c199e779a3d42ca599d0051"}
       evidence: []
     - execution_id: "20261230T103900Z-delivery"
       session: 5
@@ -645,7 +645,7 @@ work_item_metadata:
       cost: "13m wall, 8m active, AI units unavailable (insufficient usage checkpoints for requested interval), 3 delegate runs, 0 compactions (since 2026-12-30T11:39:00+01:00)"
       variance: "planned 55 min · 900 AIU; actual 13 min; three delegate runs in parallel with captures; nine redacted images; two changed delivery claims need their citing pages regenerated"
       judgement: ["capture-delivery-pages: images show upstream commit 0d73f75 -- the newest completed runs are the ones a reader can open, and pages state the revision they describe"]
-      outputs: {manifest: "./asset/run/session-5.json", sha256: "47df214a339ab856dff187adde14d787c66dac49d2e584d2720e2a43c0747d68"}
+      outputs: {manifest: "./asset/run/session-5.json", sha256: "21b75a03456f65446a42c4827c3e90c23fdc83d30b24e79e7c127259b5f61591"}
       evidence: []
     - execution_id: "20261230T105814Z-security-evidence"
       session: 6
@@ -676,7 +676,7 @@ work_item_metadata:
       cost: "31m wall, 10m active, AI units unavailable (insufficient usage checkpoints for requested interval), 5 delegate runs, 0 compactions (since 2026-12-30T12:23:51+01:00)"
       variance: "planned 60 min · 1100 AIU; actual 30 min; 12 pages, five delegate runs; amended once on gap notes and collection files, and corrected once on the access policy source; 12 of 12 pages render clean"
       judgement: ["write-reference: wide setting tables reshaped to three columns -- six columns were unreadable at the site's normal text width"]
-      outputs: {manifest: "./asset/run/session-9.json", sha256: "ea391fdbe10b75cf7f550762e646ec05590520c889778da2866b1aa40d7b7c58"}
+      outputs: {manifest: "./asset/run/session-9.json", sha256: "2e74525688934c15fdddc881ffcde11143fa6ac18ee7da46a9997d41c0aa2120"}
       evidence: []
     - execution_id: "20261230T111952Z-validation-security"
       session: 13
@@ -692,7 +692,7 @@ work_item_metadata:
       cost: "39m wall, 23m active, AI units unavailable (insufficient usage checkpoints for requested interval), 5 delegate runs, 0 compactions (since 2026-12-30T12:19:52+01:00)"
       variance: "planned 55 min · 1100 AIU; actual 39 min; 15 pages; Security pilot reviewed and accepted at 12:31 with one wording change; amended once on gap notes; one gap note remains"
       judgement: ["write-validation-security: pilot reworded to state the control and the operator's action -- a public page never names a check that is missing"]
-      outputs: {manifest: "./asset/run/session-13.json", sha256: "514b7062de2ac213f31d903f34270c912d953130fda064f71f4880f000c364b3"}
+      outputs: {manifest: "./asset/run/session-13.json", sha256: "361f25c84e4a92a2f6af6f2478686f9456ab56242a34a71d450202d8287c2694"}
       evidence: []
     - execution_id: "20261230T115553Z-start-use-cases"
       session: 10
@@ -708,7 +708,7 @@ work_item_metadata:
       cost: "29m wall, 14m active, AI units unavailable (insufficient usage checkpoints for requested interval), 5 delegate runs, 0 compactions (since 2026-12-30T12:55:53+01:00)"
       variance: "planned 60 min · 1100 AIU; actual 29 min; 17 pages; follow-up H1 corrected the space title step after Session 0 ran the page's commands; 17 of 17 pages render clean"
       judgement: ["write-start-and-use-cases: no separate build step on the first-run page -- the observed run command builds first, and no record states another"]
-      outputs: {manifest: "./asset/run/session-10.json", sha256: "de1125a6a2c52bc9cfadb72c401bf688185b2c3cea7c956d545be06a4a8b9502"}
+      outputs: {manifest: "./asset/run/session-10.json", sha256: "b50080163e64811fa4ed25e8c0f359ed42807f2bec9ff01d378c33a1b4844f10"}
       evidence: []
     - execution_id: "20261230T120053Z-infrastructure-devops"
       session: 11
@@ -724,7 +724,7 @@ work_item_metadata:
       cost: "28m wall, 16m active, AI units unavailable (insufficient usage checkpoints for requested interval), 4 delegate runs, 0 compactions (since 2026-12-30T13:00:53+01:00)"
       variance: "planned 60 min · 1100 AIU; actual 28 min; 15 pages with nine images; amended once on wording and gap notes; two gap notes remain, both useful to an operator; 15 of 15 pages render clean"
       judgement: ["write-infrastructure-devops: rows without information dropped instead of kept as gaps -- a reader can't act on a setting that only 'differs'"]
-      outputs: {manifest: "./asset/run/session-11.json", sha256: "9ae9b2d8c4ee2b94c6f00500282ba6c69014990e44e7f813cb750cd970a7d630"}
+      outputs: {manifest: "./asset/run/session-11.json", sha256: "d3f556437c5b937467a44a322a5a69e166fa9b03dacc9995d9f174b913ed1f4c"}
       evidence: []
     - execution_id: "20261230T105813Z-architecture"
       session: 8
@@ -740,7 +740,7 @@ work_item_metadata:
       cost: "1h 43m wall, 24m active, AI units unavailable (insufficient usage checkpoints for requested interval), 4 delegate runs, 0 compactions (since 2026-12-30T11:58:13+01:00)"
       variance: "planned 60 min · 1100 AIU; actual 34 min; 22 min of writing and a 12 min follow-up C1 (openings, links, gap notes), with an idle wait between them; 25 gap notes became one"
       judgement: ["write-architecture: gaps answered by another session's evidence were removed -- a reader needs the fact or its page, not the history of who read what"]
-      outputs: {manifest: "./asset/run/session-8.json", sha256: "de69ac5fb140d7ec0d7f85fcf27b9a83f394d919f781b2a5ede7e4396d3a9ba7"}
+      outputs: {manifest: "./asset/run/session-8.json", sha256: "3891f1dd27e98c064905cde685892f369bf3057f0d9a542257ab786edef60fac"}
       evidence: []
     - execution_id: "20261230T122547Z-components-appendix"
       session: 12
@@ -756,7 +756,7 @@ work_item_metadata:
       cost: "28m wall, 22m active, AI units unavailable (insufficient usage checkpoints for requested interval), 3 delegate runs, 0 compactions (since 2026-12-30T13:25:47+01:00)"
       variance: "planned 60 min · 1100 AIU; actual 28 min; 13 pages, three author runs; amended once so that licences come from a new evidence record instead of 'not stated'"
       judgement: ["write-components-appendix: licences read from package manifests -- a dependency list without licences doesn't answer the question readers bring to it"]
-      outputs: {manifest: "./asset/run/session-12.json", sha256: "066bf5e14c6017850b1d4bd4d18513ec506f1faf3eeb2b9c02d90f48dab724db"}
+      outputs: {manifest: "./asset/run/session-12.json", sha256: "78e0b6eea9953afca37e918f617d45612f4393a2db52e94307b691f9be13e3c5"}
       evidence: []
     - execution_id: "20261230T125544Z-integration"
       session: 14
@@ -772,7 +772,7 @@ work_item_metadata:
       cost: "20m wall, 19m active, AI units unavailable (insufficient usage checkpoints for requested interval), 2 delegate runs, 0 compactions (since 2026-12-30T13:55:44+01:00)"
       variance: "planned 55 min · 900 AIU; actual 20 min; Home, three menu labels and the glossary; whole-set check clean; about 35 consistency findings logged for their owning sessions and repaired before the reviews"
       judgement: ["integrate-and-check: menu files first, then glossary and Home -- the image retakes could run in parallel", "integrate-and-check: root metadata.yml left unchanged and dropped from the deliverable -- it already held the right identity, and only three chapter labels needed sentence case"]
-      outputs: {manifest: "./asset/run/session-14.json", sha256: "0834bf2cc892fb6b795a9221e5c8390e27c8c154c03d73a3693c604cc275ba35"}
+      outputs: {manifest: "./asset/run/session-14.json", sha256: "89a4318ec8bc940c7551fa9972dcb409bb24dbeee7568bf92c66a2f3100eba57"}
       evidence: []
     - execution_id: "20261230T135252Z-review-one"
       session: 15

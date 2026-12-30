@@ -11,16 +11,19 @@ source_sets: [composition-root, entry-points, domain-model, infrastructure-defin
 
 SmartDocs Desktop lets you **read Markdown folders on your own computer**, with the same menus and pages as a site, without publishing anything. Open a folder, edit a file in your editor, and the page changes by itself. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-target-folder,smartdocs-web/code-nav-file-watcher,smartdocs-web-client/code-article-live-refresh] -->
 
-Just:
+It takes one right-click:
 
-- Right click on a folder, select **"Open in SmartDocs"**
-![alt text](images/01-right-click-open-in-smartdocs.png)
-*"Open in SmartDocs" menu*
+1. In File Explorer, right-click a folder and select **Open in SmartDocs**. On Windows 11 the command is under **Show more options**. <!-- ^[desktop-installer/code-context-menu] -->
 
-- The folder markdown files are rendered
-![alt text](images/02-smartdocs-doc-rendered.png)
-*Smartdocs renders folders and files*
+   ![File Explorer menu of a folder with Open in SmartDocs outlined](./images/01-right-click-open-in-smartdocs.png)
 
+   *[Open in SmartDocs](https://github.com/diginsight/smartdocs/blob/main/devops/client/smartdocs-desktop.iss) in the menu of this documentation's `docs` folder (as of 30/12/2026).*
+
+2. The folder opens in its own window. Its subfolders become the menu, and its Markdown files are rendered as you open them. <!-- ^[smartdocs-web/code-desktop-target-folder,smartdocs-web/code-desktop-window,smartdocs-web/code-render-on-demand] -->
+
+   ![SmartDocs Desktop showing the docs folder as a site](./images/02-smartdocs-doc-rendered.png)
+
+   *The same `docs` folder in the [desktop viewer](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Desktop/DesktopViewer.cs) (as of 30/12/2026).*
 
 ## 📚 Table of contents
 
@@ -33,7 +36,7 @@ Just:
 
 ## 🎯 Purpose and context
 
-The viewer isn't a second application. It's the SmartDocs host started with `--desktop` and a folder or collection file, serving only your computer and shown in its own window. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-launch-switches,smartdocs-web/code-desktop-window] -->
+The viewer isn't a second application. It's the SmartDocs host started with `--desktop` and a folder or collection file, serving only your computer and shown in its own window. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-launch-switches,smartdocs-web/code-desktop-window] --> So an article looks the same here as on a site, and you can check your files while you write them.
 
 The installer adds **Open in SmartDocs** to the context menu of folders and collection files. <!-- ^[desktop-installer/code-context-menu] --> It installs for the current user without elevation, on Windows build 22000 or later on an x64-compatible processor. <!-- ^[desktop-installer/code-scope-platform] --> See [Desktop installation](../05.00-infrastructure/04-desktop-installation.md).
 
@@ -88,6 +91,12 @@ flowchart TB
 
 Drive roots, network paths and linked folders are refused. <!-- ^[smartdocs-web/code-desktop-target-folder] -->
 
+In the picture, each line with a `root` in the collection file (1 to 3) is a space in the viewer. <!-- ^[smartdocs-web/environment-space-samples] -->
+
+![A .spaces file that lists three folders, beside SmartDocs Desktop showing them](../02.00-getting-started/images/sl-spaces-in-collection.png)
+
+*A collection file and the [desktop viewer](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Desktop/DesktopViewer.Collections.cs) that opened it (as of 30/12/2026).*
+
 A collection file declares version 1 or 2. Version 1 gives each space an id, a title and a root folder. Version 2 also fills in missing ids and routes and rejects overlapping roots and duplicates. For display settings such as a title, the folder's own metadata wins in version 1, and the collection entry wins in version 2, where access can only get stricter. In both versions, a root is relative to the collection file's folder, or a full path on a local drive. <!-- ^[smartdocs-web/code-desktop-collections] -->
 
 This version 1 file describes two spaces, and the second one sets its own route: <!-- ^[smartdocs-web/code-desktop-collections] -->
@@ -110,7 +119,11 @@ spaces:
 
 [Spaces and site settings](../06.00-reference/10-spaces-and-site.md) has the full schema.
 
-![alt text](images/03-open-spaces-file.png)
+To open a collection, right-click its file and choose **Open in SmartDocs**. <!-- ^[desktop-installer/code-context-menu] --> **Open**, or a double-click, does the same once SmartDocs is your Windows default for `.spaces` files. Setup doesn't change that default. <!-- ^[desktop-installer/code-file-types] -->
+
+![File Explorer menu of a collection file with Open highlighted](./images/03-open-spaces-file.png)
+
+*A [collection file](https://github.com/diginsight/smartdocs/blob/main/devops/client/README.md) in File Explorer, with one other name hidden (as of 30/12/2026).*
 
 ### File watching
 
@@ -172,6 +185,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web-client/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-authorization/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/desktop-installer/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->

@@ -378,6 +378,28 @@ A complete overlay section for these keys is:
 }
 ```
 
+### Deployment target
+
+The `Deployment` section says which App Service runs the site. The [deployment script](https://github.com/diginsight/smartdocs/blob/main/devops/scripts/00.00-deploy-smartdocs.ps1) and the deployment workflow read it, and both leave it out of the site they deploy. <!-- ^[smartdocs-web/devops-deploy-script,smartdocs-web/devops-deploy-script-content,smartdocs-web/devops-15] --> The workflow reads only the name.
+
+| Key and safe example | Purpose | Type, default and conditions |
+|---|---|---|
+| `Deployment:WebAppName`<br>Example: `contoso-docs` | The App Service to deploy to <!-- ^[smartdocs-web/devops-deploy-script,smartdocs-web/devops-16] --> | string; none<br>Required to deploy |
+| `Deployment:ResourceGroup`<br>Example: `contoso-docs-rg` | Its resource group <!-- ^[smartdocs-web/devops-deploy-script] --> | string; empty, and the script looks for the App Service by name |
+| `Deployment:SubscriptionId`<br>Example: `<subscription-id>` | Its Azure subscription <!-- ^[smartdocs-web/devops-deploy-script] --> | string; the current subscription of the Azure CLI |
+| `Deployment:RuntimeIdentifier`<br>Example: `win-x86` | A 64-bit or a 32-bit build <!-- ^[smartdocs-web/devops-deploy-script] --> | `win-x64` or `win-x86`; `win-x64` |
+
+This section deploys to one App Service:
+
+```json
+"Deployment": {
+  "WebAppName": "contoso-docs",
+  "ResourceGroup": "contoso-docs-rg"
+}
+```
+
+[Host a site and publish to it](../02.00-getting-started/05-host-and-publish.md#step-3-configure-the-target-app-service) shows it in use.
+
 ### Run profiles
 
 Launch profiles are a quick way to select an overlay on a developer machine.
@@ -393,7 +415,6 @@ Launch profiles are a quick way to select an overlay on a developer machine.
 - A missing `Site` section stops startup instead of starting with defaults. <!-- ^[smartdocs-web/code-06] -->
 - At least one space must be declared, every space needs an identifier, and every route base is a single segment. <!-- ^[smartdocs-web/code-07] -->
 - The inspected base file holds no populated credential; this isn't a repository-wide secret scan. <!-- ^[smartdocs-web/configuration-25] -->
-- The deployment workflow reads the overlay's `Deployment` section and removes it before the settings file is staged, so the running application never sees it. <!-- ^[smartdocs-web/devops-15] -->
 
 ## ⚠️ Usage constraints
 

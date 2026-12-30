@@ -75,7 +75,7 @@ To find the file behind an address, the host picks the space with the longest ma
 
 ## 🏁 Expected outcome
 
-The reader sees the article for the address. <!-- ^[smartdocs-web/code-route-page-guard] --> Its title comes from the `title` line in the file's front matter, the settings block at its top, or else from the first level 1 heading. <!-- ^[smartdocs-web/code-22] --> Mermaid blocks are drawn as diagrams in the browser. <!-- ^[smartdocs-web-client/code-article-enhancement] --> When the host announces that the open file changed, the view rechecks the article and keeps the reading position where it can. <!-- ^[smartdocs-web-client/code-article-live-refresh] -->
+The reader sees the article for the address. <!-- ^[smartdocs-web/code-route-page-guard] --> Its title in the menu and on the browser tab comes from the `title` line in the file's front matter, the settings block at its top, or else from the first level 1 heading. <!-- ^[smartdocs-web/code-22] --> Mermaid blocks are drawn as diagrams in the browser. <!-- ^[smartdocs-web-client/code-article-enhancement] --> When the host announces that the open file changed, the view rechecks the article and keeps the reading position where it can. <!-- ^[smartdocs-web-client/code-article-live-refresh] -->
 
 ## ⚙️ Configuration notes
 

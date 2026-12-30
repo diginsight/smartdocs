@@ -36,6 +36,41 @@ Each space, which is one set of documentation, has its own source: `FileSystem` 
 | Route base `/example` | Under that first segment <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-content/data-key-space-route-base] --> | `example/setup` <!-- ^[smartdocs-content/data-key-space-route-base] --> |
 | Route base `/` (at most one space) | All remaining addresses <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-web/code-space-registry-validation] --> | `setup` <!-- ^[smartdocs-web/data-mounted-namespace] --> |
 
+For example, these settings join a storage account and a folder in one site:
+
+```json
+{
+  "Site": {
+    "Spaces": [
+      {
+        "Id": "product-docs",
+        "RouteBase": "/product",
+        "Source": "Blob",
+        "Blob": {
+          "AccountUri": "<storage-account-uri>",
+          "ContainerName": "product-docs"
+        }
+      },
+      {
+        "Id": "team-handbook",
+        "RouteBase": "/handbook",
+        "Source": "FileSystem",
+        "FileSystem": {
+          "RootPath": "<folder>",
+          "WatchForChanges": true
+        }
+      }
+    ]
+  }
+}
+```
+
+The start page of such a site lists its spaces (1), and the footer counts all their articles together (2). The picture comes from a local run over three folders.
+
+![The start page of a site that lists three spaces, with the total number of articles](../images/sl-several-sources.png)
+
+*The [start page](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Shared/Components/SpaceIndex.razor) of a site with three spaces (as of 30/12/2026).*
+
 The deployment always decides where a space is stored. Its root `metadata.yml` can supply other settings the deployment leaves out. <!-- ^[smartdocs-web/data-metadata-space-bootstrap] -->
 
 ## 📥 How content reaches the host

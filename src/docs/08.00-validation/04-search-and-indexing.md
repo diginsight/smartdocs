@@ -63,7 +63,7 @@ A passing `test-search` run leaves these open.
 
 - **The search overlay works for a reader.** The command's checks are on the server side and the index; run `browser-smoke.py` to drive the overlay. <!-- ^[metadata-checks/code-group-search] -->
 - **Browser-side search works.** A browser may search a downloaded index itself, or fall back to the server, and `test-search` doesn't cover the worker. <!-- ^[smartdocs-web-client/code-search-local,smartdocs-web-client/code-check-sources] -->
-- **Search is fast enough at your size.** No validation record holds a capacity measurement. <!-- ^[metadata-checks/code-results-none] --> The search plan of 5 December 2026 reports a synthetic 100,000-article index built in 223 seconds, with 95th percentile (p95) engine queries under 4 ms. Its speed gate for browser search on a slowed client, run on a much smaller set, did not pass: 5.17 s cold and 710 ms warm, above 1.5 s and 75 ms.
+- **Search is fast enough at your size.** No validation record holds a capacity measurement. <!-- ^[metadata-checks/code-results-none] --> The search plan of 5 December 2026 reports a synthetic 100,000-article index built in 223 seconds, with 95th percentile (p95) engine queries under 4 ms. On 30 December, a local run over 100,000 generated articles answered most queries in about 15 ms; see [How it scales](../03.00-architecture/01-system-architecture.md#how-it-scales). <!-- ^[smartdocs-web/environment-scale-comparison] --> The plan's speed gate for browser search on a slowed client, run on a much smaller set, did not pass: 5.17 s cold and 710 ms warm, above 1.5 s and 75 ms.
 - **Your site has search turned on.** It is on in the shipped settings; check your own site's and spaces' settings. <!-- ^[smartdocs-web/configuration-search-keys] -->
 
 ## ▶️ Where execution is defined
@@ -123,6 +123,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/configuration.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
     - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/metadata-checks/devops.md", observed: "2026-12-30"}
   gates: "pass"

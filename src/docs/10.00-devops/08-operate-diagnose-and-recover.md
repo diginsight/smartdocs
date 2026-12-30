@@ -120,7 +120,8 @@ After a deployment, a request to the site must return Hypertext Transfer Protoco
 |---|---|
 | `eng/sync/Sync-Downstream.ps1`, `Status` mode | Reports on a downstream copy without changing it <!-- ^[devops-sync-modes] --> |
 | `eng/Publish-Packages.ps1 -Command Validate` or `Compare` | Checks a package release set <!-- ^[devops-diagnostics-local] --> |
-| `scripts/Smartdocs.Instances.Kill.ps1` | Stops every local SmartDocs host process, including an open SmartDocs Desktop viewer; supports `-WhatIf` to preview <!-- ^[devops-diagnostics-local] --> |
+| [`00.00-deploy-smartdocs.ps1`](../02.00-getting-started/05-host-and-publish.md#step-3-configure-the-target-app-service), with `-PlanOnly` | Shows what a deployment by hand would send, and where, without contacting Azure <!-- ^[devops-deploy-script] --> |
+| `00.00-deploy-smartdocs.ps1`, with `-PackageOnly` | Builds the package and keeps it, so you can check a build without deploying it <!-- ^[devops-deploy-script] --> |
 
 ## 📏 Measurement scripts
 

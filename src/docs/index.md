@@ -3,7 +3,7 @@ title: "Diginsight SmartDocs"
 author: "Dario Airoldi"
 date: "2026-08-18"
 categories: [repository-documentation, home]
-description: "SmartDocs turns folders of Markdown files into a documentation site you can browse and search, with no site build."
+description: "SmartDocs renders Markdown files on demand, at hyper scale and from several sources, as a searchable site and on your own computer."
 source_sets:
   - composition-root
   - entry-points
@@ -15,65 +15,121 @@ source_sets:
 
 # Diginsight SmartDocs
 
-SmartDocs turns folders of Markdown files into a documentation site that you browse and search, **without building the site first**. It's for teams who keep their documentation as files, and for anyone who wants to read such a folder comfortably on a Windows computer. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-render-on-demand,desktop-installer/code-scope-platform] -->
+SmartDocs gives you **hyper-scale**, **dynamic** and **multisource** rendering of **Markdown files**. Nothing is compiled: a page is rendered when someone opens it, from files that stay where they are. Publish a searchable site with it, and read and edit the same files on your own computer. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-render-on-demand,smartdocs-web/data-mounted-namespace,smartdocs-web/code-desktop-target-folder] -->
 
 ## 📚 Table of contents
 
 - [🎯 What SmartDocs is](#what-smartdocs-is)
-- [🧩 The problem it solves](#the-problem-it-solves)
-- [🖼️ What it looks like](#what-it-looks-like)
-- [✨ Main capabilities](#main-capabilities)
+- [✨ What makes it different](#what-makes-it-different)
+- [🧰 What else you can do](#what-else-you-can-do)
 - [⚙️ How it works](#how-it-works)
 - [🧭 Where to start](#where-to-start)
 - [🗺️ Chapters](#chapters)
 
 ## 🎯 What SmartDocs is
 
-SmartDocs is a .NET web application: a server program, called the *host*, and an application that runs in the reader's browser. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-05] --> The same host also runs on your own computer as **SmartDocs Desktop**, which opens local folders in a window on Windows. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-window,desktop-installer/code-scope-platform] --> The source is in the [SmartDocs repository](https://github.com/diginsight/smartdocs).
+SmartDocs is a .NET web application for teams who keep their documentation as Markdown files. The menu follows your folders, so there's no site to build and no menu to write by hand. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-23,smartdocs-web/code-render-on-demand] --> Its server program, called the *host*, runs on a server or on your own Windows computer. <!-- ^[smartdocs-web/code-01,desktop-installer/code-scope-platform] --> The source is in the [SmartDocs repository](https://github.com/diginsight/smartdocs).
 
-## 🧩 The problem it solves
+Four ideas set it apart:
 
-Markdown files are easy to write and keep in folders, but a folder isn't a pleasant thing to read. SmartDocs serves the folders as they are: the menu follows the folder tree and a page is turned into a web page when someone asks for it, so there's no site build and no hand-written menu to keep in step. <!-- ^[smartdocs-web/code-23,smartdocs-web/code-render-on-demand] --> When the host learns that content changed, it tells open browsers, which refresh what they show. <!-- ^[smartdocs-web/code-nav-change-publication,smartdocs-web-client/code-article-live-refresh] -->
+| Idea | What it means for you |
+|---|---|
+| [Dynamic](#dynamic-write-and-read-at-the-same-time) | You save a file, and the open page shows the new text. <!-- ^[smartdocs-web-client/code-article-live-refresh] --> |
+| [Hyper-scale](#hyper-scale-a-virtually-unlimited-number-of-articles) | An article opens as fast among 100,000 as among 1,000. <!-- ^[smartdocs-web/environment-scale-comparison] --> |
+| [Multisource](#multisource-storage-accounts-and-folders-in-one-site) | One site joins Azure storage accounts and folders. <!-- ^[smartdocs-web/data-mounted-namespace] --> |
+| [Server and client](#one-rendering-on-a-server-and-on-your-computer) | Readers search a site, and you browse the same files on your computer. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-target-folder] --> |
 
-## 🖼️ What it looks like
+## ✨ What makes it different
 
-The picture shows this documentation on a local run. The menu (1) follows the [chapters listed below](#chapters). The article (2) sits in the middle, and the header (3) holds **Search**.
+### Dynamic: write and read at the same time
 
-![SmartDocs home with navigation tree and article](./images/sl-home-reader.png)
-<!-- capture: slot=sl-home-reader; asset=images/sl-home-reader.png; date=2026-12-30 -->
+Markdown files don't need to be compiled. The host renders an article when it's opened, and it notices when the file changes. <!-- ^[smartdocs-web/code-render-on-demand,smartdocs-web/code-nav-file-watcher] --> So you can write and read together: edit the file in the editor you like, save it, and the open page shows the new text by itself. <!-- ^[smartdocs-web-client/code-article-live-refresh] -->
 
-*The [reading view](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Client/Layout/MainLayout.razor) on a local run (as of 30/12/2026).*
+In the picture, from a local run, a sentence was just saved in the editor (1). Half a second later, the open page showed it (2). <!-- ^[smartdocs-web/environment-save-to-page] -->
 
-## ✨ Main capabilities
+![A Markdown file in an editor, beside the same article in SmartDocs](./images/sl-write-and-read.png)
+<!-- capture: slot=sl-write-and-read; asset=images/sl-write-and-read.png; date=2026-12-30 -->
+
+*One [article](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Shared/Components/ContentView.razor), in an editor and in SmartDocs (as of 30/12/2026).*
+
+A folder that SmartDocs watches updates this way on every save. Content in a storage account updates when you publish it. <!-- ^[smartdocs-web/code-nav-file-watcher,smartdocs-web/code-nav-change-publication] --> [Seeing changes as they happen](04.00-use-cases/08-seeing-live-changes.md) explains both.
+
+### Hyper-scale: a virtually unlimited number of articles
+
+For each reader, SmartDocs loads one menu level and one article at a time, and it counts the rest in the background. So the time to open an article doesn't depend on how many there are. <!-- ^[smartdocs-web/code-23,smartdocs-web/code-render-on-demand,smartdocs-web/environment-scale-comparison] -->
+
+On a laptop, an article that nobody had opened yet took 7 to 11 milliseconds in a library of 1,000 articles, and no longer in one of 100,000. <!-- ^[smartdocs-web/environment-scale-comparison] --> The picture shows the large library: the footer counts 100,000 articles (1), while the menu holds only the folders that are open (2).
+
+![An article deep in a large library, with 100,000 articles counted in the footer](./images/sl-many-articles.png)
+<!-- capture: slot=sl-many-articles; asset=images/sl-many-articles.png; date=2026-12-30 -->
+
+*The [reading view](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Client/Layout/MainLayout.razor) over 100,000 generated articles (as of 30/12/2026).*
+
+[How it scales](03.00-architecture/01-system-architecture.md#how-it-scales) gives the whole measurement and says what does grow with size, such as memory.
+
+### Multisource: storage accounts and folders in one site
+
+Each set of articles, called a *space*, has its own source: a container in an Azure storage account, or a folder on the file system. <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-web/code-08] --> One site can join several spaces, and readers browse and search them together. <!-- ^[smartdocs-web/code-09,smartdocs-web-client/code-search-dialog] -->
+
+The picture, from a local run, shows one site over three folders: the start page lists the spaces (1), and the total covers them all (2).
+
+![The start page of a site that lists three spaces, with the total number of articles](./images/sl-several-sources.png)
+<!-- capture: slot=sl-several-sources; asset=images/sl-several-sources.png; date=2026-12-30 -->
+
+*The [start page](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Shared/Components/SpaceIndex.razor) of a site with three spaces (as of 30/12/2026).*
+
+[Content sources and storage](03.00-architecture/10-sources-and-storage.md) shows how to combine a storage account and a folder.
+
+### One rendering, on a server and on your computer
+
+The same host runs in two places, so an article looks the same in both. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-host-configuration] -->
+
+| Where it runs | What you get | Good for |
+|---|---|---|
+| On a server | A site that readers open in a browser and search <!-- ^[smartdocs-web/code-01,smartdocs-web/code-search-enablement] --> | Publishing |
+| On your computer, as **SmartDocs Desktop** | The same menu, pages and search over your own folders, in a window of its own; nothing is uploaded <!-- ^[smartdocs-web/code-desktop-window,smartdocs-web/code-desktop-target-folder] --> | Writing and maintaining |
+
+The picture shows SmartDocs Desktop on a sample folder: the menu follows the folder (1), and the article comes from a Markdown file in it (2). The **All files** badge (3) means that access rules aren't being applied. <!-- ^[smartdocs-web-client/code-desktop-signin] -->
+
+![SmartDocs Desktop in its own window, showing a local folder](./02.00-getting-started/images/sl-desktop-window.png)
+
+*The [Desktop viewer](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Desktop/DesktopViewer.cs) on a local folder (as of 30/12/2026).*
+
+[Open local folders with SmartDocs Desktop](02.00-getting-started/06-open-local-folders.md) starts from the download.
+
+## 🧰 What else you can do
+
+These come with every site.
 
 | You can | How SmartDocs does it | Read more |
 |---|---|---|
 | Browse and read | A menu that mirrors the folders, and a contents list for each article <!-- ^[smartdocs-web/code-23,smartdocs-web-client/code-15] --> | [Reading a document](04.00-use-cases/01-reading-a-document.md) |
 | Search passages | Finds the section that mentions something, not only the page <!-- ^[smartdocs-web-client/code-search-results] --> | [Searching content](04.00-use-cases/06-searching-content.md) |
-| See changes live | An open page updates when its content changes <!-- ^[smartdocs-web-client/code-article-live-refresh] --> | [Seeing changes as they happen](04.00-use-cases/08-seeing-live-changes.md) |
-| Combine several sources | Each *space* is its own set of content, from a folder or Azure Blob Storage <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-web/code-08,smartdocs-web/code-09] --> | [Create a documentation space](02.00-getting-started/04-create-a-documentation-space.md) |
 | Restrict who reads | Sign-in with Microsoft Entra, and an access policy for each space <!-- ^[smartdocs-web/configuration-28,smartdocs-web/code-47] --> | [Controlling who reads content](04.00-use-cases/07-controlling-access.md) |
-| Read local folders | SmartDocs Desktop, on Windows <!-- ^[smartdocs-web/code-desktop-target-folder,desktop-installer/code-scope-platform] --> | [Reading local folders on the desktop](04.00-use-cases/09-reading-local-folders.md) |
 
 **Publish only what you trust.** SmartDocs trusts the content it publishes, so give publishing rights only to people you trust. <!-- ^[smartdocs-web-shared/code-html-unsanitized] -->
 
 ## ⚙️ How it works
 
-You put files in a folder or in Blob storage. The host reads them when a reader asks, builds the menu level by level and renders the article; the browser shows it. <!-- ^[smartdocs-web/code-08,smartdocs-web/code-23,smartdocs-web/code-render-on-demand] --> The [system architecture](03.00-architecture/01-system-architecture.md) page explains each step.
+Your files stay the source. The host reads them when a reader asks, builds the menu level by level and renders the article; the browser shows it. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-08,smartdocs-web/code-23,smartdocs-web/code-render-on-demand] --> The [system architecture](03.00-architecture/01-system-architecture.md) page explains each step.
 
 ```mermaid
 flowchart TB
-    Author["<i class='bi bi-person'></i> Author"]
-    Files[("<i class='bi bi-folder2-open'></i> Folder or Blob storage")]
-    Host["<i class='bi bi-server'></i> SmartDocs host"]
-    Browser["<i class='bi bi-browser-edge'></i> Reader's browser"]
+    Blob[("<i class='bi bi-cloud'></i> Azure storage accounts")]
+    Folder[("<i class='bi bi-folder2-open'></i> File system folders")]
+    Server["<i class='bi bi-server'></i> SmartDocs on a server"]
+    Desktop["<i class='bi bi-window'></i> SmartDocs Desktop"]
+    Readers["<i class='bi bi-browser-edge'></i> Readers"]
+    You["<i class='bi bi-person'></i> You, while you write"]
 
-    Author -->|"saves or publishes Markdown"| Files
-    Files -->|"read on demand"| Host
-    Host <-->|"pages, searches and change notices"| Browser
+    Blob -->|"read on demand"| Server
+    Folder -->|"read on demand"| Server
+    Folder -->|"read on demand"| Desktop
+    Server -->|"a searchable site"| Readers
+    Desktop -->|"a local window"| You
 ```
 
-*Files stay the source; the host turns them into pages when a browser asks.*
+*Two kinds of source and one host, which runs on a server or on your computer.*
 
 The product is made of these parts.
 
@@ -141,6 +197,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/data.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web/configuration.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web-client/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-web-shared/code.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-content/data.md", observed: "2026-12-30"}

@@ -43,13 +43,14 @@ This page shows how a change in the SmartDocs repository reaches readers and use
 
 ## 🎯 Delivery overview
 
-Four activities are easy to confuse, and each one changes something different. The table keeps them apart.
+Five activities are easy to confuse, and each one changes something different. The table keeps them apart.
 
 | Activity | What starts it | What it changes | Start here |
 |---|---|---|---|
 | Writing the documentation | You, with the repository's prompts and agents <!-- ^[code-documentation-routes,code-checks-outside-ci] --> | Markdown pages in the repository <!-- ^[code-documentation-agents] --> | [Maintain the documentation](09-maintain-the-documentation.md) |
 | Publishing content | A matching push to `main`, or a manual run <!-- ^[devops-20] --> | Files in one space's content container; the application isn't redeployed <!-- ^[devops-publication-kinds] --> | [Publish content pipeline](04-publish-content-pipeline.md) |
 | Deploying the application | A matching push to `main`, or a manual run <!-- ^[devops-07] --> | Code and one environment's settings on one App Service <!-- ^[devops-publication-kinds] --> | [Build and deploy pipeline](01-build-and-deploy-pipeline.md) |
+| Deploying a site by hand | You, with the deployment script on your computer <!-- ^[devops-deploy-script] --> | Code, settings and the content of your folders on one App Service <!-- ^[devops-deploy-script-content] --> | [Steps to deploy manually](../02.00-getting-started/05-host-and-publish.md#steps-to-deploy-manually) |
 | Releasing SmartDocs Desktop or packages | A `desktop-v*` tag releases the viewer; packages have no publishing workflow <!-- ^[devops-desktop-triggers,devops-no-package-publication] --> | A GitHub Release with a setup file <!-- ^[devops-release-assets] --> | [Desktop build and release](06-desktop-build-and-release.md) |
 
 The workflows deliver code to an app service that already exists. <!-- ^[devops-17] --> [Infrastructure](../05.00-infrastructure/index.md) says what you need before the first delivery.

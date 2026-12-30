@@ -101,6 +101,7 @@ flowchart TB
 
 | Situation | What happens |
 |---|---|
+| You deploy a site of your own, without these workflows | One script on your computer builds the application, adds your content and checks the site; see [Steps to deploy manually](../02.00-getting-started/05-host-and-publish.md#steps-to-deploy-manually). <!-- ^[smartdocs-web/devops-deploy-script,smartdocs-web/devops-deploy-script-content] --> |
 | A check before configuration fails | Every later step is skipped, so the running application is not replaced. <!-- ^[smartdocs-web/devops-deploy-gate-order] --> |
 | A space's content fails publication verification | The run stops before the web application is configured or deployed. <!-- ^[smartdocs-web/devops-publication-verification-gate] --> |
 | Configuration fails partway | The site can be left partly reconfigured. <!-- ^[smartdocs-web/devops-deploy-gate-order] --> |

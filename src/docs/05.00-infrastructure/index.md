@@ -88,7 +88,9 @@ Some choices add requirements of their own.
 | Search over folder content | A file watcher on the folder, or a declaration that the folder never changes <!-- ^[code-search-filesystem-freshness] --> |
 | A cache shared between hosts | Redis, and Azure Service Bus for cache messages between instances; both are optional settings <!-- ^[code-cache-registration] --> |
 
-A role provider runs inside the host, so it doesn't add a server to your plan. <!-- ^[code-106] --> Its nonsecret environment values can use your private settings file. <!-- ^[configuration-04,configuration-42] --> For the setup order, follow [Host a site and publish to it](../02.00-getting-started/05-host-and-publish.md).
+A role provider runs inside the host, so it doesn't add a server to your plan. <!-- ^[code-106] --> Its nonsecret environment values can use your private settings file. <!-- ^[configuration-04,configuration-42] -->
+
+The smallest hosted site is one Windows App Service. The deployment script puts your folder on it together with the application, so you need no storage account. <!-- ^[devops-deploy-script,devops-deploy-script-content] --> [Host a site and publish to it](../02.00-getting-started/05-host-and-publish.md) shows this first, then the setup with a storage account and GitHub.
 
 ## 🧪 Two reference environments
 

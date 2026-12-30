@@ -22,6 +22,7 @@ verification_stamp:
     - {dossier: "_evidence/smartdocs-web/configuration.md", observed: "2026-12-30"}
     - {dossier: "_evidence/smartdocs-content/security.md", observed: "2026-12-30"}
     - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/environment.md", observed: "2026-12-30"}
   gates: "pass"
   open_gaps: 0
 -->
@@ -47,6 +48,13 @@ Read this page when a menu entry has a label, position or icon you didn't expect
 Pure functions in a Razor Class Library referenced by both the host and the client, <!-- ^[smartdocs-web-shared/code-01] --> which declares no server-only dependency <!-- ^[smartdocs-web-shared/code-02] --> — so the server's tree and the browser's tree are labelled and ordered by the same code.
 
 ## 📋 Members
+
+This is how the rules work together. In the picture, the number in front of a folder name sets its position and isn't shown (1, 2). A folder with a single article appears as that article (3). A folder that starts with `_`, or that only holds pictures, is left out (4). <!-- ^[smartdocs-web/environment-menu-samples] -->
+
+![A folder tree in an editor, beside the menu that SmartDocs builds from it](./images/sl-menu-from-folders.png)
+<!-- capture: slot=sl-menu-from-folders; asset=images/sl-menu-from-folders.png; date=2026-12-30 -->
+
+*A sample folder and the menu that the [navigation builder](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Navigation/DynamicNavBuilder.cs) makes of it (as of 30/12/2026).*
 
 ### Labels
 

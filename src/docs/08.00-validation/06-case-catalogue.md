@@ -121,7 +121,7 @@ For every sequence, the expected check is the case's **Expected** cell. Record t
 - its own GitHub environments and secrets
 - a self-hosted runner <!-- ^[smartdocs-web/devops-04] -->
 
-[Host a site and publish to it](../02.00-getting-started/05-host-and-publish.md) gives the setup. **Don't start a case until the workflow's log shows your own space as the destination, or until you've checked the address in both files.**
+[Steps to deploy with CI/CD](../02.00-getting-started/05-host-and-publish.md#steps-to-deploy-with-cicd) gives the setup. **Don't start a case until the workflow's log shows your own space as the destination, or until you've checked the address in both files.**
 
 Commit each test change to the copy's `main`. The publish and build workflows take the tip of `main`, so a commit on a side branch would publish `main` without your change. <!-- ^[smartdocs-web/devops-checkout-builds-main-tip] --> These sequences write to storage or the site, so get authorization first. **Cleanup:** restore the content, settings or deployment you changed.
 
