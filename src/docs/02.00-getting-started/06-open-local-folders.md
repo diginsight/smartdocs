@@ -39,8 +39,12 @@ You don't need administrator rights or a separate .NET installation. <!-- ^[desk
 ## ▶️ Steps
 
 1. **Download the installer.** From [GitHub Releases](https://github.com/diginsight/smartdocs/releases), download `SmartDocs-Desktop-<version>-win-x64-Setup.exe`. <!-- ^[desktop-installer/devops-release-assets] -->
+![alt text](images/00-download-the-installer.png)
+*Download the installer*
 
 2. **Run it.** The installer is signed with a self-signed certificate, so expect an unknown-publisher warning. <!-- ^[desktop-installer/code-signature-limits] --> Continue only if you trust where the file came from. The [installer guide](https://github.com/diginsight/smartdocs/blob/main/devops/client/README.md) explains how to check the signature. Setup installs for your account only, into `%LOCALAPPDATA%\Programs\SmartDocs Desktop`, and adds no shortcut. <!-- ^[desktop-installer/configuration-setup-directives] -->
+![alt text](images/01-run-the-installer.png)
+*Run the installer*
 
 3. **Open a folder.** In File Explorer, right-click the folder, select **Show more options**, then **Open in SmartDocs**. <!-- ^[desktop-installer/code-context-menu] --> A window opens with the folder's menu and page. You can also start the viewer from its installation folder:
 
