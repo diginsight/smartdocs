@@ -19,7 +19,7 @@ The original snapshot finding retains its identifier. The new findings are indep
 |---|---|---|---|---|---|---|---|
 | 1 | `SIG-2-standalone-brief` | artifact-defect | high | bounded | `diginsight/smartdocs` planning checks | None found | pending |
 | 2 | `desktop-snapshot-isolation` | investigation-lead | medium | bounded | `diginsight/smartdocs` | None found | pending |
-| 3 | `SIG-3-desktop-icons` | investigation-lead | medium | bounded | `diginsight/smartdocs` desktop assets | None found | pending |
+| 3 | `SIG-3-desktop-icons` | investigation-lead | medium | bounded | `diginsight/smartdocs` desktop assets | Commit `dd71017` | closed: icon font bundled |
 
 ### `SIG-2-standalone-brief` — standalone preflight requests a processing brief
 
@@ -45,6 +45,7 @@ The original snapshot finding retains its identifier. The new findings are indep
 - **Goal and scope:** Establish whether desktop icons need a local source or whether the desktop shell can omit the external request. Keep hosted behavior and desktop content restrictions intact.
 - **Why it matters:** On December 28, the visible desktop Edge console rejected the [Bootstrap Icons stylesheet](../../../../Diginsight.SmartDocs.Web/Components/App.razor#L17) under the [desktop style policy](../../../../Diginsight.SmartDocs.Web/Desktop/DesktopViewer.cs#L267). The rejection recurred on the error page. The run didn't establish that a particular icon was missing.
 - **Actionability strategy:** Compare icon-dependent controls in the reader and standalone pages offline. An acceptable outcome keeps the controls understandable without broadening desktop network access.
+- **State:** closed on 2026-12-29. Icons were missing. Commit `dd71017` serves the icon font from the application and leaves the desktop policy unchanged.
 
 ## 📚 References
 
@@ -58,5 +59,5 @@ validations:
 article_metadata:
   filename: "03-signals.md"
   created: "2026-12-27"
-  last_updated: "2026-12-28"
+  last_updated: "2026-12-29"
 -->
