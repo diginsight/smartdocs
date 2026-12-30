@@ -2,65 +2,53 @@
 title: "Appendix"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "Supporting material: vocabulary, and how this documentation was produced."
+description: "Look up terms, retired formats, dependencies, the sample component and documentation conventions."
 source_sets:
   - domain-model
 ---
 
-<!--
-verification_stamp:
-  generated: "2026-08-18"
-  verified: "2026-08-18"
-  gate_outcome: "pass-with-gaps"
-  evidence:
-    - dossier: "_evidence/_discovery.md"
-      observed: "2026-08-18"
-  open_gaps: 1
--->
-
 # Appendix
+
+Come here to look something up: a term, how to convert an old metadata file, which packages SmartDocs uses, or how to read these documents.
 
 ## 🎯 Introduction
 
-The vocabulary this documentation uses, and how the documentation itself was produced.
+The Appendix holds short supporting records. The chapters before it explain how SmartDocs behaves.
 
 ## 🗺️ Pages in this section
 
 | Page | Covers |
 |---|---|
-| [Glossary](01-glossary.md) | Terms as this repository uses them, plus the naming conventions applied throughout |
-| [Converting retired metadata formats](02-legacy-metadata-conversion.md) | Recognize legacy navigation, access and repository carriers and convert them to the current schema |
+| [Glossary](01-glossary.md) | Terms and codes as this repository uses them <!-- ^[_discovery:component-registry] --> |
+| [Converting retired metadata formats](02-legacy-metadata-conversion.md) | Turning old navigation, access and repository files into the current format <!-- ^[smartdocs-content/data-retired-metadata-forms] --> |
+| [Third-party dependencies](03-dependencies.md) | Packages, versions, purposes and copied browser libraries <!-- ^[smartdocs-web/code-deps-web-packages] --> |
+| [Sample role provider](04-sample-role-provider.md) | The one Peripheral component, an example role provider <!-- ^[_discovery:component-registry] --> |
+| [Documentation conventions and public references](05-conventions-and-references.md) | How pages are named, illustrated and kept truthful, and public links <!-- ^[smartdocs-content/data-content-folder-conventions] --> |
 
-## 🧪 How this documentation was produced
+## 🧾 Records not kept here
 
-Every page here was derived from the repository's own source, configuration and workflow definitions. Nothing was carried over from prior knowledge of similar systems.
+Some kinds of record have no page of their own, as reviewed on 30 December 2026.
 
-| Property | Value |
+| Record | State on 30 December 2026 |
 |---|---|
-| Mode | Create — the first full pass ^[discovery] |
-| Layout | Multi-component: three .NET projects, a content set, and four artifact families ^[discovery] |
-| Revision observed | `8eb2c653931eddfd88800845e81490be24fd2cc3` on `main`, observed 2026-08-18 ^[discovery] |
-| Sources available | Source ✅ · Running application ✅ (access-gated) · CI portal ✅ · Cloud portal ⚠️ · API explorer ❌ · Database ❌ ^[discovery] |
-| Evidence | One dossier per investigated area per component, under `src/docs/_evidence/`, all declared unpublished ^[discovery] |
-| Classification | Public repository with a private peer; anything naming a deployed resource lives in the peer ^[discovery] |
-
-Every assertion on every page carries an anchor back to a numbered evidence record. Every statement that could not be established is marked as a gap rather than left to inference.
-
-## 🔎 Reading the markers
-
-| Marker | Meaning |
-|---|---|
-| `^[code-nn]`, `^[configuration-nn]`, `^[devops-nn]`, `^[security-nn]`, `^[environment-nn]`, `^[data-nn]` | Traceable to a numbered record in the evidence dossier for that area |
-| `^[{component}/{area}-nn]` | The same, qualified by component where a page draws on more than one dossier of the same area |
-| `^[discovery]` | Traceable to the discovery record for the run — the component registry, stack profile and capability matrix |
-| `^[gap]` | Inside a **Not established** block — something that could not be determined from the sources available |
-
-## 🕳️ Open questions
-
-> **Not established**: no page in this set has been verified against a running instance of the application. Live observation of either deployed host was sought and blocked — hostnames are not declared in this repository and are masked in workflow logs. ^[gap]
+| Published decisions | No architecture decision records or owner design documents declaring decisions were found in the sources reviewed; working notes under the work-item folder don't count. <!-- ^[_discovery:component-registry] --> |
+| Migration from a predecessor product | No predecessor is declared for the documented components in the component registry. The conversion page above covers file formats only. <!-- ^[_discovery:component-registry] --> |
+| Superseded material | There is no separate register. The retired metadata formats and their replacements are listed in the conversion page above. <!-- ^[smartdocs-content/data-retired-metadata-forms] --> |
 
 ## 🔗 Related
 
-- [Diginsight SmartDocs](../index.md) — the entry point to this documentation
-- [Other Components](../07.00-other-components/index.md) — the artifact families that produced it
-- [Glossary](01-glossary.md) — the vocabulary used across these pages
+- [Diginsight SmartDocs](../index.md): the entry point to this documentation
+- [Maintain the documentation](../10.00-devops/09-maintain-the-documentation.md): how these pages are kept current
+
+<!--
+verification_stamp:
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.40-doc-chapter-overview@2.4.1"
+  evidence:
+    - {dossier: "_evidence/_discovery.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-content/data.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
+-->

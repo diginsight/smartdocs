@@ -1,0 +1,14 @@
+{
+  "src/docs/03.00-architecture/01-system-architecture.md": "bf8d57f97ff20ecd6fe6f339c7d28b37f742f5c02f32832321ce937ad23c7e58",
+  "src/docs/03.00-architecture/02-host-application.md": "3f409430e5e44abde9b17e9d858347c14b054fe41cfd45f5fb787d44567697fd",
+  "src/docs/03.00-architecture/03-browser-client.md": "a0284acfdb0c4b4df1274bdea2afe8d9060e22ec9d784a11c97e0fce4d26682c",
+  "src/docs/03.00-architecture/04-shared-library.md": "11501910ecb06b9a054a025881425d14213a5c40f0affd2316dcfddf790d1191",
+  "src/docs/03.00-architecture/05-caching-and-invalidation.md": "7983d1cb4161e754104f9532c511663bc383cb7deab242b55ad2edb104d780ce",
+  "src/docs/03.00-architecture/06-rendering.md": "ca7f0dbfdc30090b192a26e9a59684bce9711da0838bfea0bbdabb808bef6103",
+  "src/docs/03.00-architecture/07-search.md": "0740fb40a86bc3498cb988fb36fc709b0cb5fbe0a34cfc11d8851f44777acfa3",
+  "src/docs/03.00-architecture/08-authentication-and-access.md": "ba760e44a4d3bb7241c281c585393b1c08fb442a37a6b1bda4f611d63422a0b7",
+  "src/docs/03.00-architecture/09-desktop-viewer.md": "19dc00d805ba0977222ca7e15f8d1a94a4b7993ff156ee28e9f73353e0034ff5",
+  "src/docs/03.00-architecture/10-sources-and-storage.md": "c87a67a77975215f74c8d8c9e8385e9b934e44935421e25f6093c9959fe3b330",
+  "src/docs/03.00-architecture/images/sl-mermaid-render.png": "2f88111351b565c4b389c16b9634f804653ba5b415c32ee2e873a3fa8641721d",
+  "src/docs/03.00-architecture/index.md": "630a0db849bdc64f9456f3150e848f77b1904b804fbaf9af66412c789b1eb20d"
+}

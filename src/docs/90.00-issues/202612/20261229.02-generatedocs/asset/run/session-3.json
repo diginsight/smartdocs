@@ -1,0 +1,23 @@
+{
+  "src/docs/_evidence/desktop-installer/code.md": "be6fcf91556ea080486554c2d807520f576af690e638ffd1c3e831e6237996ed",
+  "src/docs/_evidence/desktop-installer/configuration.md": "f1960a5fb06ef86ed998fb4ccef01c872f0ce32b40d4d30f143ac1417f5a9359",
+  "src/docs/_evidence/desktop-installer/security.md": "b08e1c9ea098651ab12ab6732c0f5315e9c0f22a57471ac28f062de16e24b0d7",
+  "src/docs/_evidence/metadata-checks/code.md": "56879aabb8d1b925ddffb27f93e4cc9898f2195704e153c5369363811c54c973",
+  "src/docs/_evidence/metadata-checks/devops.md": "b8fac9ea7711b229c2537eff0db7c4b610527c4622758ee3097b5ca48840b696",
+  "src/docs/_evidence/prerender-tool/code.md": "9444e41e7b5966e538abc73bc459b27aabe2d1fabc236587d7aa507a99c8e90e",
+  "src/docs/_evidence/prerender-tool/devops.md": "aacbe870d6a0b21e1447e411ab99f97aecb53c3a549774b6dbbaea9c78d42717",
+  "src/docs/_evidence/sample-role-provider/code.md": "7821a4bde7aca4e8e00bd594379f3f76515e7071b85d328c0144a4a63a02622e",
+  "src/docs/_evidence/sample-role-provider/security.md": "d8e41fc832a1bf5a4a3985c81355cecb6ac138c4f262d39c1af8f0f9b512e1b4",
+  "src/docs/_evidence/smartdocs-content/configuration.md": "c3c48ca25dfd1069ec6e86a56521556fb3adfa72f4da1eb95768553912a4ac9b",
+  "src/docs/_evidence/smartdocs-content/data.md": "68ef42c624bab03fc035906fcc0791b9412113d1e47db6ead4cbbc43f8dec256",
+  "src/docs/_evidence/smartdocs-content/devops.md": "7b44524e05075de9383f78826209ad45673553649a9deaf043a078cf16d742a0",
+  "src/docs/_evidence/smartdocs-content/security.md": "0f3424ccdedba91342b44df1f12b71b5a031df0c58da37cd69eabb52072da15a",
+  "src/docs/_evidence/smartdocs-web-client/code.md": "71fdd570a19e53016693ce10b15ecfe29accd89a4b2521e560e5ba1c2b69ba39",
+  "src/docs/_evidence/smartdocs-web-client/configuration.md": "e3baafb6de8e06a3d3b0e14c04ea35e381df8fd14e791ae41f25f15a1cbb9280",
+  "src/docs/_evidence/smartdocs-web-client/data.md": "9ef03c04de66254eea5bbf6ab31c86321e65dc5a95a076e0e813ddaed17faab8",
+  "src/docs/_evidence/smartdocs-web-client/security.md": "336f5c5a7b34af3a6e07cd4c3b2dd8a07b6ef42c3852a5b8ede077ef8325fcc2",
+  "src/docs/_evidence/smartdocs-web-shared/code.md": "23b1d86a1226e8eaffd0fa91ec99eb0ce4534f3986b8b2ebb5e4ead33f36f68a",
+  "src/docs/_evidence/smartdocs-web-shared/configuration.md": "d70624c6ce8a0c504c2218dfeb15159719764cef1e488b829357b28e0ef0bd62",
+  "src/docs/_evidence/smartdocs-web-shared/data.md": "68629a4a6e5b30ac59af96d24fe9ff89f609cf08945442bc6117779668021383",
+  "src/docs/_evidence/smartdocs-web-shared/security.md": "f64a591e93df446d15f52c4dc89707c47f0aeb47dcd19feef8775dd4253ece3c"
+}

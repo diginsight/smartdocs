@@ -13,98 +13,145 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-10-28"
-  verified: "2026-10-28"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  traceability_migrated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.20-doc-architecture-page@1.7.1"
   evidence:
     - dossier: "_evidence/smartdocs-web-client/code.md"
-      observed: "2026-10-28"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web-client/configuration.md"
       observed: "2026-08-18"
+    - dossier: "_evidence/smartdocs-web/code.md"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/devops.md"
       observed: "2026-08-18"
-  open_gaps: 2
+    - dossier: "_evidence/smartdocs-web-shared/code.md"
+      observed: "2026-12-30"
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # The browser client — Diginsight.SmartDocs.Web.Client
 
+The browser client is what runs on your device when you read a SmartDocs site. This page shows how it's put together, what it does itself and what it always asks the host for. <!-- ^[smartdocs-web-client/code-01] -->
+
 ## 📚 Table of contents
 
-- [🎯 Purpose and context](#-purpose-and-context)
-- [🧱 Structure](#-structure)
-- [🔀 Key flows](#-key-flows)
-- [🔗 Dependencies](#-dependencies)
-- [🧭 Design decisions](#-design-decisions)
-- [🏗️ Physical placement](#-physical-placement)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Purpose and context](#purpose-and-context)
+- [🧱 Structure](#structure)
+- [🔀 Key flows](#key-flows)
+- [🔗 Dependencies](#dependencies)
+- [🧭 Design decisions](#design-decisions)
+- [🏗️ Physical placement](#physical-placement)
+- [🔗 Related](#related)
+
 ## 🎯 Purpose and context
 
-The client is the same application, running in a different place. It is not deployed on its own: it ships inside the host's published output, and its routes become reachable only because the host adds its assembly to the router. ^[code-10]
+The client shows the menus and the article, moves between pages without reloading and lets you search. It ships inside the host's published output, and the host adds its pages to its own routes. <!-- ^[smartdocs-web-client/code-01,smartdocs-web-client/code-15,smartdocs-web-client/code-10,smartdocs-web-client/code-search-dialog] -->
 
-The client implements shared content and navigation abstractions over HTTP. ^[code-03,code-06] For pages, `HttpContentSource` also implements `IRenderedPageResolver` and requests server-rendered page responses; the browser doesn't independently decide which protected file to render. ^[code-04]
+The first view arrives already rendered by the host, together with the data behind it. The client restores that data and takes over, then asks the host for whatever comes next. <!-- ^[smartdocs-web-client/code-startup-prerender,smartdocs-web-client/code-startup-restore] -->
+
+```mermaid
+flowchart TB
+    Start["<i class='bi bi-gear'></i> Startup data from the host"]
+    Layout["<i class='bi bi-browser-edge'></i> Screen layout"]
+    Pages["<i class='bi bi-filetype-md'></i> Page fetcher"]
+    Menus["<i class='bi bi-folder2-open'></i> Menu provider"]
+    Live["<i class='bi bi-broadcast'></i> Live updates"]
+    Search["<i class='bi bi-search'></i> Search overlay"]
+    Host["<i class='bi bi-server'></i> SmartDocs host"]
+
+    Start -->|"fills the first view"| Layout
+    Layout -->|"opens an article"| Pages
+    Layout -->|"expands a folder"| Menus
+    Layout -->|"listens"| Live
+    Layout -->|"opens search"| Search
+    Pages -->|"asks for pages"| Host
+    Menus -->|"asks for levels"| Host
+    Live -->|"holds a connection"| Host
+    Search -->|"asks for results or an index"| Host
+```
+
+*How the browser application is put together.*
 
 ## 🧱 Structure
 
-| Part | Responsibility | Established by |
-|---|---|---|
-| `Program.cs` | Client composition root | ^[code-02,code-05] |
-| `Routes.razor` | Router configuration | ^[code-08] |
-| `HttpContentSource` | `IContentSource` over the host's raw-content endpoint | ^[code-03,code-11] |
-| `HttpNavProvider` | `INavProvider` over the navigation endpoints | ^[code-06,code-12] |
-| `NavHubClient` | SignalR connection to the navigation hub | ^[code-13,code-14] |
-| `Layout/` | `MainLayout`, `DynNav`, `DynNavNode`, `NotificationPanel`, `AboutMenu` | ^[code-15] |
-| `Marker.cs` | The type the host uses to locate this assembly | ^[code-10] |
+| Part | Responsibility |
+|---|---|
+| `Program.cs` | Registers services and restores the startup data <!-- ^[smartdocs-web-client/code-05,smartdocs-web-client/code-startup-restore] --> |
+| `Routes.razor` and `ContentPage` | Send every address to the content page <!-- ^[smartdocs-web-client/code-08,smartdocs-web-client/code-09] --> |
+| `HttpContentSource` | Gets rendered pages and raw content from the host <!-- ^[smartdocs-web-client/code-04,smartdocs-web-client/code-11] --> |
+| `HttpNavProvider` | Gets menu levels and keeps them in memory <!-- ^[smartdocs-web-client/code-06,smartdocs-web-client/code-12] --> |
+| `NavHubClient` | Receives live updates <!-- ^[smartdocs-web-client/code-13,smartdocs-web-client/code-hub-events] --> |
+| `Layout/` | Top bar, menus, contents pane, search overlay and footer <!-- ^[smartdocs-web-client/code-15] --> |
+| `Marker.cs` | Lets the host locate this assembly <!-- ^[smartdocs-web-client/code-10] --> |
 
-The shell includes the space switcher, account menu, navigation, page body, table of contents, and footer. ^[code-15]
+The screen has a top bar with the brand, space switcher, **Search**, sign-in and theme controls; a row of section tabs; the menu sidebar; the article; a contents pane; and a footer with totals, article title and word count. <!-- ^[smartdocs-web-client/code-15] -->
 
 ## 🔀 Key flows
 
+### What the browser does and what the host decides
+
+| The browser does this itself | It always asks the host for this |
+|---|---|
+| Theme choice and pane widths <!-- ^[smartdocs-web-client/code-theme,smartdocs-web-client/code-local-state] --> | Which spaces, menu entries and pages this reader may see <!-- ^[smartdocs-web-client/code-access-boundary] --> |
+| Expanding and filtering menus it has data for <!-- ^[smartdocs-web-client/code-tree-behaviour,smartdocs-web-client/code-tree-filter] --> | New menu levels and the article index used by the filter <!-- ^[smartdocs-web-client/code-12] --> |
+| Showing a saved article at once on revisit <!-- ^[smartdocs-web-client/code-article-preview] --> | The rendered article, and whether a saved one is still current <!-- ^[smartdocs-web-client/code-article-fetch] --> |
+| Searching one space with a downloaded index, when allowed <!-- ^[smartdocs-web-client/code-search-local] --> | Whether search is offered, the index itself and searches of all spaces <!-- ^[smartdocs-web-client/code-search-server] --> |
+| Drawing Mermaid diagrams <!-- ^[smartdocs-web-client/code-article-enhancement] --> | Sign-in and sign-out <!-- ^[smartdocs-web-client/code-21,smartdocs-web-client/code-22] --> |
+
+The client evaluates no roles or policies. Its sign-in state only changes what's displayed. <!-- ^[smartdocs-web-client/code-access-boundary] -->
+
 ### Reaching the server
 
-A scoped `HttpClient` is registered with its base address set to the host environment's own base address. ^[code-02] The client therefore talks to whatever origin served it, and no server address is embedded in the client at all — the base address is the only environment-derived value it reads. ^[configuration-02,configuration-07]
+The client's HTTP (Hypertext Transfer Protocol) client uses the address that served the application, so no server address is built into it. <!-- ^[smartdocs-web-client/code-02] --> The single content page claims `/` and every other path, so any content address resolves to a page. <!-- ^[smartdocs-web-client/code-09] -->
 
-### Routing
+### Opening an article
 
-The router is pointed at this assembly, given `MainLayout` as the default layout, and told to move focus to the page's `h1` on navigation. ^[code-08] `ContentPage` claims both `/` and a catch-all `/{*path}`, which is what allows an arbitrary content path to resolve to a page. ^[code-09] ^[code-10]
+The client asks `/_page/…` for the rendered article. If access is refused or the service is unavailable, it reloads the whole document so the host can explain. <!-- ^[smartdocs-web-client/code-article-fetch] --> When you return to an article, the saved copy shows at once and is checked after you stay for one second; up to 32 pages or 8 MiB stay in memory. <!-- ^[smartdocs-web-client/code-article-preview,smartdocs-web-shared/code-preview-cache] --> The host can switch these previews off. <!-- ^[smartdocs-web-client/code-article-preview] -->
 
-### Restoring account display
+When you save the file behind the open article and the host reports it, the article updates and keeps your reading position where it can. <!-- ^[smartdocs-web-client/code-article-live-refresh] -->
 
-Startup restores the bootstrap reader and registers `BootstrapAuthenticationStateProvider`. Its principal contains display identity, not reconstructed role grants; the server remains the authorization authority. ^[code-19] `SignInMenu` is absent when sign-in isn't enabled. Otherwise it offers **Sign in** or an account menu, with accessible icon-only presentation at narrow widths. ^[code-20,code-23]
+### Menus and live updates
 
-Sign-in preserves the current path and query through a full-page challenge. Sign-out submits a native antiforgery-protected POST and navigates away from the client session. ^[code-21,code-22]
+Each menu level is requested once and kept until an explicit refresh or a failed request. <!-- ^[smartdocs-web-client/code-06] --> When the browser is idle, the client opens a SignalR connection with automatic reconnect. Updated folder records replace cached ones without a new request; a changed set of visible spaces, a refresh message or a reconnection reloads the page. <!-- ^[smartdocs-web-client/code-13,smartdocs-web-client/code-07,smartdocs-web-client/code-hub-events] --> A failed connection doesn't stop the page from working. <!-- ^[smartdocs-web-client/code-14] -->
 
-### Navigation, lazily
+The sidebar and tabs show only the current space. <!-- ^[smartdocs-web-client/code-space-scope] --> `Filter menu…` matches menu names and paths; it isn't article search. <!-- ^[smartdocs-web-client/code-tree-filter] -->
 
-`HttpNavProvider` keeps a per-prefix cache of in-flight and completed tasks, so a level is fetched at most once per prefix per session. ^[code-06] Its `ApplyAggregates` method takes the counts pushed from the server and folds them into the cached level without issuing an HTTP request. ^[code-07]
+### Searching
 
-`NavHubClient` connects with automatic reconnect. ^[code-13] The connection is best-effort: a failure to connect does not prevent the client rendering, because navigation is also reachable over HTTP. ^[code-14]
+Select **Search** in the top bar. The button is disabled when no space has search, and no keyboard shortcut opens it. <!-- ^[smartdocs-web-client/code-search-shortcut] --> The overlay searches one space or all visible spaces, waits briefly while you type, and lists articles with up to two passages that link to the matching section. <!-- ^[smartdocs-web-client/code-search-dialog,smartdocs-web-client/code-search-results,smartdocs-web/code-search-client-flow] -->
+
+For one space, the host may let the browser download the index and search it locally; otherwise, or if that fails, the host runs the query. <!-- ^[smartdocs-web-client/code-search-local,smartdocs-web-client/code-search-server] --> [Search](07-search.md) follows the whole path.
+
+### Account and appearance
+
+The client shows the signed-in reader's name from the startup data, without rebuilding roles. <!-- ^[smartdocs-web-client/code-19] --> **Sign in** appears only when the site enables it; signing in and out are full-page round trips. <!-- ^[smartdocs-web-client/code-20,smartdocs-web-client/code-21,smartdocs-web-client/code-22] --> On narrow screens the account control keeps its icon and hides its label. <!-- ^[smartdocs-web-client/code-23] --> In SmartDocs Desktop, the top bar shows the desktop sign-in state instead. <!-- ^[smartdocs-web-client/code-desktop-signin] -->
+
+The notification bell opens a panel that currently never receives notifications. <!-- ^[smartdocs-web-client/code-notifications] -->
 
 ## 🔗 Dependencies
 
-The shared library, for the state services and navigation types it registers and consumes. ^[code-05,code-17,code-18] It takes no dependency on the host project — the direction is one way, and the host adds the client's assembly to the Razor component set rather than the reverse. ^[code-10]
+| Depends on | Direction | Protocol or form |
+|---|---|---|
+| [Shared library](04-shared-library.md) | Outbound | Project reference for state and navigation types <!-- ^[smartdocs-web-client/code-05,smartdocs-web-client/code-18] --> |
+| [Host](02-host-application.md) | Outbound requests, inbound live updates | HTTP and SignalR on the same origin <!-- ^[smartdocs-web-client/code-02,smartdocs-web-client/code-13] --> |
 
 ## 🧭 Design decisions
 
-**No settings file of its own.** The client project declares no `appsettings` file. ^[configuration-01] Everything it needs is either derived from the host address or handed to it as component state — branding, for instance, arrives as state rather than as client configuration. ^[configuration-03]
+**No settings file of its own.** The client project declares no `appsettings` file. <!-- ^[smartdocs-web-client/configuration-01] --> Branding, spaces and themes arrive as data from the host. <!-- ^[smartdocs-web-client/configuration-03] -->
 
-**Everything scoped.** Content source, renderer, page loader and the state holders are all registered scoped. ^[configuration-04] In WebAssembly a scope is the lifetime of the application, so this is effectively a singleton — but registering scoped keeps the registrations symmetrical with the server, where the distinction is real.
+**Little is kept on the device.** Only theme choices and two pane widths go to browser storage; saved articles, menu levels and search indexes stay in memory. <!-- ^[smartdocs-web-client/code-local-state] -->
 
-**No credential anywhere.** No secret, key or connection string appears in the client project. ^[configuration-07] Given that everything shipped to a browser is public, this is the only defensible arrangement.
+**The host is the authority.** The client displays what it's given and reacts to refusals. <!-- ^[smartdocs-web-client/code-access-boundary] -->
 
 ## 🏗️ Physical placement
 
-Compiled to WebAssembly ^[code-01] and carried inside the host's published output, under `wwwroot/_framework` ^[devops-11]. The pipeline's Brotli repair step operates directly on that output. ^[devops-11]
-
-## 🕳️ Open questions
-
-> **Not established**: the remaining layout markup beyond the changed shell and sign-in menu wasn't inspected in this scoped refresh. Its complete rendered presentation isn't described here. ^[gap]
-
-> **Not established**: whether the published client is trimmed or ahead-of-time compiled. No trimming or AOT property was found in the project file or in the shared build properties. ^[gap]
+The client is compiled to WebAssembly <!-- ^[smartdocs-web-client/code-01] --> and carried inside the host's published output, under `wwwroot/_framework`, where the deployment workflow's compressed-file repair also acts. <!-- ^[smartdocs-web/devops-11] -->
 
 ## 🔗 Related
 
-- [System architecture](01-system-architecture.md) — the flow this participates in
-- [The shared library](04-shared-library.md) — the abstractions implemented here
-- [The host](02-host-application.md) — the surfaces this client calls
-- [Reference](../06.00-reference/index.md) — the endpoints this client calls
+- Read next: [The shared library](04-shared-library.md), or [Search](07-search.md)
+- Reference: [HTTP and hub endpoints](../06.00-reference/02-http-endpoints.md) and [Navigation hub contract](../06.00-reference/03-navigation-hub-contract.md)
+- Use cases: [Browsing the navigation tree](../04.00-use-cases/02-browsing-the-navigation-tree.md), [Searching content](../04.00-use-cases/06-searching-content.md) and [Seeing changes as they happen](../04.00-use-cases/08-seeing-live-changes.md)

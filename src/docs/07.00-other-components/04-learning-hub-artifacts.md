@@ -2,7 +2,8 @@
 title: "Learning Hub artifacts"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "The smallest family — knowledge about the content site this application serves."
+categories: [repository-documentation, other-components]
+description: "A small set of guidance that declares the learning-hub domain."
 source_sets:
   - invocation-surface
   - artifact-composition
@@ -11,65 +12,52 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-08-18"
-  verified: "2026-08-18"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.30-doc-artifact-family@1.2.5"
   evidence:
-    - dossier: "_evidence/pe-artifacts/code.md"
-      observed: "2026-08-18"
-    - dossier: "_evidence/_discovery.md"
-      observed: "2026-08-18"
-  open_gaps: 2
+    - {dossier: "_evidence/pe-artifacts/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/_discovery.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # Learning Hub artifacts
 
-- **Priority**: 🟡 Tooling ^[discovery]
-- **Grouped by**: declared domain, falling back to containing folder ^[code-05]
-- **Roots**: `.github/`, `.copilot/context/90.00-learning-hub/` ^[code-12]
-- **Members**: 16 — 1 agent, 10 context files, 5 prompts ^[code-12]
+Use this small family when your task concerns Learning Hub conventions. <!-- ^[code-12] --> It has an agent, prompts and context files. <!-- ^[code-12] -->
+
+- **Priority**: 🟡 Tooling <!-- ^[_discovery:component-registry] -->
+- **Grouped by**: declared domain <!-- ^[code-12] -->
+- **Roots**: `.github/`, `.copilot/context/90.00-learning-hub/`, and one context file each in `00.00-core/` and `01.00-writing/` <!-- ^[code-12] -->
+- **Members**: 15 (10 context files, 4 prompts, 1 agent) <!-- ^[code-12] -->
 
 ## 🎯 Purpose
 
-The component registry derives this family's purpose as carrying site-specific conventions for the hosted content. ^[discovery]
-
-**Derived from**: declared domain metadata, with the containing folder used only where no domain is declared. ^[code-05]
+The members declare the `learning-hub` domain. <!-- ^[code-12] --> A fifth prompt, `/update-learning-hub-broken-links`, fixes broken internal links but declares no domain. <!-- ^[code-12,code-19] -->
 
 ## 🧭 Behaviour
 
-Ten of the family's 16 members are context files ^[code-12] — a higher proportion than any other family, whose context shares are 43 of 137, 13 of 56 and 6 of 44. ^[code-09,code-10,code-11]
+Context files carry portable contracts, methods or references and have no callable name. <!-- ^[code-22] -->
 
-A context file is retrieved by semantic search rather than by declared invocation. ^[code-22]
-
-> **Not established**: what these artifacts do when invoked. Every member was read as a declaration; no execution log, run record or produced-output artefact exists in the repository. Context files are retrieved by semantic search ^[code-22], so even their selection leaves no record here. ^[gap]
+This page describes what these files declare, not what happens when they run. <!-- ^[code-12] -->
 
 ## ▶️ Invocation surface
 
-| Type | How it is reached |
+| To | Invoke |
 |---|---|
-| 10 context files ^[code-12] | semantic search — no declared invocation ^[code-22] |
-| 1 agent ^[code-12] | named by the user ^[code-18] |
-| 5 prompts ^[code-12] | slash commands ^[code-19] |
+| Summarize a public conference session catalog <!-- ^[code-12] --> | `/create-or-update-conference-session-content` <!-- ^[code-19] --> |
+| Investigate a question and add the result to Learning Hub <!-- ^[code-12] --> | `/create-or-update-learning-hub-from-observation` <!-- ^[code-19] --> |
+| Repair path names to lowercase, hyphenated form <!-- ^[code-12] --> | `/update-learning-hub-kebab-paths` <!-- ^[code-19] --> |
+| Nothing: this navigation check is deprecated <!-- ^[code-12] --> | `/investigate-quarto-navigation-status` <!-- ^[code-19] --> |
+| Investigate one observation with an agent <!-- ^[code-12] --> | `90.00-learning-hub observation-investigator` <!-- ^[code-18] --> |
 
-The family declares **no instruction files** ^[code-12], so none of its knowledge is loaded automatically by path the way an instruction file's is ^[code-20]. It reaches a session only when search surfaces a context file, or when a user names the agent or a prompt. ^[code-18,code-19,code-22]
+Context files have no callable name; read them from the folders above. <!-- ^[code-22] -->
 
-## 🔗 Composition
+## ⚠️ What can go wrong
 
-One agent, five prompts and ten context files, and nothing else. ^[code-12] It is the smallest of the four families — 16 members against 137, 56 and 44. ^[code-09,code-10,code-11,code-12]
-
-## ⚙️ Bindings
-
-None by glob — the family declares no instruction file. ^[code-12] See the invocation note above.
-
-## 📤 Outputs
-
-Not observable from this repository. See the gap above.
-
-## 🕳️ Open questions
-
-> **Not established**: whether a rule declared only in a context file, with no instruction file binding it by path, is reliably applied. The family declares no instruction file ^[code-12] and context files are reached by semantic search ^[code-22]; whether that retrieval happens on any given turn is not recorded anywhere in the repository. ^[gap]
+The family has no instruction file among its members, so don't expect its conventions to load by file path. <!-- ^[code-12,code-20] --> Name the file you need in your request.
 
 ## 🔗 Related
 
-- [Other Components](index.md) — the other families and the unparented set
-- [Appendix](../11.00-appendix/index.md) — the vocabulary used across this chapter
+- [Other components](index.md)
+- [Article writing artifacts](03-article-writing-artifacts.md)

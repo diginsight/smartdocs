@@ -2,7 +2,8 @@
 title: "Article writing artifacts"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "The family governing how hand-authored articles are written and reviewed."
+categories: [repository-documentation, other-components]
+description: "The guidance you use when you write or review an article."
 source_sets:
   - invocation-surface
   - artifact-composition
@@ -11,70 +12,78 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-08-18"
-  verified: "2026-08-18"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.30-doc-artifact-family@1.2.5"
   evidence:
-    - dossier: "_evidence/pe-artifacts/code.md"
-      observed: "2026-08-18"
-    - dossier: "_evidence/_discovery.md"
-      observed: "2026-08-18"
-  open_gaps: 3
+    - {dossier: "_evidence/pe-artifacts/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/_discovery.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # Article writing artifacts
 
-- **Priority**: 🟡 Tooling ^[discovery]
-- **Grouped by**: declared domain, falling back to containing folder ^[code-05]
-- **Roots**: `.github/`, `.copilot/context/01.00-article-writing/` ^[code-11]
-- **Members**: 44 — 3 agents, 6 context files, 3 instruction files, 7 prompts, 25 templates ^[code-11]
+Use this family and the writing folders beside it when you write or review an article. <!-- ^[code-11] --> This page shows how each kind of artifact is reached.
+
+- **Priority**: 🟡 Tooling <!-- ^[_discovery:component-registry] -->
+- **Grouped by**: declared domain <!-- ^[code-11] -->
+- **Roots**: `.github/` and `.copilot/context/01.00-writing/` <!-- ^[code-11] -->
+- **Members**: 13 (9 context files, 3 instruction files, 1 template) <!-- ^[code-11] -->
 
 ## 🎯 Purpose
 
-The component registry derives this family's purpose as governing article authoring and review. ^[discovery] 25 of its 44 members are templates, more than every other kind combined. ^[code-11]
-
-**Derived from**: declared domain metadata, with the containing folder used only where no domain is declared. ^[code-05]
+The members declare the `article-writing` domain. <!-- ^[code-11] --> The `01.00-writing` folders also hold 3 agents, 7 prompts and 26 templates that declare no domain. <!-- ^[code-11] --> Their folder name differs from the domain name, so they aren't counted as members. <!-- ^[code-11] -->
 
 ## 🧭 Behaviour
 
-The family declares three instruction files ^[code-11]; each declares an `applyTo` glob and is loaded automatically for any file that glob matches ^[code-20].
+The [article creation workflow](https://github.com/diginsight/smartdocs/blob/main/.copilot/context/01.00-writing/workflows/10.10-article-creation-workflow.md) declares these phases in a fixed order. <!-- ^[code-11] -->
 
-The legacy template folders at the `.github/templates/` root were confirmed as sub-groups of this family rather than families of their own. ^[code-08]
+```mermaid
+flowchart TB
+    Plan["<i class='bi bi-person'></i> Plan"] -->|"topic chosen"| Draft["<i class='bi bi-filetype-md'></i> Research and draft"]
+    Draft -->|"then"| Validate["<i class='bi bi-patch-check'></i> Validate"]
+    Validate -->|"then"| Review["<i class='bi bi-person'></i> Review"]
+    Review -->|"then"| Publish["<i class='bi bi-rocket-takeoff'></i> Publish"]
+    Publish -->|"later"| Maintain["<i class='bi bi-clock-history'></i> Maintain"]
+```
 
-One of the four skill-scoped families declared below the main four is `article-review`, holding 4 artifacts. ^[code-13]
+*The declared phases of an article.*
 
-> **Not established**: what these artifacts do when invoked. Each was read as a declaration; no execution log, run record or produced-output artefact tying an invocation to a result exists in the repository. ^[gap]
+Use `/create-article` for research and drafting. <!-- ^[code-11,code-19] --> In the review phase, check links and code examples yourself; for a series, run `/investigate-article-series`. <!-- ^[code-11] -->
+
+To review a published article, run `/investigate-article`. <!-- ^[code-11] --> The [article review workflow](https://github.com/diginsight/smartdocs/blob/main/.copilot/context/01.00-writing/workflows/10.20-review-workflow.md) declares these steps: check status, prioritize, research whether the content is current, run the stale validations, update, validate again and publish. <!-- ^[code-11] -->
+
+This page describes what these files declare, not what happens when they run. <!-- ^[code-11,code-13] -->
 
 ## ▶️ Invocation surface
 
-| Type | How it is reached |
-|---|---|
-| 3 agents ^[code-11] | named by the user ^[code-18] |
-| 7 prompts ^[code-11] | slash commands ^[code-19] |
-| 3 instruction files ^[code-11] | automatically, for any file the `applyTo` glob matches ^[code-20] |
-| 1 skill ^[code-13] | discovered from its description ^[code-21] |
-| 25 templates ^[code-11] | referenced by a consuming prompt, agent or skill ^[code-23] |
-| 6 context files ^[code-11] | retrieved by semantic search ^[code-22] |
+| Artifact | Invoked as | Example |
+|---|---|---|
+| Writing prompts <!-- ^[code-11] --> | slash command, from the file name without its number <!-- ^[code-19] --> | `/create-article`, `/investigate-article` <!-- ^[code-11,code-19] --> |
+| Writing agent <!-- ^[code-11] --> | its declared name <!-- ^[code-18] --> | `01.00-writing documentation-builder` <!-- ^[code-11,code-18] --> |
+| Review skill <!-- ^[code-13] --> | found by its description <!-- ^[code-21] --> | `.github/skills/article-review/SKILL.md` <!-- ^[code-13,code-21] --> |
+
+The skill isn't counted among the family's members. <!-- ^[code-11] -->
 
 ## 🔗 Composition
 
-Ten review-oriented prompts sit **outside** this family in the unparented set: `correlated-topics`, `fact-checking`, `gap-analysis`, `grammar-review`, `logic-analysis`, `publish-ready`, `readability-review`, `series-validation`, `structure-validation` and `understandability-review`. ^[code-17] They declare no domain and sit in no domain folder, so the derivation left them unparented. ^[code-15]
+Prompts, agents and skills use templates to shape their output. <!-- ^[code-23] --> Context files hold methods and references and have no callable name. <!-- ^[code-22] -->
 
 ## ⚙️ Bindings
 
-The family's three instruction files bind by glob, like every instruction file in the repository. ^[code-20]
+The family's three instruction files each declare an `applyTo` pattern. <!-- ^[code-11,code-20] -->
 
 ## 📤 Outputs
 
-Not observable from this repository. See the gap above.
+The templates declare output shapes, not policy. <!-- ^[code-23] -->
 
-## 🕳️ Open questions
+## ⚠️ What can go wrong
 
-> **Not established**: whether the ten unparented review prompts belong to this family. They match its subject by name but declare no domain and sit outside its folders ^[code-15,code-17], so they are recorded as unparented rather than assumed into it. ^[gap]
-
-> **Not established**: what the family's 25 templates and 3 instruction files each cover. The counts are recorded ^[code-11]; the per-artifact subjects were not recorded by the artifact derivation. ^[gap]
+- Searching by the `article-writing` domain alone misses the writing prompts and agents. Look in the `01.00-writing` folders too. <!-- ^[code-11] -->
 
 ## 🔗 Related
 
-- [Other Components](index.md) — the other families and the unparented set
-- [Prompt engineering artifacts](01-prompt-engineering-artifacts.md) — the family that governs how these artifacts are authored
+- [Other components](index.md)
+- [Prompt engineering artifacts](01-prompt-engineering-artifacts.md)
+- [Learning Hub artifacts](04-learning-hub-artifacts.md)

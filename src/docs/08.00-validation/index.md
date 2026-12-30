@@ -2,7 +2,8 @@
 title: "Validation"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "What is checked automatically, and what is not."
+categories: [repository-documentation, validation]
+description: "What checks SmartDocs, when each check runs and which have a recorded result, as of 30 December 2026."
 source_sets:
   - test-surface
   - pipeline-definition
@@ -14,78 +15,177 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-11-17"
-  verified: "2026-11-17"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "30.81-doc-validation-summary@2.0.0"
   evidence:
-    - dossier: "_evidence/smartdocs-web/devops.md"
-      observed: "2026-08-18"
-    - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-11-17"
-    - dossier: "_evidence/smartdocs-web-shared/code.md"
-      observed: "2026-10-28"
-    - dossier: "_evidence/smartdocs-web-client/configuration.md"
-      observed: "2026-08-18"
-  open_gaps: 5
+    - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/metadata-checks/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-content/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web-client/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web-client/configuration.md", observed: "2026-08-18"}
+    - {dossier: "_evidence/desktop-installer/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/pe-artifacts/code.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # Validation
 
+Use this chapter to see what is checked before and after a change reaches readers, what you still have to run yourself and what was last recorded. "A check exists" and "a check passed on a date" are kept apart throughout. <!-- ^[metadata-checks/devops-hand-only-groups,metadata-checks/code-results-suites] -->
+
 ## 📚 Table of contents
 
-- [🎯 Introduction](#-introduction)
-- [🗺️ Pages in this section](#-pages-in-this-section)
-- [🔑 Key points](#-key-points)
-- [🧪 Recorded reader-access validation](#-recorded-reader-access-validation)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
-## 🎯 Introduction
+- [🎯 Snapshot context](#snapshot-context)
+- [🔄 How checking works](#how-checking-works)
+- [🧪 Test projects and categories](#test-projects-and-categories)
+- [📋 Checks and last recorded runs](#checks-and-last-recorded-runs)
+- [🧭 Validation structure](#validation-structure)
+- [📊 Outcomes by category](#outcomes-by-category)
+- [🔎 Coverage gaps](#coverage-gaps)
+- [🗺️ Pages in this section](#pages-in-this-section)
+- [🔗 Related](#related)
 
-What this repository checks automatically, where those checks run, and — at least as importantly — what they leave unchecked.
+## 🎯 Snapshot context
+
+Evidence date: 30 December 2026 · Run: no single run, results come from separate dated runs · Mode: mixed · Environment: local hosts and GitHub workflows · Tested revision: differs by run, and several records name none. <!-- ^[metadata-checks/code-results-suites] -->
+
+Current results: [Recorded results](08-recorded-results.md). No application test was run for this documentation. <!-- ^[metadata-checks/code-results-suites] -->
+
+## 🔄 How checking works
+
+Some checks run by themselves: publication validates content before it writes, deployment verifies publication and then asks the site to answer, and the desktop workflow installs and removes its own setup file. Everything else you run by hand. No workflow runs on pull requests, so run the checks for your change before you push. <!-- ^[smartdocs-web/devops-publish-gate-order,smartdocs-web/devops-deploy-gate-order,desktop-installer/devops-gates-install,metadata-checks/devops-no-pr-gate] -->
+
+```mermaid
+flowchart TB
+    Change["<i class='bi bi-person'></i> Your change"] -->|"first"| Hand["<i class='bi bi-terminal'></i> Checks by hand"]
+    Hand -->|"content"| Publish["<i class='bi bi-patch-check'></i> Publication<br/>checks"]
+    Hand -->|"code"| Deploy["<i class='bi bi-hammer'></i> Build and<br/>deploy gates"]
+    Hand -->|"desktop tag"| Install["<i class='bi bi-box-seam'></i> Installer<br/>checks"]
+    Publish -->|"after upload"| Refresh["<i class='bi bi-broadcast'></i> Cache<br/>refresh"]
+    Deploy -->|"after deploy"| Smoke["<i class='bi bi-patch-check'></i> Smoke check"]
+```
+
+*Which check runs at which point.*
+
+A failed cache refresh now fails the publication run, although the content stays published. A failed smoke check fails the deployment run, although the new build is already live. Check the site after either one. <!-- ^[smartdocs-web/devops-26,smartdocs-web/devops-19] -->
+
+The approach follows these rules:
+
+- **Risks.** The catalogue covers invalid metadata, failed publication and deployment, access to content, search and live refresh. <!-- ^[metadata-checks/code-command-validate,smartdocs-web/devops-26,smartdocs-web/code-route-page-guard] -->
+- **Levels and paths.** Command checks, workflow gates and manual browser sequences, each with happy and unhappy cases where they apply. <!-- ^[metadata-checks/code-command-line,smartdocs-web/devops-publish-gate-order,metadata-checks/code-results-suites] -->
+- **Expected values.** They come from what the code and workflows declare, which shows implemented behaviour and isn't independent proof that it is correct. <!-- ^[smartdocs-web/code-route-content-status] -->
+- **Safety.** `test-blob-recovery` writes only to a local storage emulator. `Smartdocs.Deployed.Experiment.ps1` changes a deployed site, so get authorization first. Leave `Testing:ContentMutationEnabled` off on hosted sites. <!-- ^[metadata-checks/code-group-blob-recovery,smartdocs-web/devops-measure-deployed,smartdocs-web/code-17] -->
+
+## 🧪 Test projects and categories
+
+The checks are a console project, script files, workflow steps and written manual sequences, not a unit-test suite that a workflow runs. <!-- ^[metadata-checks/devops-build-shape,smartdocs-web/devops-no-test-gate] -->
+
+| Where (example) | Category | How it runs |
+|---|---|---|
+| `eng/metadata-checks/` (`test-navigation`) | Integration checks, a console project | By hand; two commands also run in publication <!-- ^[metadata-checks/devops-hand-only-groups,metadata-checks/devops-ci-validate-tree,metadata-checks/devops-ci-describe-space] --> |
+| `eng/search-client-checks/` (`search-worker.test.mjs`) | Browser script checks | By hand <!-- ^[smartdocs-web-client/code-check-sources] --> |
+| `eng/sync/Sync-Downstream.Tests.ps1` (the sync script) | Script tests | By hand <!-- ^[smartdocs-web/devops-no-test-gate] --> |
+| `scripts/docs/`, `scripts/pe/fixtures/` (`test_*.py`) | Documentation and tooling tests | By hand <!-- ^[pe-artifacts/code-tooling-tests,smartdocs-web/devops-no-test-gate] --> |
+| Workflow steps (smoke check) | Publication and deployment gates | On push or manual start <!-- ^[smartdocs-web/devops-20,smartdocs-web/devops-27] --> |
+| Desktop workflow (silent install) | Installer checks | On a desktop tag or manual start <!-- ^[smartdocs-web/devops-desktop-triggers,desktop-installer/devops-gates-install] --> |
+| Validation records (live saves) | Manual browser sequences | By a person, recorded with a date <!-- ^[metadata-checks/code-results-suites] --> |
+
+Every project under `src` compiles against the same build settings, which treat nullable warnings as errors, so the build itself stops that kind of mistake. <!-- ^[smartdocs-web-client/configuration-05] -->
+
+## 📋 Checks and last recorded runs
+
+The first table lists the checks that run inside workflows.
+
+| Check | What it proves | Last recorded run |
+|---|---|---|
+| Destination and staged content | The publication target is complete and there is Markdown to publish. <!-- ^[smartdocs-web/devops-22,smartdocs-web/devops-23] --> | 30 December 2026, run `52722291389` <!-- ^[smartdocs-web/devops-run-publish-20261230] --> |
+| Metadata validation (`validate-tree`) | The staged `metadata.yml` files are valid; article front matter isn't read. <!-- ^[metadata-checks/devops-ci-validate-tree,metadata-checks/code-command-validate] --> | 30 December 2026 <!-- ^[metadata-checks/devops-observed-ci-validation] --> |
+| Cache refresh | The site answers with a new version, or the run fails. <!-- ^[smartdocs-web/devops-26] --> | 30 December 2026, second attempt <!-- ^[smartdocs-web/devops-run-publish-20261230] --> |
+| Publication verification before deployment | Each Blob-served space has a valid publication marker; on `main` as of 30 December 2026 a missing one is written when the stored content validates. <!-- ^[smartdocs-web/devops-publication-verification-gate] --> | 29 December 2026, run `52622360905` <!-- ^[smartdocs-web/devops-run-deploy-20261229] --> |
+| Smoke check | The site root answers Hypertext Transfer Protocol (HTTP) 200. <!-- ^[smartdocs-web/devops-19] --> | 29 December 2026, run `52622360905` <!-- ^[smartdocs-web/devops-run-deploy-20261229] --> |
+| Installer checks | The desktop setup installs, registers and uninstalls as expected. <!-- ^[desktop-installer/devops-gates-install] --> | 28 December 2026, run `52389910660`, on an earlier workflow definition <!-- ^[desktop-installer/devops-run-release-latest,desktop-installer/devops-definition-unrun] --> |
+
+The second table lists the checks you run by hand, where a date is a recorded pass for the code of that day.
+
+| Check | What it proves | Last recorded run |
+|---|---|---|
+| `test` | The metadata, access, search and prerender checks and the navigation regression checks hold together. <!-- ^[metadata-checks/code-group-test] --> | Passed, 27 December 2026: 512 assertions on an isolated rerun, after one search rate-limit assertion failed in the first run ([record](../90.00-issues/202612/20261222.03-client-authmetadata/_validation/20261227.01-validation-sequence.md)) |
+| `test-navigation` | Navigation and article previews behave as asserted. <!-- ^[metadata-checks/code-group-navigation] --> | 28 December 2026 <!-- ^[metadata-checks/code-results-suites] --> |
+| `test-authorization` | Access and role providers behave as asserted. <!-- ^[metadata-checks/code-group-authorization] --> | 28 December 2026 <!-- ^[metadata-checks/code-results-suites] --> |
+| `test-login` | Sign-in entry scenarios behave as asserted. <!-- ^[metadata-checks/code-group-login] --> | 27 December 2026 <!-- ^[metadata-checks/code-results-suites] --> |
+| `test-metadata` | Metadata parsing and space composition behave as asserted. <!-- ^[metadata-checks/code-group-metadata] --> | 26 December 2026 <!-- ^[metadata-checks/code-results-suites] --> |
+| `test-prerender` | Stored renderings are written and read as asserted. <!-- ^[metadata-checks/code-group-prerender] --> | 26 December 2026 <!-- ^[metadata-checks/code-results-suites] --> |
+| `test-search` | Search indexing, access and requests behave as asserted. <!-- ^[metadata-checks/code-group-search] --> | 26 December 2026 <!-- ^[metadata-checks/code-results-suites] --> |
+| `test-blob-recovery` | Two hosts recover from missed updates on a storage emulator. <!-- ^[metadata-checks/code-group-blob-recovery] --> | 30 November 2026 <!-- ^[metadata-checks/code-results-storage] --> |
+| `test-blob-recovery --releases <packet.json>` | Staged and revoked releases behave as asserted. <!-- ^[metadata-checks/code-group-blob-recovery] --> | No run recorded <!-- ^[metadata-checks/code-results-none] --> |
+| `test-document-telemetry` | Document telemetry records cache outcomes and failures. <!-- ^[metadata-checks/code-group-telemetry] --> | No run recorded <!-- ^[metadata-checks/code-results-none] --> |
+| `validate-tree <content-folder>` | The metadata files under a folder are valid. <!-- ^[metadata-checks/code-command-validate] --> | 30 December 2026, [sample copy](02-content-publish-checks.md#covered-behaviours); 24 December, [record](../90.00-issues/202612/20261222.03-client-authmetadata/_validation/20261224.01-validation-sequence.md) |
+| `validate-file <metadata.yml>` | One metadata file is valid. <!-- ^[metadata-checks/code-command-validate] --> | No run recorded <!-- ^[metadata-checks/code-results-none] --> |
+| `Test-Publication.ps1` | Publication markers handle failed writes, against a stand-in cloud tool. <!-- ^[metadata-checks/code-publication-script] --> | 30 November 2026 <!-- ^[metadata-checks/code-results-storage] --> |
+| `search-worker.test.mjs`, `search-dialog.test.mjs`, [`browser-smoke.py`](https://github.com/diginsight/smartdocs/blob/main/eng/search-client-checks/browser-smoke.py) | The browser side of search is exercised. <!-- ^[smartdocs-web-client/code-check-sources] --> | No run recorded in a validation record <!-- ^[smartdocs-web-client/code-check-sources] --> |
+| `Sync-Downstream.Tests.ps1` | Tests the script that synchronizes a downstream copy. <!-- ^[smartdocs-web/devops-no-test-gate] --> | No run recorded |
+| `test_*.py` under `scripts/` | Tests the documentation and guidance tooling. <!-- ^[pe-artifacts/code-tooling-tests] --> | No run recorded |
+| Browser sequences (live saves) | What a person saw in a visible browser or SmartDocs Desktop. <!-- ^[metadata-checks/code-results-suites] --> | 29 December 2026, [desktop icons](../90.00-issues/202612/20261229.01-desktop-fixes/_validation/20261229.01-validation-sequence.md) |
+
+## 🧭 Validation structure
+
+The chapter has six parts.
+
+| Part | Definition or linked detail | Evidence or unresolved input |
+|---|---|---|
+| Strategy | [How checking works](#how-checking-works); commands and triggers are under [DevOps](../10.00-devops/index.md) | Expected values come from code and workflows <!-- ^[smartdocs-web/code-route-content-status] --> |
+| Test surfaces | [Rendering and navigation](03-rendering-navigation-and-links.md), [search](04-search-and-indexing.md), [cache and performance](05-performance-cache-and-regression.md), [publication](02-content-publish-checks.md), [deployment](01-deployment-smoke-check.md) | Automation as listed above <!-- ^[metadata-checks/code-command-line] --> |
+| Catalogue | [31 cases with planned sequences](06-case-catalogue.md) | Specifications, not executed as a set <!-- ^[metadata-checks/code-results-suites] --> |
+| Coverage per unit | [Coverage by route and page](07-coverage.md) | Some routes and flows have no case or no recorded run |
+| Progress | [Recorded results](08-recorded-results.md) | Separate dated runs <!-- ^[metadata-checks/code-results-suites] --> |
+| Bindings | Run the checker from the repository root with the upstream packages; recovery checks need a storage emulator | Build and fixture needs <!-- ^[metadata-checks/code-repository-root,metadata-checks/devops-hand-run-needs] --> |
+
+## 📊 Outcomes by category
+
+Each case counts once, with the latest outcome matched to it in [Recorded results](08-recorded-results.md). The outcomes come from different dates, modes and code versions, so the totals aren't one run's score. <!-- ^[metadata-checks/code-results-suites] -->
+
+| Category | Cases | Happy / unhappy | Pass | Fail | Differs | Not run |
+|---|---:|---:|---:|---:|---:|---:|
+| [Metadata](06-case-catalogue.md#metadata-checker) | 5 | 1 / 4 | 2 | 0 | 0 | 3 |
+| [Publication](06-case-catalogue.md#publication-and-deployment) | 5 | 1 / 4 | 1 | 0 | 0 | 4 |
+| [Deployment](06-case-catalogue.md#publication-and-deployment) | 3 | 1 / 2 | 2 | 0 | 0 | 1 |
+| [Reading and access](06-case-catalogue.md#reading-and-access) | 9 | 3 / 6 | 4 | 0 | 0 | 5 |
+| [Search](06-case-catalogue.md#search) | 6 | 2 / 4 | 0 | 0 | 0 | 6 |
+| [Live refresh](06-case-catalogue.md#live-refresh) | 3 | 2 / 1 | 3 | 0 | 0 | 0 |
+
+**Cases** counts active cases, and all 31 of them are the denominator. No case is blocked. Disabled: 0. Dismissed: 0.
+
+## 🔎 Coverage gaps
+
+Plan a manual check when your change touches one of these.
+
+- **Nothing runs before a merge.** Run the matching commands yourself before you push. <!-- ^[metadata-checks/devops-no-pr-gate] -->
+- **Article links and front matter.** Publication validates metadata files only, so open changed pages and select their links. <!-- ^[smartdocs-content/devops-metadata-gate] -->
+- **Diagrams.** The browser draws them, so look at changed pages. <!-- ^[smartdocs-web/code-render-mermaid] -->
+- **Role assignments.** Roles are fixed at sign-in, so sign in again after a change; an existing session doesn't prove the new assignment. <!-- ^[smartdocs-web/code-106,smartdocs-web/code-107] -->
+- **Search cases.** `test-search` passed as a group, and none of the six search cases has its own recorded outcome. <!-- ^[metadata-checks/code-results-suites] -->
+- **Deployed behaviour.** The recorded browser sequences are local, so verify reader access on your own deployment with test accounts. <!-- ^[smartdocs-web/devops-measure-browser] -->
 
 ## 🗺️ Pages in this section
 
+Start with the unit page for your change, or with the catalogue to plan a full pass.
+
 | Page | Covers |
 |---|---|
-| [Deployment smoke check](01-deployment-smoke-check.md) | The one check that requests a response from a running instance |
-| [Content publish checks](02-content-publish-checks.md) | The guards applied before content reaches storage |
-
-## 🔑 Key points
-
-- **The compiler is the strictest gate.** Every project compiles against the same `Directory.Build.props`, which fixes the .NET 10 target, `LangVersion 13` and **nullable-as-error** — so a null-safety mistake fails the build rather than surfacing at runtime. ^[smartdocs-web-client/configuration-05]
-- **Two automated checks exist, both inside pipelines.** One HTTP smoke check closes every deployment ^[devops-19]; three presence-and-count checks run before content is published ^[devops-22,devops-23].
-- **Neither check exercises rendering or navigation.** The smoke check asserts only an HTTP 200 from the deployed host ^[devops-19]; the publish checks assert only that the destination is fully declared and that the staged Markdown count is non-zero ^[devops-22,devops-23].
-- **The application ships test-only endpoints.** `POST /_test/article`, `DELETE /_test/article` and `GET /_nav/metrics` are mapped only when `Testing:ContentMutationEnabled` is true; when it is false the routes do not exist. ^[smartdocs-web/code-17]
-- **Deployment is triggered, not gated.** Workflows 01 and 02 run on a push to `main` under the project paths, or on manual dispatch ^[devops-07]; workflow 03 runs on a push to `main` under `src/docs/**`, or on manual dispatch ^[devops-20]. No workflow declares a manual approval or review gate inside its job definition. ^[devops-27]
-
-## 🧪 Recorded reader-access validation
-
-| Existing local run | Recorded result | Boundary |
-|---|---|---|
-| Sequence 01 | PASS: anonymous surface filtering and concealment | No signed-in behavior or composed-count proof ^[smartdocs-web/code-57] |
-| Sequence 02 | PASS: anonymous visible-only totals, hidden-change suppression, visible-change push control and snapshot restart | Not signed-in cross-group isolation or expiry ^[smartdocs-web/code-58] |
-| Sequence 03 | PASS after fixes: sign-in/bootstrap, space-local role union, changed mappings, sign-out and responsive menu | Not hub expiry, lifetime-bound revocation or all F scenarios ^[smartdocs-web/code-59] |
-| Sequence 04 (2026-10-28) | FAIL at authentication preflight; superseded by the 2026-11-02 run | F1–F6 **NOT RUN**; DS-4 unresolved ^[smartdocs-web/code-60] |
-| Sequence 04 (2026-11-02) | PASS: F1 pushes per role set, F2 revocation with DS-4 hub expiry resolved positively, F3 cache headers, F4 byte-identical anonymous regression, F5 fail-closed access files, F6 mount-route divergence after one fix, newest dates and branding | Local host, fixture tree, development sign-in registration and one test account; no deployed environment or phone widths ^[smartdocs-web/code-63,smartdocs-web/code-64,smartdocs-web/code-65,smartdocs-web/code-66,smartdocs-web/code-67,smartdocs-web/code-68,smartdocs-web/code-69,smartdocs-web/code-70] |
-
-These are manual fixture observations on a local host, not tests run by this documentation refresh. See the [implementation plan](../90.00-issues/202610/20261027.01-smartdocs-authentication/01-roles-permissions-support.plan.md) and its validation records. The 2026-10-28 sequence 04 stopped before any scenario ran and is kept as history; the 2026-11-02 sequence 04 supersedes it. ^[smartdocs-web/code-60,smartdocs-web/code-63] During that run, a hidden space mounted at the site root was found to remove the root's Home link for readers who couldn't see it; the navigation filter was fixed during the run and the scenario passed afterwards. ^[smartdocs-web/code-62,smartdocs-web/code-68]
-
-Provider validation must distinguish startup selection from fresh sign-in: the loader selects the resolver once, while plugin roles resolve only when a new ticket is received. Existing cookies aren't proof of a new selection or assignment. ^[smartdocs-web/code-106,smartdocs-web/code-107] The [provider integration plan](../90.00-issues/202611/20261110.01-authorization-support-custom/04-dima-rbac-integration.plan.md) retains the separate local sequences and the hosted acceptance gate. **Not established by this documentation refresh:** hosted application-token exchange or the two protected API reads. ^[gap]
-
-## 🕳️ Open questions
-
-> **Not established**: a fresh automated execution result for this documentation refresh. The standalone metadata harness has parser, concurrency, policy, and compatibility assertions in source; it isn't a solution test-framework project. Earlier absence-of-tests wording doesn't describe that harness. ^[smartdocs-web/code-93,smartdocs-web/code-96,smartdocs-web/code-97,smartdocs-web/code-98] No new harness or runtime run is claimed here. ^[gap]
-
-> **Not established**: whether the behaviours documented in the [Reference](../06.00-reference/index.md) chapter — label derivation, sort ordering, folder classification, front-matter defaults, coverage merging — behave as declared. Unit tests for `NavRules`, `FrontMatter`, `PageLoader` and `SpaceRegistry` were sought specifically and not found, so those pages are established from source rather than from executed cases. ^[gap]
-
-> **Not established**: a discoverable automated harness for the test-only endpoints. Manual fixture procedures exist, but aren't an automated regression suite. ^[gap]
-
-> **Not established**: whether any change is built or checked before it is merged. Every trigger block in `.github/workflows/` was read; all four workflows trigger on `push` to `main` or `workflow_dispatch` only, and no `pull_request`-triggered workflow was found. ^[gap]
-
-> **Not established**: reader-access behaviour in a deployed environment. Every recorded sequence ran on a local host with a fixture tree, a development sign-in registration and one test account; no deployed-environment run, certificate-based code-flow sign-in or phone-width check was recorded, and whether the sign-in registrations are deployed to production isn't established. ^[gap]
+| [Deployment smoke check](01-deployment-smoke-check.md) | Deployment gates and the request to the deployed site |
+| [Content publish checks](02-content-publish-checks.md) | Checks applied as content reaches storage |
+| [Rendering, navigation and link checks](03-rendering-navigation-and-links.md) | Commands for rendering, navigation and metadata |
+| [Search and indexing checks](04-search-and-indexing.md) | Which check covers each search layer |
+| [Performance, cache and regression checks](05-performance-cache-and-regression.md) | Cache checks and measurement tools |
+| [Case catalogue](06-case-catalogue.md) | Cases, expected outcomes and planned sequences |
+| [Coverage by route and page](07-coverage.md) | What applies to each route and reader flow |
+| [Recorded results](08-recorded-results.md) | Dated outcomes and their limits |
 
 ## 🔗 Related
 
-- [DevOps](../10.00-devops/index.md) — where these two checks sit in the pipelines
-- [Reference](../06.00-reference/index.md) — the behaviours that currently have no executed coverage
-- [Security posture](../09.00-security/01-security-posture.md) — the controls that are declared rather than tested
+- [Build and deploy pipeline](../10.00-devops/01-build-and-deploy-pipeline.md)
+- [HTTP and hub endpoints](../06.00-reference/02-http-endpoints.md)
+- [Security posture](../09.00-security/01-security-posture.md)

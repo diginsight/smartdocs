@@ -2,7 +2,8 @@
 title: "Application development artifacts"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "The family that produced this documentation set."
+categories: [repository-documentation, other-components]
+description: "The guidance behind application development and repository documentation runs."
 source_sets:
   - invocation-surface
   - artifact-composition
@@ -11,67 +12,86 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-08-18"
-  verified: "2026-08-18"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.30-doc-artifact-family@1.2.5"
   evidence:
-    - dossier: "_evidence/pe-artifacts/code.md"
-      observed: "2026-08-18"
-    - dossier: "_evidence/_discovery.md"
-      observed: "2026-08-18"
-  open_gaps: 3
+    - {dossier: "_evidence/pe-artifacts/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/_discovery.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # Application development artifacts
 
-- **Priority**: 🟡 Tooling ^[discovery]
-- **Grouped by**: declared domain, falling back to containing folder ^[code-05]
-- **Roots**: `.github/`, `.copilot/context/10.00-application-development/` ^[code-10]
-- **Members**: 56 — 11 agents, 13 context files, 1 instruction file, 12 prompts, 1 skill, 18 templates ^[code-10]
+Use this family when you develop the application or write documentation from the repository. <!-- ^[code-10] --> This page shows where to start and what a documentation run declares.
+
+- **Priority**: 🟡 Tooling <!-- ^[_discovery:component-registry] -->
+- **Grouped by**: declared domain <!-- ^[code-10] -->
+- **Roots**: `.github/` and `.copilot/context/` (folders `10.00` and `10.20` to `10.22`) <!-- ^[code-10] -->
+- **Members**: 130 (47 templates, 44 context files, 26 prompts, 11 agents, 1 instruction file, 1 skill); 1 of the prompts is a support file you can't call <!-- ^[code-10,code-02] -->
 
 ## 🎯 Purpose
 
-Two documentation streams are declared here, each with a manager agent as its sole entry point: `@ad-documentation-manager` produces chapter pages under `src/docs`, and `@ad-robustness-manager` produces tiered findings and a plan file. ^[code-25]
-
-**Derived from**: declared domain metadata, with the containing folder used only where no domain is declared. ^[code-05]
+These artifacts declare the `application-development` domain. <!-- ^[code-10] --> Two manager agents are declared: one for documentation and one for robustness scanning. <!-- ^[code-25] -->
 
 ## 🧭 Behaviour
 
-Each stream declares a **manager agent as its sole entry point**. ^[code-25] The family declares 11 agents in total ^[code-10], so the remaining nine are reached by delegation rather than by name.
+The documentation manager is declared to delegate all investigating, writing and verifying. <!-- ^[code-documentation-agents] -->
 
-The family's 12 prompts are each reached as a slash command ^[code-10,code-19], and its 18 templates are referenced by a consuming prompt, agent or skill rather than invoked ^[code-10,code-23].
+```mermaid
+flowchart TB
+    Manager["<i class='bi bi-person'></i> Documentation manager"] -->|"delegates research"| Investigators["<i class='bi bi-search'></i> Six investigators"]
+    Investigators -->|"record"| Dossiers["<i class='bi bi-folder2-open'></i> Evidence dossiers"]
+    Dossiers -->|"are read by"| Writer["<i class='bi bi-person'></i> Page author"]
+    Writer -->|"writes"| Pages["<i class='bi bi-filetype-md'></i> Documentation pages"]
+    Pages -->|"are checked by"| Verifier["<i class='bi bi-patch-check'></i> Verifier"]
+```
 
-The family declares one instruction file ^[code-10], which — like every instruction file — declares an `applyTo` glob and is loaded automatically for any file that glob matches ^[code-20].
+*The declared route of a documentation run.*
 
-> **Not established**: what these artifacts do when invoked. This documentation set is the output of one such invocation, but no execution log, run record or produced-output artefact tying the invocation to the result exists in the repository. ^[gap]
+Six investigators cover code, configuration, data, development and operations (DevOps), environment and security. <!-- ^[code-documentation-agents] --> An author writes pages from their dossiers, and a verifier checks the gates without repairing anything. <!-- ^[code-documentation-agents] -->
+
+This page describes what these files declare, not what happens when they run. <!-- ^[code-documentation-agents,code-25] -->
 
 ## ▶️ Invocation surface
 
-| Entry point | Kind | Reached by |
+| To | Invoke | Example |
 |---|---|---|
-| `@ad-documentation-manager` | agent | named by the user; produces chapter pages under `src/docs` ^[code-18,code-25] |
-| `@ad-robustness-manager` | agent | named by the user; produces tiered findings and a plan file ^[code-18,code-25] |
-| The family's 12 prompts | prompts | slash commands ^[code-10,code-19] |
+| Plan and run whole-set documentation <!-- ^[code-25] --> | an agent <!-- ^[code-25] --> | `10.20-app-documentation manager` <!-- ^[code-18,code-25] --> |
+| Scan robustness and plan fixes <!-- ^[code-25] --> | an agent <!-- ^[code-25] --> | `10.00-app-development robustness-manager` <!-- ^[code-18,code-25] --> |
+| Document a small, unplanned change <!-- ^[code-documentation-routes] --> | a slash command <!-- ^[code-19] --> | `/update-documentation-from-changes` <!-- ^[code-19,code-documentation-routes] --> |
+| Scan for hardening, then plan it <!-- ^[code-10] --> | two prompts <!-- ^[code-19] --> | `/investigate-dev-harden-scan`, `/create-dev-harden-plan` <!-- ^[code-10,code-19] --> |
+| Update Diginsight logging or concurrency <!-- ^[code-10] --> | a prompt <!-- ^[code-19] --> | `/update-diginsight-project-logging`, `/update-diginsight-concurrency-control` <!-- ^[code-10,code-19] --> |
+| Analyze or refresh a work item <!-- ^[code-10] --> | a prompt <!-- ^[code-19] --> | `/investigate-work-item`, `/update-work-item` <!-- ^[code-10,code-19] --> |
+
+Two supporting scripts plan work from your latest commit and working changes, and record exact page bytes for review. <!-- ^[code-documentation-change-planning,code-documentation-review-fingerprints] --> Run them from the repository root; replace `index.md` with your page.
+
+```powershell
+python scripts/docs/doc_change_planner.py plan --base HEAD~1 --docs-root src/docs
+python scripts/docs/review_fingerprints.py freeze --docs-root src/docs `
+  --page index.md --output artifacts/review-manifest.json
+```
 
 ## 🔗 Composition
 
-Two of the family's 11 agents are declared entry points; the other nine are reached only by delegation. ^[code-10,code-25] Alongside them sit 12 prompts, 13 context files, 18 templates, 1 instruction file and 1 skill. ^[code-10] A context file is retrieved by semantic search rather than by declared invocation ^[code-22], and a skill is discovered from its description ^[code-21].
+Prompts also cover the component registry, one investigation, one page, verification and a class reference. <!-- ^[code-documentation-routes] --> Eleven chapter prompts share one chapter-run contract. <!-- ^[code-documentation-routes] -->
 
 ## ⚙️ Bindings
 
-The family's single instruction file binds by glob, like every instruction file in the repository. ^[code-20]
+The family's one instruction file loads for files that match its `applyTo` pattern. <!-- ^[code-10,code-20] -->
 
 ## 📤 Outputs
 
-Chapter pages under `src/docs` from the documentation stream, and tiered findings plus a plan file from the robustness stream. ^[code-25]
+The declared outputs are evidence dossiers and documentation pages, and, on the robustness route, a remediation plan. <!-- ^[code-documentation-agents,code-25] -->
 
-## 🕳️ Open questions
+## ⚠️ What can go wrong
 
-> **Not established**: whether the nine non-manager agents are ever invoked directly in practice, despite the manager being declared the sole entry point. No invocation record of any kind exists in the repository. ^[gap]
-
-> **Not established**: which page shapes the family's 18 templates declare. The template count is recorded ^[code-10]; the per-template shapes were not recorded by the artifact derivation. ^[gap]
+- The change-driven route is only for a small unplanned change. Take whole-set work to a manager session. <!-- ^[code-documentation-routes] -->
+- No workflow references the `scripts/docs` checks, so run them yourself. <!-- ^[code-checks-outside-ci] -->
 
 ## 🔗 Related
 
-- [Other Components](index.md) — the other families and the unparented set
-- [Appendix](../11.00-appendix/index.md) — how this documentation set was produced
+- [Other components](index.md)
+- [Prompt engineering artifacts](01-prompt-engineering-artifacts.md)
+- [Maintain the documentation](../10.00-devops/09-maintain-the-documentation.md): how this guidance is used to keep these pages current

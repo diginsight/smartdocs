@@ -12,84 +12,131 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-10-28"
-  verified: "2026-10-28"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "30.60-doc-use-case@3.0.0"
   evidence:
-    - dossier: "_evidence/smartdocs-web/devops.md"
-      observed: "2026-08-18"
-    - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-10-28"
+    - dossier: "_evidence/smartdocs-content/devops.md"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-content/data.md"
-      observed: "2026-08-18"
-    - dossier: "_evidence/smartdocs-web/security.md"
-      observed: "2026-10-28"
-  open_gaps: 2
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-content/security.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-web/devops.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-web/code.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-web-shared/code.md"
+      observed: "2026-12-30"
+  gates: "pass-with-gaps"
+  open_gaps: 1
 -->
 
 # Publishing content
 
+An author merges a change to the documentation and the deployed site serves it, without rebuilding the application. This page states the goal and its result; the pipeline procedure belongs to [Publish content pipeline](../10.00-devops/04-publish-content-pipeline.md).
+
 ## 📚 Table of contents
 
-- [🎯 Goal](#-goal)
-- [✅ Preconditions](#-preconditions)
-- [🔬 Flow](#-flow)
-- [🔀 Alternate and failure paths](#-alternate-and-failure-paths)
-- [🧪 What proves it](#-what-proves-it)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Goal](#goal)
+- [✅ Preconditions](#preconditions)
+- [🔬 Flow](#flow)
+- [🏁 Expected outcome](#expected-outcome)
+- [⚙️ Configuration notes](#configuration-notes)
+- [📷 Visual walkthrough](#visual-walkthrough)
+- [🔀 Alternate and failure paths](#alternate-and-failure-paths)
+- [🧪 What proves it](#what-proves-it)
+- [🕳️ Open questions](#open-questions)
+- [🔗 Related](#related)
+
 ## 🎯 Goal
 
-- **Actor**: an author, via a merge to `main`
-- **Outcome**: the content set in `src/docs` becomes the content the deployed site serves
-- **Component**: `smartdocs-content`, `smartdocs-web`
+- **Actor**: an author allowed to change the `main` branch
+- **Goal**: make changed Markdown, images and settings reach readers
+- **Components involved**: the content in `src/docs` (`smartdocs-content`), the publish workflow and the host (`smartdocs-web`) <!-- ^[smartdocs-content/data-01,smartdocs-content/devops-publish-workflow] -->
 
 ## ✅ Preconditions
 
-- The change touches `src/docs/**`, or the workflow is dispatched manually. ^[devops-20]
-- The target space declares `Source: Blob` with both an account URI and a container name resolvable from the private overlay; the workflow refuses otherwise. ^[devops-22]
-- The staged content contains at least one Markdown file; the workflow fails when it counts zero. ^[data-15]
+- The target space, a mounted set of content, is stored in cloud blob storage and declared in the deployment's private settings. <!-- ^[smartdocs-content/devops-destination-resolution] -->
+- The folder to publish holds at least one Markdown file. <!-- ^[smartdocs-content/devops-content-staging] -->
+- The workflow's runner, cloud identity and secrets are set up, as the pipeline page describes. <!-- ^[smartdocs-content/devops-operator-prerequisites] -->
+- Publishing rights go only to people you trust, because SmartDocs trusts the content it publishes. <!-- ^[smartdocs-web-shared/code-html-unsanitized] -->
 
 ## 🔬 Flow
 
-1. A push to `main` touching `src/docs/**` triggers *03 · Publish docs content*. ^[devops-20] Concurrency is serialised under `publish-docs-content`, without cancelling a run in progress. ^[devops-08]
-2. The workflow checks out this repository and then sparse-checks-out the configuration overlay from the private peer repository, authenticated with a read token; the step fails when that secret is absent. ^[devops-13]
-3. It resolves the publish destination from the overlay: the space must declare `Source: Blob`, and both `Blob.AccountUri` and `Blob.ContainerName` must be present. The storage account name, container name and web-app name are all masked before use. ^[devops-22]
-4. It stages the content, removing `bin`, `obj` and `node_modules`, and counts Markdown and image files. Zero Markdown files fails the run. ^[devops-23] ^[data-15]
-5. It authenticates to Azure with an OIDC federated credential. No client secret is stored. ^[devops-14]
-6. It ensures the container exists and uploads the staged content with `--overwrite true` and `--auth-mode login`; no storage key or connection string is used. ^[devops-24]
-7. **After a successful upload**, it removes blobs present in the container but absent from the source — a case-insensitive set difference, deleted one at a time. ^[devops-25] The result is a mirror, not an append. ^[data-14]
-8. It posts to `/_nav/invalidate` on the site, carrying `X-Invalidate-Key`, with a sixty-second timeout. ^[devops-26]
-9. That endpoint invalidates navigation. ^[code-15] Page reads authorize the exact content key selected by the rendered-page cache before returning it; shared cached content facts don't bypass per-reader filtering. ^[code-20,code-48]
+| Step | Action | Expected result | Event / trigger |
+|---|---|---|---|
+| 1 | Merge the change to `main`, or start the workflow by hand. A push publishes only the default space; start other spaces by hand. <!-- ^[smartdocs-content/devops-publish-workflow,smartdocs-content/devops-operator-run] --> | One publication run starts; a run already in progress isn't cancelled. <!-- ^[smartdocs-content/devops-publish-workflow] --> | Push under `src/docs/**`, or manual start |
+| 2 | Wait for the content check. | A problem in `metadata.yml` files, or a symbolic link, stops the run before anything is stored. <!-- ^[smartdocs-content/devops-metadata-gate] --> | No new event |
+| 3 | Wait for the upload. | The stored content follows the source, and the publication is marked ready when the upload completes. <!-- ^[smartdocs-content/devops-current-publish-observed,smartdocs-content/devops-legacy-publish-order] --> | No new event |
+| 4 | Check that the run succeeded. | The host was told which paths changed; if it never confirms, the run fails although the content is already stored. <!-- ^[smartdocs-web/devops-26] --> | Run result |
+| 5 | Open the changed page. | The new content is served; an open article is told that its file changed. <!-- ^[smartdocs-web/code-nav-change-publication,smartdocs-web/code-nav-article-changed] --> | Browser |
 
-### Publishing a space's access policy
+The content check does not read article text, front matter or hyperlinks, so review those yourself before merging. <!-- ^[smartdocs-content/devops-metadata-gate] -->
 
-The root `access.metadata.yml` is part of the content-space policy, not navigation metadata. The host reads it through the physical source but excludes it from public content reads and listings at every depth. A nested copy doesn't create folder permissions. ^[smartdocs-web/security-29] Its parsed facts have a default 30-second freshness; reader requirements and grants aren't cached as shared principal-specific results. ^[code-48]
+## 🏁 Expected outcome
 
-Treat access changes as a policy rollout: validate the root file before publishing, retain any deployment floor, and don't apply deployed restrictions until the [roles-and-permissions plan](../90.00-issues/202610/20261027.01-smartdocs-authentication/01-roles-permissions-support.plan.md) meets every exit criterion. Invalid or required-but-missing files hide the space. ^[smartdocs-web/security-25] See the [schema](../06.00-reference/07-access-file-schema.md) and [provisioning how-to](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md).
+The run succeeds and readers get the new content without an application deployment. <!-- ^[smartdocs-web/devops-publication-kinds] --> A file removed from the source is also removed from storage. <!-- ^[smartdocs-content/devops-current-publish-observed,smartdocs-content/data-14] --> On 2026-12-30 one publication run succeeded this way; the host confirmed the change notice on the second attempt. <!-- ^[smartdocs-web/devops-run-publish-20261230] -->
+
+## ⚙️ Configuration notes
+
+| Item | Meaning | Example |
+|---|---|---|
+| `source-path` | Folder to publish on a manual start. It replaces the space's whole stored content, so name the matching space whenever you change it. <!-- ^[smartdocs-content/devops-operator-run,smartdocs-content/devops-change-set,smartdocs-content/data-14] --> | `src/docs` |
+| `space-id` | Space to publish on a manual start. <!-- ^[smartdocs-content/devops-operator-run] --> | `diginsight.smartdocs` |
+| `space-index` | The space's position in the settings, for a first publication into a container that doesn't declare the space yet. <!-- ^[smartdocs-content/devops-operator-run] --> | `0` |
+| `access` section of the space's root `metadata.yml` | Says who may read the space; it is published with the content. <!-- ^[smartdocs-content/security-access-carrier] --> | `requires: [Read]` |
+
+An access change takes effect through publication, so check it first: an invalid or unreadable policy hides the space. <!-- ^[smartdocs-content/security-access-fail-closed] --> A misspelled `access` key adds no restriction, unless the space requires an access policy. <!-- ^[smartdocs-content/security-access-misspelled-section] --> See the [access policy schema](../06.00-reference/07-access-file-schema.md).
+
+On the older storage layout, everything in the published folder is uploaded apart from build and reserved folders. Hiding an article from the menu doesn't keep it off the site, and the workflow doesn't judge whether content is sensitive. <!-- ^[smartdocs-content/data-13,smartdocs-content/devops-disclosure-pipeline-side] -->
+
+## 📷 Visual walkthrough
+
+The diagram shows how a change reaches readers: the workflow checks it, stores it and tells the host, which then serves it.
+
+```mermaid
+flowchart TB
+    Author["<i class='bi bi-person'></i> Author"]
+    Workflow["<i class='bi bi-github'></i> Publish workflow"]
+    Check["<i class='bi bi-patch-check'></i> Metadata check"]
+    Store[("<i class='bi bi-cloud'></i> Blob storage")]
+    Host["<i class='bi bi-server'></i> SmartDocs host"]
+    Reader["<i class='bi bi-person'></i> Reader"]
+    Author -->|"merges to main"| Workflow
+    Workflow -->|"checks"| Check
+    Check -->|"passes, files upload"| Store
+    Store -->|"supplies content"| Host
+    Workflow -->|"reports changed paths"| Host
+    Host -->|"serves new pages"| Reader
+```
+
+*How a change reaches readers.*
+
+The job graph and step list of a run are shown with the [publication pipeline](../10.00-devops/04-publish-content-pipeline.md).
 
 ## 🔀 Alternate and failure paths
 
 | Situation | What happens |
 |---|---|
-| The space is not blob-backed, or is missing an account or container | The workflow fails before touching storage. ^[devops-22] |
-| The staged content has no Markdown | The workflow fails rather than publishing an empty site. ^[data-15] |
-| The upload fails | Stale-blob removal does not run — deletion is ordered strictly after a successful upload. ^[devops-25] |
-| The invalidation call fails or times out | The run still succeeds. The call is best-effort with a 60-second timeout. ^[devops-26] |
-| A file was deleted from `src/docs` | Its blob is removed by the mirror step. ^[data-14] |
+| The space isn't found, is ambiguous or isn't in blob storage | The run fails before writing to storage. <!-- ^[smartdocs-content/devops-destination-resolution,smartdocs-web/devops-publish-gate-order] --> |
+| The folder has no Markdown | The run fails rather than publish an empty site. <!-- ^[smartdocs-content/devops-content-staging] --> |
+| An upload is interrupted in the older storage layout | The publication stays marked as in progress. <!-- ^[smartdocs-content/devops-legacy-publish-order] --> |
+| The host reads a publication still in progress | Cached answers for that space are unavailable until it is ready. <!-- ^[smartdocs-web/code-cache-blob-revision-check] --> |
+| You want to undo a publication | Neither the workflow nor its publication script offers a rollback operation. <!-- ^[smartdocs-web/devops-content-rollback] --> Put the earlier content on `main`, then run the publication, as [Rollback](../10.00-devops/08-operate-diagnose-and-recover.md#rollback) describes. <!-- ^[smartdocs-web/devops-checkout-builds-main-tip] --> |
 
 ## 🧪 What proves it
 
-Two checks inside the workflow itself: the destination resolution refuses a misconfigured space ^[devops-22], and the content count refuses an empty publish ^[data-15]. The invalidation call that closes the run is explicitly best-effort — its failure does not fail the run — so the run's success does not assert that the site is serving the new content. ^[devops-26]
+The workflow's own gates refuse a wrong destination, an empty folder and invalid metadata before storage changes. <!-- ^[smartdocs-web/devops-publish-gate-order] --> A successful run shows that the host confirmed the change notice, not that each page was opened and checked. <!-- ^[smartdocs-web/devops-26] --> The [publication checks](../08.00-validation/02-content-publish-checks.md) describe what is verified.
 
 ## 🕳️ Open questions
 
-> **Not established**: whether the invalidation call succeeds in the target environment. It is best-effort and its outcome is not asserted, so a silent failure would leave cached navigation in place with nothing in the run to signal it. ^[gap]
-
-> **Not established**: whether the environment adequately configures management protection for invalidation. The deploy step depends on an optional secret whose presence isn't recorded by this repository. ^[gap]
+> **Not established** (2026-12-30): which file rules the privately held publisher applies when it uploads to the current storage layout; its script wasn't readable. Don't rely on it to leave out restricted files. <!-- ^[gap] -->
 
 ## 🔗 Related
 
-- [Publish content pipeline](../10.00-devops/04-publish-content-pipeline.md) — the publish workflow in full
-- [Caching and invalidation](../03.00-architecture/05-caching-and-invalidation.md) — what the invalidation call actually drops
-- [testmcdocs environment](../05.00-infrastructure/02-testmcdocs-environment.md) — the environment this publishes into
+- [Publish content pipeline](../10.00-devops/04-publish-content-pipeline.md) — the procedure and its stages
+- [Operate, diagnose and recover](../10.00-devops/08-operate-diagnose-and-recover.md) — what to do when a publication fails
+- [Caching and invalidation](../03.00-architecture/05-caching-and-invalidation.md) — what a change notice refreshes
+- [testmcdocs environment](../05.00-infrastructure/02-testmcdocs-environment.md) — the environment the default publication targets
+- [Reading a document](01-reading-a-document.md) — what the reader then sees

@@ -11,99 +11,174 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-10-28"
-  verified: "2026-10-28"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  traceability_migrated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.20-doc-architecture-page@1.7.1"
   evidence:
     - dossier: "_evidence/smartdocs-web-shared/code.md"
-      observed: "2026-10-28"
-  open_gaps: 3
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-web/code.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-content/data.md"
+      observed: "2026-12-30"
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # The shared library — Diginsight.SmartDocs.Web.Shared
 
+The shared library is the code that the host and the browser client have in common. This page shows how folder names and settings become the menu you see, and which other rules both sides share. <!-- ^[smartdocs-web-shared/code-01] -->
+
 ## 📚 Table of contents
 
-- [🎯 Purpose and context](#-purpose-and-context)
-- [🧱 Structure](#-structure)
-- [🔀 Key flows](#-key-flows)
-- [🔗 Dependencies](#-dependencies)
-- [🧭 Design decisions](#-design-decisions)
-- [🏗️ Physical placement](#-physical-placement)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Purpose and context](#purpose-and-context)
+- [🧱 Structure](#structure)
+- [🔀 Key flows](#key-flows)
+- [🔗 Dependencies](#dependencies)
+- [🧭 Design decisions](#design-decisions)
+- [🏗️ Physical placement](#physical-placement)
+- [🔗 Related](#related)
+
 ## 🎯 Purpose and context
 
-A Razor Class Library referenced by both the host and the browser client, which is what allows one component and one type set to run on both sides. ^[code-01] It declares no dependency on ASP.NET Core hosting, Azure Storage or SignalR server types, so nothing server-only leaks into the browser build. ^[code-02]
+The shared library holds the rules and types that the host and the browser client both need: how Markdown becomes a page, how names become menu labels and order, and what search, spaces and saved previews look like. <!-- ^[smartdocs-web-shared/code-07,smartdocs-web-shared/code-13,smartdocs-web-shared/code-search-types,smartdocs-web-shared/code-22,smartdocs-web-shared/code-preview-cache] --> It's a Razor class library referenced by both, so one component and type set runs on both sides. <!-- ^[smartdocs-web-shared/code-01] --> It declares no dependency on server hosting, Azure Storage or SignalR server types. <!-- ^[smartdocs-web-shared/code-02] -->
+
+The host builds the menu, using this library's naming rules on what it finds in each folder. <!-- ^[smartdocs-web/code-23,smartdocs-web-shared/code-nav-labels] -->
+
+```mermaid
+flowchart TB
+    Folder["<i class='bi bi-folder2-open'></i> Folder listing"]
+    Meta["<i class='bi bi-gear'></i> Folder metadata"]
+    Front["<i class='bi bi-filetype-md'></i> Article title settings"]
+    Rules["<i class='bi bi-box-seam'></i> Shared naming rules"]
+    Builder["<i class='bi bi-server'></i> Host menu builder"]
+    Level["<i class='bi bi-database'></i> Sorted menu level"]
+    Filter["<i class='bi bi-shield-lock'></i> Reader filter"]
+    Menu["<i class='bi bi-browser-edge'></i> Menu in the browser"]
+
+    Folder -->|"lists children"| Builder
+    Meta -->|"overrides label and order"| Builder
+    Front -->|"gives titles, hides drafts"| Builder
+    Rules -->|"label, sort, exclude"| Builder
+    Builder -->|"produces"| Level
+    Level -->|"passes through"| Filter
+    Filter -->|"sends visible entries"| Menu
+```
+
+*How folder metadata becomes the navigation tree.*
+
+### A worked example
+
+Take this made-up space mounted at the site root:
+
+```text
+index.md
+02.00-guides/
+    metadata.yml          (below)
+    01-install.md         front matter: title: Install
+    02-configure.md       first heading: # Configure the app
+    images/
+03.00-faq/
+    index.md
+    01-questions.md       front matter: title: Common questions
+04.00-drafts/
+    metadata.yml          hidden: true
+    01-idea.md
+_notes/
+    scratch.md
+```
+
+```yaml
+# 02.00-guides/metadata.yml
+schema: smartdocs-metadata/v1
+label: User guides
+order: 2
+```
+
+The menu reads:
+
+```text
+Home
+User guides
+    Install
+    Configure the app
+Common questions
+```
+
+| What you see | Why |
+|---|---|
+| **Home** comes first | The site root gets a leading Home link <!-- ^[smartdocs-web-shared/code-nav-order] --> |
+| **User guides** is a section | It holds more than one article, and `label` replaces the folder name <!-- ^[smartdocs-web/code-25,smartdocs-web-shared/code-nav-labels] --> |
+| **Install**, then **Configure the app** | Articles take their title or first heading and are ordered by file name <!-- ^[smartdocs-web-shared/code-nav-labels,smartdocs-web-shared/code-nav-order] --> |
+| **Common questions** is a direct link | A folder with an index and exactly one other article collapses to that article, labelled with its title <!-- ^[smartdocs-web/code-43,smartdocs-web-shared/code-nav-labels] --> |
+| The guides precede the questions | `order: 2` and the prefix `03.00` are compared in the same numeric group <!-- ^[smartdocs-web/code-39,smartdocs-web-shared/code-14] --> |
+| No drafts, notes or `images` | The folder is hidden, names starting `_` are excluded and `images` holds assets <!-- ^[smartdocs-web/code-26,smartdocs-web-shared/code-15,smartdocs-web-shared/code-16] --> |
+
+A metadata file must declare the `schema` line, or its settings aren't applied. <!-- ^[smartdocs-content/data-metadata-document,smartdocs-content/data-metadata-failure-effect] -->
 
 ## 🧱 Structure
 
-| Part | Responsibility | Established by |
-|---|---|---|
-| `IContentSource`, `IContentLister` | The abstractions over "where documents come from" | ^[code-04,code-05] |
-| `IMarkdownRenderer`, `MarkdigMarkdownRenderer` | Markdown to HTML | ^[code-07,code-17] |
-| `PageLoader` | Path to document resolution | ^[code-21] |
-| `Navigation/` | `INavProvider`, `NavHubContract`, `NavAggregateDelta`, `Coverage`, `NavRules`, `FrontMatter`, `FolderMeta` | ^[code-06,code-08,code-09,code-11,code-15,code-18,code-25] |
-| `Sites/` | `SiteOptions`, `SpaceOptions`, `SpaceRegistry` | ^[code-22,code-23,code-24] |
+| Part | Responsibility |
+|---|---|
+| `IContentSource`, `IContentLister` | Where documents and folder listings come from <!-- ^[smartdocs-web-shared/code-04,smartdocs-web-shared/code-05] --> |
+| `IMarkdownRenderer`, `MarkdigMarkdownRenderer` | Markdown to HyperText Markup Language (HTML) <!-- ^[smartdocs-web-shared/code-07] --> |
+| `PageLoader` | From an address to a document <!-- ^[smartdocs-web-shared/code-21] --> |
+| `Navigation/` | Menu provider, hub names, folder records, naming rules, coverage <!-- ^[smartdocs-web-shared/code-06,smartdocs-web-shared/code-08,smartdocs-web-shared/code-51,smartdocs-web-shared/code-13,smartdocs-web-shared/code-11] --> |
+| `Search/` | Query parsing, ranking statement and result contracts <!-- ^[smartdocs-web-shared/code-search-expression,smartdocs-web-shared/code-search-ranking,smartdocs-web-shared/code-search-types] --> |
+| Article preview types | An in-memory page store and its update checks <!-- ^[smartdocs-web-shared/code-preview-cache,smartdocs-web-shared/code-preview-types] --> |
+| `Sites/` | Site and space settings, and which space owns an address <!-- ^[smartdocs-web-shared/code-22,smartdocs-web-shared/code-23] --> |
 
 ## 🔀 Key flows
 
 ### Rendering
 
-`MarkdigMarkdownRenderer` builds one pipeline: advanced extensions, automatic heading identifiers, YAML front matter and Mermaid. ^[code-17] Automatic identifiers are what make in-page anchors and the table of contents work without the author writing them; front-matter support is what keeps the metadata block out of the rendered body.
+The renderer uses one Markdig pipeline: advanced extensions, automatic heading identifiers, front matter and Mermaid. <!-- ^[smartdocs-web-shared/code-17] --> In practice, you can write tables, task lists and footnotes. <!-- ^[smartdocs-web-shared/code-markdown-syntax] --> `> [!NOTE]` alerts are recognised, but the product's stylesheet gives them no box. <!-- ^[smartdocs-web-shared/code-markdown-syntax,smartdocs-web-shared/code-unstyled-syntax] --> A `mermaid` block is kept as source for the browser to draw, relative links and images are rewritten for the site, and second- and third-level headings form the contents list. <!-- ^[smartdocs-web-shared/code-mermaid-render,smartdocs-web-shared/code-link-rewrite,smartdocs-web-shared/code-toc-wordcount] --> A stored rendering is reused only under the pipeline identity that produced it. <!-- ^[smartdocs-web-shared/code-pipeline-id] -->
 
-### Resolution
+SmartDocs trusts the content it publishes, so give publishing rights only to people you trust. <!-- ^[smartdocs-web-shared/code-html-unsanitized] --> [Rendering](06-rendering.md) covers the lifecycle.
 
-`PageLoader` accepts a handled rendered-page resolution before it considers raw content or its candidate ladder. ^[code-21] `RenderedPageResolution` carries the selected `ContentKey` and an explicit hidden state; handled hidden and missing results return without candidate fallback. ^[code-32,code-33] The host registers the renderer, while the browser resolves rendered pages over HTTP. ^[code-03]
+### Finding the document
 
-Navigation entries carry nonserialized `SourceFolder` provenance, separate from their display route. ^[code-30] Bootstrap state carries a nullable `Reader` with its name and sign-out antiforgery field/token; the shell's `SignInEnabled` flag is omitted from JSON when false. ^[code-35,code-36]
+`PageLoader` accepts an already handled rendered result before it looks at raw files. A hidden or missing result ends there, with no other file tried. <!-- ^[smartdocs-web-shared/code-21,smartdocs-web-shared/code-33] --> Otherwise it tries names in a fixed order, for example `guides.md`, then `guides/index.md`. <!-- ^[smartdocs-web-shared/code-21] -->
 
-### The rules
+### The naming rules
 
-`NavRules` is the single place where the shape of a folder tree becomes the shape of a menu. ^[code-13,code-14,code-15,code-16]
+- **Labels.** A date prefix becomes `YYYYMMDD - REST`, a numeric prefix is dropped and the rest is title-cased: `02-release-notes` reads *Release Notes*. <!-- ^[smartdocs-web-shared/code-13] -->
+- **Order.** Numbered names come first, ascending; dated names next, newest first; the rest alphabetically. <!-- ^[smartdocs-web-shared/code-14] -->
+- **Exclusions.** Names starting `_` or `.`, and `*.changelog.md` files, are left out. `bin`, `obj` and `node_modules` are left out at any depth, and names such as `src` or `scripts` at a space's root. <!-- ^[smartdocs-web-shared/code-15,smartdocs-web-shared/code-nav-exclusions] -->
+- **Counts.** An unknown article count shows as `…`, a minimum as `≥ N` and a complete one as `N`, never as a false zero. <!-- ^[smartdocs-web-shared/code-11,smartdocs-web-shared/code-12] -->
 
-- **Labels.** A date prefix becomes `YYYYMMDD - REST`. A numeric prefix is dropped. What remains is titleized. ^[code-13]
-- **Order.** Numeric-prefixed names sort first, ascending. Dated names sort next, newest first. Everything else sorts alphabetically. ^[code-14]
-- **Exclusions.** Names beginning `_` or `.` are excluded, as are `*.changelog.md` files. ^[code-15]
-- **Asset folders.** `images`, `img`, `assets`, `media`, `attachments` and `files` are recognised as assets rather than as sections. ^[code-16]
-- **Markdown.** `.md` and `.qmd` both count. ^[code-16]
+Front matter (the block at the top of an article) is read up to 64 KB for `title`, `publish`, `draft`, `author` and `date`; `publish: false` or `draft: true` hides the article from menus. <!-- ^[smartdocs-web-shared/code-18,smartdocs-web-shared/code-19] -->
 
-`FrontMatter` reads at most 64 KB from the head of a document and extracts `title`, `publish`, `draft`, `author` and `date`. ^[code-18] A document is hidden when `publish` is false or `draft` is true ^[code-19], and its title falls back to the first H1 when none is declared ^[code-20].
+### Search and previews
 
-`Coverage` encodes what is known about an article count rather than asserting a number: `None` renders as `…`, `Partial` as `≥ N`, `Complete` as `N`, with partial superseding none and complete superseding both. ^[code-11] An unknown count is therefore never rendered as zero. ^[code-12]
+A query has 2 to 128 characters and at most eight words; all words must match, and an unfinished last word matches as a prefix. <!-- ^[smartdocs-web-shared/code-search-expression] --> The host and the browser run the same ranking statement. <!-- ^[smartdocs-web-shared/code-search-ranking] --> Saved previews live in memory only, at most 32 pages or 8 MiB. <!-- ^[smartdocs-web-shared/code-preview-cache] --> See [Search](07-search.md).
 
 ### The site model
 
-`SpaceRegistry` validates that at least one space is declared, that every space has an identifier, and that every route base is a single segment. ^[code-23] Resolution is longest-route-base-wins, so a space mounted at a first segment takes precedence over the space mounted at the root. ^[code-24]
-
-`SiteAuthorizationOptions` defaults to an empty site requirement and an eight-hour session. Startup validation accepts only empty or `authenticated` for the default and space floors and rejects nonpositive session lifetimes. `SpaceOptions.AccessFileRequired` defaults to false. ^[code-37,code-38,code-39]
+At least one space must be declared, each with an identifier, and a route base has a single segment. <!-- ^[smartdocs-web-shared/code-23] --> The longest matching route base wins, so a space mounted at `/guides` takes precedence over one at `/`. <!-- ^[smartdocs-web-shared/code-24] --> A space's minimum access can only be empty or `authenticated`. <!-- ^[smartdocs-web-shared/code-38] --> The browser receives display settings for spaces, not their storage or access settings. <!-- ^[smartdocs-web-shared/code-46] -->
 
 ## 🔗 Dependencies
 
-Markdig, for rendering. ^[code-17] The library declares no dependency on ASP.NET Core hosting, Azure Storage or SignalR server types — deliberately, since everything here must also run under WebAssembly. ^[code-02]
+| Depends on | Direction | Protocol or form |
+|---|---|---|
+| Markdig | Outbound | Library for rendering <!-- ^[smartdocs-web-shared/code-17] --> |
+| [Host](02-host-application.md) and [browser client](03-browser-client.md) | Inbound | Project references <!-- ^[smartdocs-web-shared/code-01] --> |
 
 ## 🧭 Design decisions
 
-**Put the rules in the library, not in the builder.** `NavRules` is pure and shared ^[code-13,code-14,code-15], and the library is referenced by both sides ^[code-01], so the server's tree and the browser's tree cannot diverge in labelling or ordering.
+**Keep the rules in the library.** Naming and ordering rules sit apart from the host's menu builder, where both sides can reference them. <!-- ^[smartdocs-web-shared/code-01,smartdocs-web-shared/code-13,smartdocs-web-shared/code-14] -->
 
-**Model unknown counts explicitly.** `Coverage` exists so that "we have not looked yet" is representable. ^[code-11,code-12] Without it, an un-walked subtree would have to be rendered as zero — a wrong answer presented with full confidence.
+**Say when a count is unknown.** The coverage state makes "not counted yet" representable. <!-- ^[smartdocs-web-shared/code-11,smartdocs-web-shared/code-12] -->
 
-**Cap front-matter reading.** Reading at most 64 KB bounds the cost of scoring a large document and bounds the damage a pathological file can do. ^[code-18]
+**Cap front-matter reading.** Reading at most 64 KB bounds the cost of a very large file. <!-- ^[smartdocs-web-shared/code-18] -->
 
 ## 🏗️ Physical placement
 
-Referenced by both the host and the client rather than deployed on its own. ^[code-01]
-
-## 🕳️ Open questions
-
-> **Not established**: what the components under `Components/` are and what they render. The dossier records the abstractions, models and rules this library declares, but no record covers its component set. ^[gap]
-
-> **Not established**: there is no test project covering these rules, so the label, ordering and coverage behaviours above are established from the source and not from executed cases. Unit tests for `NavRules`, `FrontMatter`, `PageLoader` and `SpaceRegistry` were sought across the solution and none was found. ^[gap]
-
-> **Not established**: what the Mermaid Markdig extension emits. The two dossiers that record it disagree on what it even is — one records it as a repository-local file that was not read, the other as an external package that could not be read — so neither its nature nor its output is established here. ^[gap]
+The library isn't deployed on its own; it travels with the host and the client that reference it. <!-- ^[smartdocs-web-shared/code-01] -->
 
 ## 🔗 Related
 
-- [System architecture](01-system-architecture.md) — where these rules take effect
-- [The host](02-host-application.md) and [the browser client](03-browser-client.md) — the two sides that implement these abstractions
-- [Reference](../06.00-reference/index.md) — the `metadata.yml` and front-matter schemas in full
+- Read next: [Rendering](06-rendering.md), or [Search](07-search.md)
+- Reference: [Navigation rules](../06.00-reference/06-navigation-rules.md), [Folder metadata schema](../06.00-reference/04-folder-metadata-schema.md) and [Article front matter](../06.00-reference/05-article-front-matter.md)
+- Use case: [Browsing the navigation tree](../04.00-use-cases/02-browsing-the-navigation-tree.md)

@@ -1,0 +1,23 @@
+{
+  "src/docs/_evidence/captures/session-5/sl-actions-workflows.png": "e285724256f2ac930564ac69ef55cc2bef5fe29e51975f8db2423b32fbd0aad6",
+  "src/docs/_evidence/captures/session-5/sl-actions-workflows.provenance.yml": "c4df2bd4326a4f2c63abc5e0a491609e941979014699a61e429bd59b84a12628",
+  "src/docs/_evidence/captures/session-5/sl-build-run.png": "5f8ec52e411d9e4b4410f551fd26549c28728ce82051864008075bef4b568fe2",
+  "src/docs/_evidence/captures/session-5/sl-build-run.provenance.yml": "c27d97babe1cf1286fce9ef4eb70b4ef3c908f65a4e6a4253786a851e8c0b1ed",
+  "src/docs/_evidence/captures/session-5/sl-desktop-release.png": "21685b72549ccbb68f7a8e018a71479a6408daf2946734a3f9717af75c7e6357",
+  "src/docs/_evidence/captures/session-5/sl-desktop-release.provenance.yml": "c65adc100645aa6e74444d6f354694692a0a784ee8a4e3a80cf7bfe301f6a0ef",
+  "src/docs/_evidence/captures/session-5/sl-desktop-run.png": "110c4440605d1ff33ecc23403f52904b136ea965e88aaea0ec7f63c57973a882",
+  "src/docs/_evidence/captures/session-5/sl-desktop-run.provenance.yml": "6ea487e7f339dc4d7228d8fca07910bf3c047d7e848bab5d8765e4d6ddbe0855",
+  "src/docs/_evidence/captures/session-5/sl-docsite-run.png": "73d47260f45c36823341f2af83a82aba041012e94dbac3003882283660cc030a",
+  "src/docs/_evidence/captures/session-5/sl-docsite-run.provenance.yml": "3d60ed49e25e23173952948b682f5ea028be09433a87225dfabea77526cd4dcc",
+  "src/docs/_evidence/captures/session-5/sl-learnhub-run.png": "1f38686e3d2dc228ca9f82b8941f13aaba3eadeb000fe0fb615b87282750d5c2",
+  "src/docs/_evidence/captures/session-5/sl-learnhub-run.provenance.yml": "0a8378c19dab4bc6bad83c9debefd3469e8c08351ace24f1ed8ce000dfc817cd",
+  "src/docs/_evidence/captures/session-5/sl-publish-checks.png": "7530097982cf386c0e691099007fcff99aa81fe7480dfb5e8f32d5334583632d",
+  "src/docs/_evidence/captures/session-5/sl-publish-checks.provenance.yml": "6b7aff2051cac997701b325bf5226c6d88eff9be6c52f506c85f920bad9288ee",
+  "src/docs/_evidence/captures/session-5/sl-publish-run.png": "974d1329e0fc8eb7ed1daa05a1988b84994a8dba2716c65fdca6efc23ee055e0",
+  "src/docs/_evidence/captures/session-5/sl-publish-run.provenance.yml": "c061289ff0ca1373c294e79ed28805ece98d405119b9e6cd23a53dcb8bd7b923",
+  "src/docs/_evidence/captures/session-5/sl-smoke-run.png": "ba9bad79c9d572b964c1302aeca8b18010bf3067cba7ec9e995ab51bb4c18cfe",
+  "src/docs/_evidence/captures/session-5/sl-smoke-run.provenance.yml": "ac00cc4ec9c579a468d47f99ce1b4b43608183552de2cb8adc0743ef011b754f",
+  "src/docs/_evidence/desktop-installer/devops.md": "6d16eaf82c306cf4f635a9e7533185ef730d42c955ed2b11daca53e36590348e",
+  "src/docs/_evidence/pe-artifacts/code.md": "f0ced307c8bd03943cf35b98be1b65bde8d431b61057385b20b467ebe2d2b00f",
+  "src/docs/_evidence/smartdocs-web/devops.md": "9ac54347a1b88528ea87c84bc764eef29b5bfaeaf768b728cbadfdde82aa4ddc"
+}

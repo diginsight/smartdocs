@@ -1,0 +1,15 @@
+{
+  "src/docs/06.00-reference/01-configuration-settings.md": "254c7e46637a2506ff9498b01af66292e2762a835458f94b0f0b690438d738d8",
+  "src/docs/06.00-reference/02-http-endpoints.md": "fbfc71931a5f97c2cd4c074ddbbb5ac5fe2eb8dd106a793688b5b66bb2e9b640",
+  "src/docs/06.00-reference/03-navigation-hub-contract.md": "1e24c7c8c3e090e01bfcd081ec0bb93a65342c23adff349174db0f55221624f8",
+  "src/docs/06.00-reference/04-folder-metadata-schema.md": "3e8433cbaae53a6a8722eb661e6a5f697b1f823b1a82db600f28da2bd2f9625a",
+  "src/docs/06.00-reference/05-article-front-matter.md": "76463fe81018dc813f2c35a43df71ca3c1f10cdc8fc867b1ddd02e15660aa9c0",
+  "src/docs/06.00-reference/06-navigation-rules.md": "ee90bf7e47b32edc137c2c9366125a7a68a6edf4fd288de130ef1826024b2a89",
+  "src/docs/06.00-reference/07-access-file-schema.md": "0b2341fac274d745c4f695abf32d849885f0e6a64398cb226a11e3c73640c317",
+  "src/docs/06.00-reference/08-unified-metadata-contract.md": "7e79d5f7a74dc580444f35309f69215ae89238ced14f8af6e88545be964c5bb1",
+  "src/docs/06.00-reference/09-observability.md": "1d2b046605e5af92f845b13e6efd3c52099daaea1418b15929e43732f01ecf8c",
+  "src/docs/06.00-reference/10-spaces-and-site.md": "1152f025b43546ed34ee67295e9401da72856fbb78ac084926225af4388be406",
+  "src/docs/06.00-reference/11-role-provider-contract.md": "30920869094a8f2e9c5d03d55066fa42dd5c065a1dfb96f9f34d42afb276d1b5",
+  "src/docs/06.00-reference/images/sl-space-switcher.png": "ec72cb0d31a1056a05eb4ad206db0ebc487a6b32607bb682b3d11cab473a3570",
+  "src/docs/06.00-reference/index.md": "6423808bf850b34e006f5651a0637d3467f004fecbb09c78451a2c0cf7103996"
+}

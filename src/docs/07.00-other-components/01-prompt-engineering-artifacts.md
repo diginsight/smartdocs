@@ -2,7 +2,8 @@
 title: "Prompt engineering artifacts"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "The largest artifact family — the rules that govern how the other artifacts are written."
+categories: [repository-documentation, other-components]
+description: "The guidance you use when you create, change or check agents, prompts, instruction files and skills."
 source_sets:
   - invocation-surface
   - artifact-composition
@@ -11,81 +12,95 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-08-18"
-  verified: "2026-08-18"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.30-doc-artifact-family@1.2.5"
   evidence:
-    - dossier: "_evidence/pe-artifacts/code.md"
-      observed: "2026-08-18"
-    - dossier: "_evidence/_discovery.md"
-      observed: "2026-08-18"
-  open_gaps: 3
+    - {dossier: "_evidence/pe-artifacts/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/_discovery.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # Prompt engineering artifacts
 
-## 📚 Table of contents
+Use this family when you create or change the repository's AI guidance: agents, prompts, instruction files and skills. <!-- ^[code-09] --> This page shows how to call it and check your work.
 
-- [🎯 Purpose](#-purpose)
-- [🧭 Behaviour](#-behaviour)
-- [▶️ Invocation surface](#-invocation-surface)
-- [🔗 Composition](#-composition)
-- [⚙️ Bindings](#-bindings)
-- [📤 Outputs](#-outputs)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- **Priority**: 🟡 Tooling <!-- ^[_discovery:component-registry] -->
+- **Grouped by**: declared domain <!-- ^[code-09] -->
+- **Roots**: `.github/` and `.copilot/context/` <!-- ^[code-09] -->
+- **Members**: 146 (72 context files, 32 prompts, 16 instruction files, 12 templates, 9 agents, 5 skills); 3 of the prompts are support files you can't call <!-- ^[code-09,code-02] -->
 
 ## 🎯 Purpose
 
-The component registry derives this family's purpose as governing how AI-customization artifacts are authored and validated. ^[discovery] It is the largest of the four families. ^[code-09]
-
-**Derived from**: declared domain metadata on each artifact, with the containing folder used only where no domain is declared. ^[code-05]
+These artifacts declare the `prompt-engineering` domain. <!-- ^[code-09] --> A declared domain takes precedence over the folder when families are derived. <!-- ^[code-05] -->
 
 ## 🧭 Behaviour
 
-The family's 15 instruction files ^[code-09] each declare an `applyTo` glob and are loaded automatically for any file the glob matches. ^[code-20]
+The repository declares that each rule has one owner that others link to. <!-- ^[code-artifact-composition] --> Instruction files activate by path, agents and prompts are entry points, and hooks are declared to enforce rules at lifecycle events. <!-- ^[code-artifact-composition] -->
 
-Four prompt sub-groups sit under this family rather than forming families of their own: `pe-simple` (3 prompts), `pe-consolidated` (3), `pe-granular` (20) and `pe-meta` (29), 55 prompts in total. ^[code-07]
+```mermaid
+flowchart TB
+    Author["<i class='bi bi-person'></i> Author"] -->|"edits"| File["<i class='bi bi-filetype-md'></i> Guidance file"]
+    Rules["<i class='bi bi-gear'></i> Instruction files"] -->|"load for matching paths"| File
+    File -->|"checked on request"| Checks["<i class='bi bi-terminal'></i> Check scripts"]
+    File -->|"session stops"| Hooks["<i class='bi bi-patch-check'></i> Two Stop hooks"]
+    Hooks -->|"declared to reconcile"| Meta["<i class='bi bi-folder2-open'></i> Metadata companions"]
+```
 
-Four skill-scoped families are declared below the main four; two of them are named for prompt-engineering concerns — `pe-prompt-engineering-validation` (5 artifacts) and `pe-artifact-coherence-check` (3). ^[code-13]
+*Declared ways a guidance file is authored and checked.*
 
-> **Not established**: what any of these artifacts does when invoked. Every member was read as a declaration; no execution log, run record or produced-output artefact tying an invocation to a result exists in the repository. ^[gap]
+The check scripts are declared for local, hook or agent use. <!-- ^[code-checks-outside-ci] --> Two hooks are enabled on `Stop`: a line-ending check with repair, and a metadata reconcile. <!-- ^[code-04] --> Audit history sits in companion files under `.metadata/`. <!-- ^[code-metadata-companions] -->
+
+This page describes what these files and hooks declare, not what happens when they run. <!-- ^[code-artifact-composition,code-04] -->
 
 ## ▶️ Invocation surface
 
-| Type | How it is reached |
-|---|---|
-| Agent | named by the user ^[code-18] |
-| Prompt | a slash command ^[code-19] |
-| Instruction file | automatically, for any file its `applyTo` glob matches ^[code-20] |
-| Skill | discovered from its description ^[code-21] |
-| Context file | retrieved by semantic search rather than declared invocation ^[code-22] |
-| Template | referenced by a consuming prompt, agent or skill ^[code-23] |
-| Prompt snippet | included by file reference ^[code-23] |
+| To | Invoke | Example |
+|---|---|---|
+| Create or change an artifact <!-- ^[code-09] --> | a prompt, by slash command <!-- ^[code-19] --> | `/create-or-update-pe-artifact` <!-- ^[code-09,code-19] --> |
+| Update one that exists <!-- ^[code-09] --> | a prompt <!-- ^[code-19] --> | `/update-pe-artifact` <!-- ^[code-09,code-19] --> |
+| Investigate without changing it <!-- ^[code-09] --> | a prompt <!-- ^[code-19] --> | `/investigate-pe-artifact` <!-- ^[code-09,code-19] --> |
+| Align shared guidance with peer repositories <!-- ^[code-peer-alignment-tool] --> | a prompt <!-- ^[code-19] --> | `/align-pe-artifacts` <!-- ^[code-19,code-peer-alignment-tool] --> |
+| Check artifact coherence <!-- ^[code-13] --> | a skill, found by its description <!-- ^[code-21] --> | `pe-artifact-coherence-check` <!-- ^[code-13] --> |
+| Check category folders <!-- ^[code-guidance-check-tools] --> | a script <!-- ^[code-guidance-check-tools] --> | `python scripts/pe/guidance_checks.py check-categories` <!-- ^[code-guidance-check-tools] --> |
+| Check metadata companions <!-- ^[code-metadata-tooling] --> | a script <!-- ^[code-metadata-tooling] --> | `python scripts/pe/doc_metadata.py check` <!-- ^[code-metadata-tooling] --> |
+
+On 30 December 2026 the metadata companions check reported known leftovers, old change-log files under `.copilot/legacy` and one duplicate identifier, and ended with exit code 1, so compare its list with the previous run instead of expecting a clean result. <!-- ^[code-metadata-tooling,code-legacy-archive] -->
+
+To preview a rebuilt context index, run this from the repository root and compare the result with that category's `README.md`: <!-- ^[code-generated-indexes] -->
+
+```powershell
+python scripts/pe/guidance_checks.py generate-readme `
+  --structure .copilot/config/guidance/structure-register.yml `
+  --category 09.00-artifact-engineering `
+  --version 1.0.4 --last-updated 2026-12-30 `
+  --output artifacts/readme-preview.md
+```
+
+You can also pick an agent by name: `09.10-artifact-engineering researcher`, `builder` or `validator`, and for guidance about guidance, `09.90-artifact-engineering-meta designer`, `builder`, `optimizer` or `validator`. <!-- ^[code-09,code-18] -->
 
 ## 🔗 Composition
 
-The family's 44 templates, 43 context files, 15 instruction files and 32 agents ^[code-09] reach a session by three different mechanisms: a template is referenced by a consuming prompt, agent or skill ^[code-23]; a context file is retrieved by semantic search ^[code-22]; an instruction file loads automatically for any file its glob matches ^[code-20].
-
-It holds the largest agent population of the four families — 32, against 11, 3 and 1. ^[code-09,code-10,code-11,code-12]
-
-`.github/copilot-instructions.md` is declared as the highest-authority artifact and injected last into every system prompt. ^[code-24]
+Prompts, agents and skills use templates to shape output. <!-- ^[code-23] --> Context files hold contracts and methods and have no callable name. <!-- ^[code-22] -->
 
 ## ⚙️ Bindings
 
-Instruction files bind by glob: each declares an `applyTo` pattern and is loaded for any file that pattern matches. ^[code-20]
+Each instruction file declares an `applyTo` pattern and loads for matching files. <!-- ^[code-20] --> `.github/copilot-instructions.md` directs a session to load `AGENTS.md`, which is the authority for roles and safety limits. <!-- ^[code-repository-bootstrap] -->
 
 ## 📤 Outputs
 
-Not observable from this repository. See the gap above.
+You get guidance files, plus a capability map and context indexes that are declared generated. <!-- ^[code-artifact-composition,code-generated-indexes] --> Don't edit the generated files by hand. <!-- ^[code-generated-indexes] -->
 
-## 🕳️ Open questions
+## ⚠️ What can go wrong
 
-> **Not established**: whether the four prompt sub-groups represent a deliberate maturity progression or an incremental accumulation. The sub-groups were confirmed as sub-groups rather than families ^[code-07]; nothing states why they are separated that way. ^[gap]
-
-> **Not established**: whether every template, snippet and context reference in these artifacts resolves to an existing file. A coherence-check skill is declared for exactly this purpose, but no recorded run of it exists. ^[gap]
+- No workflow references these checks, so run them before you share a change. <!-- ^[code-checks-outside-ci] -->
+- The registers can lag: one states 487 artifacts (19/11/2026), another 445 (07/11/2026). <!-- ^[code-guidance-registers] -->
+- Four other hook declarations are disabled, including health and staleness checks. <!-- ^[code-04] -->
+- Some roles in `AGENTS.md` are declared `none`, which blocks actions that depend on them. <!-- ^[code-repository-bootstrap] -->
 
 ## 🔗 Related
 
-- [Other Components](index.md) — the other families and the unparented set
-- [Application development artifacts](02-application-development-artifacts.md) — the family that produced this documentation set
+- [Other components](index.md)
+- [Application development artifacts](02-application-development-artifacts.md)
+- [Article writing artifacts](03-article-writing-artifacts.md)

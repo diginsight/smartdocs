@@ -17,109 +17,145 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-12-27"
-  verified: "2026-11-17"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  traceability_migrated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.20-doc-architecture-page@1.7.1"
   evidence:
     - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-11-17"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/configuration.md"
-      observed: "2026-11-17"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/data.md"
-      observed: "2026-08-18"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/devops.md"
       observed: "2026-08-18"
-    - dossier: "_evidence/smartdocs-web/security.md"
-      observed: "2026-10-28"
-  open_gaps: 2
+    - dossier: "_evidence/smartdocs-web-client/code.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-authorization/code.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-content/data.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/desktop-installer/code.md"
+      observed: "2026-12-30"
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # The host — Diginsight.SmartDocs.Web
 
+The host is the server program behind every SmartDocs site. This page follows it from start-up to one answered request, and then shows where it runs. <!-- ^[smartdocs-web/code-01] -->
+
 ## 📚 Table of contents
 
-- [🎯 Purpose and context](#-purpose-and-context)
-- [🧱 Structure](#-structure)
-- [🔀 Key flows](#-key-flows)
-- [🔗 Dependencies](#-dependencies)
-- [🧭 Design decisions](#-design-decisions)
-- [🏗️ Physical placement](#-physical-placement)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Purpose and context](#purpose-and-context)
+- [🧱 Structure](#structure)
+- [🔀 Key flows](#key-flows)
+- [🔗 Dependencies](#dependencies)
+- [🧭 Design decisions](#design-decisions)
+- [🏗️ Physical placement](#physical-placement)
+- [🔗 Related](#related)
+
 ## 🎯 Purpose and context
 
-The host is where every decision in this system is made concrete. It reads configuration, decides which content sources exist, wires the cache, exposes the HTTP and SignalR surfaces, renders the first paint server-side and then hands the page to WebAssembly. It is the only project the pipeline publishes and deploys. ^[devops-10]
+The host serves pages, menus and search, decides what each reader may see, renders the first view of a page and then hands over to the [browser client](03-browser-client.md). <!-- ^[smartdocs-web/code-01,smartdocs-web/code-05,smartdocs-web/code-46,smartdocs-web/code-search-enablement] --> The web deployment publishes this project, and the SmartDocs Desktop installer packages the same one. <!-- ^[smartdocs-web/devops-10,desktop-installer/code-build] -->
 
 ## 🧱 Structure
 
-| Part | Responsibility | Established by |
-|---|---|---|
-| `Program.cs` | The whole composition root, top to bottom | ^[code-01] |
-| `ContentSources/` | The per-space source factory and the cache wrapper around it | ^[code-08,code-09] |
-| `Navigation/` | `DynamicNavBuilder`, `CachedDynamicNavBuilder`, `NavChangePublisher`, `NavHub` | ^[code-18,code-23,code-34,code-35] |
-| `Endpoints/` | `ContentEndpoints`, `NavEndpoints`, `TestContentEndpoints` | ^[code-10,code-11,code-17] |
-| `Authorization/` | Access-file facts, effective requirements, per-space role expansion, and request-scoped filtering | ^[code-46,code-47,code-48] |
-| `RoleProviderLoader`, `RoleProviderSignInHook` | Default or module-based startup selection and bounded replacement-role resolution at sign-in | ^[code-106,code-107] |
-| `Caching/` | `ContentPathCacheKey`, the value type keying the content cache by space and path | ^[data-12] |
-| `Observability.cs`, `ObservabilityManager.cs` | Diginsight, OpenTelemetry and log4net setup | ^[code-02] |
+| Part | Responsibility |
+|---|---|
+| `Program.cs` | Composes the whole application, from logging to endpoints <!-- ^[smartdocs-web/code-01,smartdocs-web/code-startup-order] --> |
+| `ContentSources/` | A folder or Blob source per space and the cache over them <!-- ^[smartdocs-web/code-08,smartdocs-web/code-09] --> |
+| `Navigation/` | Builds menu levels, counts articles and pushes changes <!-- ^[smartdocs-web/code-23,smartdocs-web/code-36,smartdocs-web/code-nav-change-publication] --> |
+| `Endpoints/` | Pages, raw content, menus, search, sign-in and site data <!-- ^[smartdocs-web/code-61,smartdocs-web/code-10,smartdocs-web/code-search-route-query,smartdocs-web/code-54,smartdocs-web/code-route-site] --> |
+| `Search/` | Builds or downloads search indexes and answers queries <!-- ^[smartdocs-web/code-search-store] --> |
+| `Authorization/` | Access requirements, role handling and filtering per request <!-- ^[smartdocs-web/code-46,smartdocs-web/code-47] --> |
+| `Desktop/` | The mode that runs the host as the viewer <!-- ^[smartdocs-web/code-desktop-host-configuration,smartdocs-web/code-desktop-window] --> |
+| `Observability.cs`, `ObservabilityManager.cs` | Logging and tracing setup <!-- ^[smartdocs-web/code-02,smartdocs-web/code-obs-early-logging] --> |
 
 ## 🔀 Key flows
 
 ### Startup, in order
 
-Observability comes first — before the builder exists — so that the composition itself is traced. ^[code-02] Then configuration is layered, including an out-of-tree overlay read from `ExternalConfigurationFolder` under the name given by `AppsettingsEnvironmentName`. ^[code-03,configuration-04]
+1. Logging starts before the application builder exists, so start-up itself is logged. <!-- ^[smartdocs-web/code-02] -->
+2. The builder reads configuration. A web run uses the deployment's settings layers; a desktop run replaces them with its own. <!-- ^[smartdocs-web/code-03,smartdocs-web/configuration-precedence-desktop] -->
+3. Telemetry and base services are registered. <!-- ^[smartdocs-web/code-startup-order] -->
+4. The `Site` settings are bound and, outside desktop mode, each space is completed from its root `metadata.yml`. <!-- ^[smartdocs-web/code-startup-order,smartdocs-web/code-space-compose-precedence] -->
+5. Settings are validated; a broken value stops the start. <!-- ^[smartdocs-web/code-startup-configuration-failures] -->
+6. Sign-in, caching, content, access, navigation and background services are registered. <!-- ^[smartdocs-web/code-startup-order] -->
+7. The application is built, the request pipeline and endpoints are added, change publication is wired, and the host starts listening. <!-- ^[smartdocs-web/code-startup-order,smartdocs-web/code-35] -->
 
-Then, in sequence: the observability and telemetry registrations; Razor components with interactive WebAssembly; the `Site` options bound and eagerly resolved; the space registry; one cached content source per space; the SignalR hub; the navigation change publisher. ^[code-04,code-05,code-06,code-07,code-09,code-18,code-35]
+After startup, a background warm-up fills menu levels and counts, unless `Site:NavigationWarmupEnabled` is false. It waits for the first response or two seconds, starts from a saved snapshot of counts, then walks the top folders one at a time and pushes updated counts. <!-- ^[smartdocs-web/code-36,smartdocs-web/code-51] --> The snapshot path is `Site:MetricsSnapshotPath`, or a file beside the binaries. <!-- ^[smartdocs-web/code-37] -->
 
-Outside `Development`, the pipeline adds an exception handler at `/error`, HSTS, and HTTPS redirection; antiforgery and static assets apply in every environment. ^[code-38] When `AzureAd:ClientId` is nonblank, Microsoft Identity Web registers reader sign-in and authentication runs immediately before `ReaderAccess` initialization. Authorization then happens through that scoped service rather than a blanket fallback policy. ^[code-46,code-54]
+### The path of one request
 
-The server checks the exact file selected by the shared rendered-page cache, filters navigation and shell responses, and composes visible totals before returning them. ^[code-20,code-49,code-50] Sign-in and sign-out are full-page transitions; the bootstrap carries display and sign-out-form state, not permission authority. ^[code-54,code-55]
+Take a signed-in reader who opens `/guides/setup` (a made-up address) on a hosted site:
+
+1. **Protect the transport.** Outside the Development environment, the pipeline handles exceptions, and enforces HTTPS with HTTP Strict Transport Security (HSTS) on a web run. <!-- ^[smartdocs-web/code-38,smartdocs-web/code-pipeline-order] -->
+2. **Identify the reader.** Authentication runs when sign-in is enabled, then the reader's access context is set up for this request. <!-- ^[smartdocs-web/code-pipeline-order,smartdocs-web/code-46] -->
+3. **Guard the route.** The request continues, or ends with 401 (sign in first), 403 (not permitted), 404 (nothing there) or 503 (access can't be decided). <!-- ^[smartdocs-web/code-route-page-guard] -->
+4. **Find the file.** The host tries `guides/setup.md`, then `index.md`, `overview.md`, `readme.md` and `README.md` inside `guides/setup/`. <!-- ^[smartdocs-web/code-render-page-candidate-order,smartdocs-web/code-render-route-candidates] -->
+5. **Check that file.** The reader must be allowed to see the exact file selected; a refusal ends the search. <!-- ^[smartdocs-web/code-20] -->
+6. **Render and answer.** The page comes from the cache, a stored rendering or a fresh rendering of the Markdown. <!-- ^[smartdocs-web/code-render-on-demand,smartdocs-web/code-render-stored-read] --> The host adds the reader's filtered starting data to the HyperText Markup Language (HTML) and marks it `private, no-store`. <!-- ^[smartdocs-web/code-55] -->
+
+Later page changes in the browser don't reload the document: the client asks `/_page/…` for the article. <!-- ^[smartdocs-web/code-61,smartdocs-web-client/code-article-fetch] --> If a reader leaves before a menu request finishes, it's recorded as status **499**, a client abort, not a server fault. <!-- ^[smartdocs-web/code-19] -->
 
 ### Selecting reader roles
 
-The host references the neutral authorization contracts, not a provider implementation. With effective `Assembly` blank, the loader registers `EntraIdRoleProvider` and returns without adding the plugin ticket hook. Otherwise it loads the configured module from the running output's `plugins` tree and requires exactly one resolver registration. Path/type/registration failures stop startup. ^[code-105,code-106]
+Without a configured role provider, a reader's roles are those carried by the sign-in token. <!-- ^[smartdocs-authorization/code-builtin-entra-provider] --> With one, the host loads the module named in its settings from the `plugins` folder at startup, and any loading failure stops the start. <!-- ^[smartdocs-authorization/code-module-path-rules,smartdocs-authorization/code-load-failure] --> The role provider runs at sign-in, not on each request, under a time limit; if it fails, the reader stays signed in without roles for a shortened session. <!-- ^[smartdocs-authorization/code-signin-hook,smartdocs-authorization/code-provider-timeout,smartdocs-authorization/code-provider-failure-degraded,smartdocs-authorization/code-provider-no-result-cache] --> It returns role names only; each space's policy turns them into permissions. <!-- ^[smartdocs-authorization/code-permission-authority] -->
 
-The plugin hook runs after the previous ticket handler, clears previous global/scoped role claims, and resolves replacement roles under an enforced timeout. Failed resolution retains authentication without roles and caps the session at `DegradedSessionLifetime`. Successful results are filtered to valid roles/configured scopes. Resolution runs at sign-in, not on each request. ^[code-107] `SpaceVisibilityEvaluator` still derives permissions only from each space's own policy, using global roles plus matching `RoleScope` assignments. ^[code-108]
+The viewer loads a role provider only when role-based access is switched on, and fails the sign-in if roles can't be resolved. <!-- ^[smartdocs-authorization/code-desktop-loading,smartdocs-authorization/code-desktop-resolution] --> See [Authentication and access](08-authentication-and-access.md) and [Desktop viewer](09-desktop-viewer.md).
 
-> **Evidence gap — desktop and delegated plugins.** The dossier predates the [desktop reader implementation](../../Diginsight.SmartDocs.Web/Desktop/DesktopViewer.Access.cs). The preceding ticket and cookie flow describes hosted startup. Desktop starts signed out and offers sign-in on demand. By default it shows all valid local files, even after sign-in. Only `--rbacenabled true` loads a configured role plugin and filters by the reader's permissions. A failed lookup leaves the viewer signed out instead of issuing a degraded ticket. Successful sign-in reloads the page and reconnects live navigation.
->
-> For a plugin that calls an API as the reader, declare the API scope through `IUserDelegatedRoleProviderModule`. Prefer the optional [IDelegatedTokenSource](../../Diginsight.SmartDocs.Authorization.Abstractions/IRoleProvider.cs), for example `await source.GetAccessTokenAsync([scope], cancellationToken)`. Hosted acquisition uses the current sign-in ticket. Desktop uses the public client's in-memory account. On an older hosted installation without the source, retain the existing `ITokenAcquisition` path with the ticket principal. Don't fall back after an acquisition failure. A plugin that depends on that hosted service needs updating before [desktop role resolution](../../../devops/client/README.md#choose-reader-access).
-
-### Warm-up
-
-After the application is built a background warm-up runs: it seeds folder metrics from a snapshot, discovers root branches, warms the index and every level, then pushes reader-filtered ready counts. ^[code-36,code-52] Snapshot format 2 includes per-space-compatible cells and `rootOwn`; incompatible snapshots are ignored and rebuilt. ^[code-51] The snapshot path comes from `Site:MetricsSnapshotPath`, or falls back beside the binaries. ^[code-37]
-
-### Cancellation
-
-An endpoint filter maps `OperationCanceledException` raised on the request's own cancellation token to HTTP **499**. ^[code-19] A reader navigating away mid-request is recorded as a client abort rather than as a server fault — a distinction that matters once you start reading the traces. ^[security-20]
+<!-- human-authored: preserved across regeneration -->
+> A role provider that calls an API as the reader declares the scope and gets its token from the host; the [role provider extension contract](../06.00-reference/11-role-provider-contract.md) has the rest.
 
 ## 🔗 Dependencies
 
-The host renders Razor components server-side and hands interactivity to WebAssembly. ^[code-05] It is the project that takes the Diginsight observability, SmartCache, Azure Blob and SignalR dependencies. ^[code-02,code-08,code-18,configuration-18]
+| Depends on | Direction | Protocol or form |
+|---|---|---|
+| [Browser client](03-browser-client.md) | Inbound requests, outbound live updates | HTTP and SignalR <!-- ^[smartdocs-web/code-61,smartdocs-web/code-route-hub] --> |
+| [Shared library](04-shared-library.md) and role provider contracts | Outbound | Project references <!-- ^[_discovery:application-project-dependencies] --> |
+| Content storage | Outbound | Files, or Azure Blob Storage <!-- ^[smartdocs-web/data-content-ingress] --> |
+| Redis and Azure Service Bus | Outbound, optional | Cache store and invalidation messages <!-- ^[smartdocs-web/code-cache-registration] --> |
 
 ## 🧭 Design decisions
 
-**One cached source per space, composed at startup.** A local factory creates a filesystem or a blob source according to the space's `Source` value ^[code-08], and each is wrapped in a `CachedContentSource` and registered in a space registry ^[code-09]. The choice is therefore made once, at composition, not per request.
+**Sources are chosen at startup.** Each space gets a folder or Blob source according to its `Source` value, and one cache sits in front of all of them. <!-- ^[smartdocs-web/code-08,smartdocs-web/code-09] --> See [Sources and storage](10-sources-and-storage.md).
 
-**Blob access without a key.** `BlobContentSource` authenticates with `DefaultAzureCredential`; no account key, shared-access signature or connection string is accepted. ^[security-08]
+**Blob access without a key.** The Blob source signs in with `DefaultAzureCredential` and accepts no account key or connection string. <!-- ^[smartdocs-web/data-06] -->
 
-**Test-only endpoints behind a configuration gate.** The content-mutation and nav-metrics diagnostic routes are mapped only when `Testing:ContentMutationEnabled` is true. ^[code-17,configuration-21] They are absent from the route table entirely when the flag is off, rather than present and refusing.
+**Test-only endpoints don't exist by default.** The content-change and menu-metrics diagnostic routes are mapped only when `Testing:ContentMutationEnabled` is true. <!-- ^[smartdocs-web/code-17,smartdocs-web/configuration-21] -->
 
-**Cache invalidation guarded by a comparison that does not leak timing.** The invalidate endpoint compares the supplied `X-Invalidate-Key` against `Site:InvalidateApiKey` using `CryptographicOperations.FixedTimeEquals`, a constant-time comparison, and returns `401` on mismatch. ^[code-15,security-05]
+**Guard the change report.** Set a notification key for every hosted site; requests to refresh its content must then present it. <!-- ^[smartdocs-web/code-15] --> The key is `Site:InvalidateApiKey`. `POST /_nav/invalidate` compares it with the `X-Invalidate-Key` header in fixed time and returns 401 on a mismatch. <!-- ^[smartdocs-web/code-15] --> The repository's workflows take one secret for both sides: deployment writes it to the site's settings, and content publication sends it. <!-- ^[smartdocs-web/devops-secret-roles] -->
 
 ## 🏗️ Physical placement
 
-Published self-contained for a Windows runtime identifier ^[devops-10], zipped and pushed to Azure App Service ^[devops-12], with a smoke check closing the deploy ^[devops-19]. The published output has its zero-byte Brotli assets pruned and the static-asset endpoint manifest rewritten to match — a repair step the pipeline performs before packaging. ^[devops-11]
+In the hosted setup the server runs in Azure App Service, content sits in Blob storage, and the browser client runs on each reader's device. Two separate workflows deliver the application and the content. The dashed link is optional.
 
-## 🕳️ Open questions
+```mermaid
+flowchart TB
+    Deploy["<i class='bi bi-github'></i> Deployment workflow"]
+    Publish["<i class='bi bi-github'></i> Content publication workflow"]
+    Reader["<i class='bi bi-browser-edge'></i> Reader's browser: client"]
+    Host["<i class='bi bi-server'></i> Azure App Service: host"]
+    Blob[("<i class='bi bi-cloud'></i> Blob storage: content")]
+    Companions[("<i class='bi bi-database'></i> Redis and Service Bus")]
 
-The invalidation endpoint has a configuration-dependent management guard. ^[security-05,security-06] Whether it is adequately configured in a deployed instance remains an operational verification question.
+    Deploy -->|"builds and uploads the application"| Host
+    Publish -->|"uploads content"| Blob
+    Publish -->|"reports changed paths"| Host
+    Reader -->|"asks for pages and menus"| Host
+    Host -->|"reads content"| Blob
+    Host -.->|"shares cache changes"| Companions
+```
 
-> **Not established**: whether either deployed environment supplies an invalidation key. The pipeline writes `Site__InvalidateApiKey` only when the corresponding optional secret is present, and whether it is configured is a repository-settings fact this repository does not carry. ^[gap]
+*Where each part runs once deployed.*
+
+The application is published self-contained for Windows, <!-- ^[smartdocs-web/devops-10] --> zipped and uploaded to Azure App Service, <!-- ^[smartdocs-web/devops-12] --> and checked with a request that must succeed. <!-- ^[smartdocs-web/devops-19] --> Before packaging, the workflow removes empty Brotli-compressed files and updates the file list to match. <!-- ^[smartdocs-web/devops-11] --> The publication workflow uploads content and then reports the changed paths to the host. <!-- ^[smartdocs-content/data-14,smartdocs-content/data-16] --> On a developer machine, a space can read a local folder instead. <!-- ^[smartdocs-web/data-03] --> See [Physical architecture](../05.00-infrastructure/03-physical-architecture.md).
 
 ## 🔗 Related
 
-- [System architecture](01-system-architecture.md) — how this fits with the client, shared library, and authorization contracts
-- [Caching and invalidation](05-caching-and-invalidation.md) — the cache this host composes
-- [Reference](../06.00-reference/index.md) — the endpoints and settings named above
-- [Security](../09.00-security/index.md) — the posture that follows from the middleware pipeline above
+- Read next: [The browser client](03-browser-client.md), or [Caching and invalidation](05-caching-and-invalidation.md)
+- Reference: [HTTP and hub endpoints](../06.00-reference/02-http-endpoints.md) and [Configuration settings](../06.00-reference/01-configuration-settings.md)
+- Use cases: [Deploying the application](../04.00-use-cases/04-deploying-the-application.md) and [Reading a document](../04.00-use-cases/01-reading-a-document.md)
+- Security: [Authentication and access control](../09.00-security/02-authentication-and-access-control.md)

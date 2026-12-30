@@ -2,7 +2,7 @@
 title: "System architecture"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "The whole of Diginsight SmartDocs — the parts, the request path, and the decisions that shaped them."
+description: "The whole of Diginsight SmartDocs — who it talks to, which parts make it up, and the decisions that shaped them."
 source_sets:
   - composition-root
   - entry-points
@@ -15,173 +15,199 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-12-22"
-  verified: "2026-11-17"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  traceability_migrated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.21-doc-system-architecture@1.0.0"
   evidence:
     - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-11-17"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/configuration.md"
-      observed: "2026-11-17"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/data.md"
-      observed: "2026-08-18"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/environment.md"
       observed: "2026-08-18"
+    - dossier: "_evidence/smartdocs-web/devops.md"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web-client/code.md"
-      observed: "2026-10-28"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web-shared/code.md"
-      observed: "2026-10-28"
-  open_gaps: 3
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-authorization/code.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-content/data.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/prerender-tool/code.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/desktop-installer/code.md"
+      observed: "2026-12-30"
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # System architecture
 
+This page shows the whole of SmartDocs: who uses it, which parts make it up and how they work together. Read it first, so you can place any other page of this chapter.
+
 ## 📚 Table of contents
 
-- [🎯 Purpose and context](#-purpose-and-context)
-- [🧱 Structure](#-structure)
-- [🔀 Key flows](#-key-flows)
-- [🔗 Dependencies](#-dependencies)
-- [🧭 Design decisions](#-design-decisions)
-- [🏗️ Physical placement](#-physical-placement)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Purpose and context](#purpose-and-context)
+- [🧭 System context](#system-context)
+- [🧱 Structure](#structure)
+- [🔀 Key flows](#key-flows)
+- [🔗 Dependencies](#dependencies)
+- [🛡️ Cross-cutting structure](#cross-cutting-structure)
+- [💡 Design decisions](#design-decisions)
+- [🏗️ Physical placement](#physical-placement)
+- [🔗 Related](#related)
+
 ## 🎯 Purpose and context
 
-Diginsight SmartDocs serves a documentation site whose content is Markdown and whose structure is the shape of the content itself. The central design commitment is that **nothing is pre-computed**: a document is rendered when it is requested, and the navigation tree is discovered when it is browsed. Everything else in the architecture follows from paying that cost at request time and then working hard not to pay it twice.
+Diginsight SmartDocs turns folders of Markdown files into a documentation website. Readers browse a menu that mirrors the folders, read pages and search them; authors only publish files. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-23,smartdocs-web/code-search-corpus] -->
+
+The central design commitment is that a page doesn't need a site build: it can be turned into HyperText Markup Language (HTML) when it's first requested, and the menu is discovered level by level as it's browsed. <!-- ^[smartdocs-web/code-render-on-demand,smartdocs-web/code-23] --> Most of the architecture follows from doing that work on demand and then avoiding doing it twice.
+
+## 🧭 System context
+
+Readers use a web browser. Content lives in a local folder or in Azure Blob Storage, separately for each *space*, which is one independently configured set of content mounted in the site. <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-web/code-08] --> Sign-in, a shared cache store and a message service are optional. In the diagram, dashed arrows are optional connections.
 
 ```mermaid
-flowchart LR
-    Reader[Reader<br/>browser]
-    Host[SmartDocs Web<br/>ASP.NET Core host]
-    Store[(Content store<br/>filesystem or blob)]
-    Author[Author<br/>via pipeline]
+flowchart TB
+    Reader["<i class='bi bi-person'></i> Reader"]
+    Publisher["<i class='bi bi-person'></i> Author or publisher"]
+    System["<i class='bi bi-server'></i> SmartDocs"]
+    Identity["<i class='bi bi-key'></i> Identity provider"]
+    Store[("<i class='bi bi-cloud'></i> Content folder or Blob storage")]
+    Companions[("<i class='bi bi-database'></i> Redis and Service Bus")]
 
-    Reader -->|HTTP, SignalR| Host
-    Host -->|read documents| Store
-    Author -->|publish content| Store
+    Reader -->|"reads and searches"| System
+    Publisher -->|"publishes files"| Store
+    Publisher -->|"reports changed paths"| System
+    System -->|"reads content"| Store
+    System -.->|"sends readers to sign in"| Identity
+    System -.->|"shares cache changes"| Companions
 ```
+
+*Who and what SmartDocs talks to.*
+
+A publisher of Blob content can report changed paths to the running site, which then refreshes what it holds. <!-- ^[smartdocs-content/data-16,smartdocs-web/data-content-ingress] --> Sign-in uses Microsoft Entra when a client identifier is configured. <!-- ^[smartdocs-web/configuration-28,smartdocs-web/configuration-40] --> Redis and Azure Service Bus are used only when configured. <!-- ^[smartdocs-web/configuration-19,smartdocs-web/configuration-20] -->
 
 ## 🧱 Structure
 
-| Part | Responsibility | Established by |
-|---|---|---|
-| `Diginsight.SmartDocs.Web` | Hosts everything: composes services, exposes the HTTP and SignalR surfaces, renders server-side | composition root and hub mapping ^[smartdocs-web/code-01,smartdocs-web/code-05,smartdocs-web/code-18] |
-| `Diginsight.SmartDocs.Web.Client` | Runs the interactive shell in the browser under WebAssembly | client project kind ^[smartdocs-web-client/code-01] |
-| `Diginsight.SmartDocs.Web.Shared` | Holds every type both sides use — abstractions, the navigation model, the rendering model, the site model | project references from both other projects ^[smartdocs-web-shared/code-01,smartdocs-web-shared/code-03] |
-| `Diginsight.SmartDocs.Authorization.Abstractions` | Defines the role resolver, global/scoped result, and module-registration contracts shared by the host and separately built providers | ^[smartdocs-web/code-105] |
-| Content store | Supplies document bytes through a per-space filesystem or Blob source | per-space source factory ^[smartdocs-web/code-08] |
+The product is a server application (the *host*) and an application that runs in the reader's browser, with a library they both use. <!-- ^[_discovery:application-project-dependencies] --> A small contracts library lets a separately built role provider supply reader roles. <!-- ^[smartdocs-authorization/code-contracts-project,smartdocs-authorization/code-module-interface] --> The diagram shows only what passes between parts while the site runs; the two libraries are code the parts are built with, so only the first table lists them.
 
-The shared library holds `IContentSource`, `IMarkdownRenderer`, `INavProvider` and `PageLoader`. ^[smartdocs-web-shared/code-04,smartdocs-web-shared/code-06,smartdocs-web-shared/code-07,smartdocs-web-shared/code-21] The host registers rendering; the browser resolves rendered pages over HTTP rather than registering the renderer independently. ^[smartdocs-web-shared/code-03,smartdocs-web-client/code-04]
+```mermaid
+flowchart TB
+    Client["<i class='bi bi-browser-edge'></i> Browser client"]
+    Host["<i class='bi bi-server'></i> SmartDocs host"]
+    Plugin["<i class='bi bi-people'></i> Role provider"]
+    Store[("<i class='bi bi-cloud'></i> Content storage")]
+
+    Client <-->|"requests, pages and live updates"| Host
+    Host <-->|"reads Markdown, assets and settings"| Store
+    Host <-.->|"sends the reader, gets role names"| Plugin
+```
+
+*What the parts exchange while SmartDocs runs; the dashed links apply only with a role provider, at sign-in.*
+
+| Part | Responsibility |
+|---|---|
+| [Host](02-host-application.md), `Diginsight.SmartDocs.Web` | Serves content, menus and search, decides what each reader may see, and renders the first view of a page <!-- ^[smartdocs-web/code-01,smartdocs-web/code-05,smartdocs-web/code-46] --> |
+| [Browser client](03-browser-client.md), `Diginsight.SmartDocs.Web.Client` | Runs the interactive application in the browser with WebAssembly <!-- ^[smartdocs-web-client/code-01,smartdocs-web-client/code-15] --> |
+| [Shared library](04-shared-library.md), `Diginsight.SmartDocs.Web.Shared` | Carries the rendering, navigation, search and space types used on both sides <!-- ^[smartdocs-web-shared/code-01,smartdocs-web-shared/code-search-types] --> |
+| `Diginsight.SmartDocs.Authorization.Abstractions` | Defines what a role provider must implement <!-- ^[smartdocs-authorization/code-role-provider-interface,smartdocs-authorization/code-module-interface] --> |
+| Content storage | Holds each space's Markdown, assets and folder settings <!-- ^[smartdocs-web/data-01,smartdocs-web/data-mounted-namespace] --> |
+
+The next table gives the run-time exchanges in words, with their protocols.
+
+| From | To | What passes |
+|---|---|---|
+| Browser client | Host | Requests over Hypertext Transfer Protocol (HTTP) for pages, menus and search <!-- ^[smartdocs-web-client/code-02,smartdocs-web-client/code-article-fetch,smartdocs-web-client/code-12,smartdocs-web-client/code-search-server] --> |
+| Host | Browser client | Live-update messages over a SignalR connection that the client opens <!-- ^[smartdocs-web/code-nav-hub-contract,smartdocs-web-client/code-hub-events] --> |
+| Host | Content storage | Reads of content, per space <!-- ^[smartdocs-web/code-08,smartdocs-web/data-content-ingress] --> |
+| Host | Role provider | At sign-in, the signed-in reader goes in and role names come back <!-- ^[smartdocs-authorization/code-signin-hook,smartdocs-authorization/code-provider-input,smartdocs-authorization/code-role-provider-interface] --> |
+
+The repository's automation publishes no NuGet package, including the role provider contracts. <!-- ^[smartdocs-web/devops-no-package-publication] --> If you build a role provider, build it against the source of the host you deploy, and see the [role provider extension contract](../06.00-reference/11-role-provider-contract.md).
+
+Two related programs sit beside the product. A command-line tool can render pages and build a search index before publication. <!-- ^[prerender-tool/code-command-line,prerender-tool/code-generate-output,prerender-tool/code-search] --> A Windows installer packages the host as [SmartDocs Desktop](09-desktop-viewer.md), a viewer for local folders. <!-- ^[desktop-installer/code-payload,desktop-installer/code-context-menu] -->
 
 ## 🔀 Key flows
 
 ### Serving a page
 
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant H as Host
-    participant P as PageLoader
-    participant S as Content source
-    participant M as Markdig
+The host finds the file behind an address by trying a fixed list of names, checks that the reader may see the file it selected, and returns the rendered page. A refusal is final: it never tries another file instead. <!-- ^[smartdocs-web/code-render-route-candidates,smartdocs-web/code-20] --> [Rendering](06-rendering.md) follows a page from Markdown to the screen, and [the host](02-host-application.md) follows one request.
 
-    B->>H: GET /some/path
-    H->>P: resolve path
-    loop candidate names
-        P->>S: try candidate
-        alt found
-            S-->>P: bytes
-        else not found
-            S-->>P: miss
-        end
-    end
-    P->>M: render Markdown
-    M-->>H: HTML
-    H->>H: authorize the exact selected content key
-    alt visible
-        H-->>B: page
-    else hidden
-        H-->>B: missing-page response, no candidate fallback
-    end
-```
+### Reader access
 
-The shared loader retains its ordered candidate ladder, but a handled rendered-page resolution takes precedence. ^[smartdocs-web-shared/code-21] The host authorizes the exact content key selected by the rendered-page cache; a hidden result is terminal, not permission to try a different file. ^[smartdocs-web/code-20,smartdocs-web-shared/code-33]
-
-### Reader access at the response boundary
-
-The host initializes request-scoped `ReaderAccess` after optional authentication and before bootstrap, route guarding, and endpoint execution. ^[smartdocs-web/code-46] Every space combines the site default, deployment floor, and access-file requirement; a signed-in reader's roles grant permissions only through that space's own file. All required permissions must be covered. ^[smartdocs-web/code-47]
-
-Reader authentication stays with Entra in either role mode. Blank effective provider `Assembly` leaves the default role path unchanged; an explicitly configured module under `plugins` resolves replacement roles at fresh sign-in. The host selects once at startup and rejects an invalid configured plugin without fallback. ^[smartdocs-web/code-106,smartdocs-web/code-107] Each space then expands the reader's global roles plus roles matching its explicit `RoleScope` through its own policy. Provider output isn't permission authority. ^[smartdocs-web/code-108]
-
-Shared caches hold content facts, not reader-filtered responses. Navigation uses source-folder provenance for ownership, so a displayed route isn't an authorization key. ^[smartdocs-web/code-48,smartdocs-web/code-49] The one exception is the root's generated Home link, which has no source folder: it stays whenever the reader sees the space mounted at the root or anything outside spaces, so a hidden root-mounted space leaves the root level unchanged. ^[smartdocs-web/code-62,smartdocs-web/code-68] See [Security](../09.00-security/index.md) and the [access-file schema](../06.00-reference/07-access-file-schema.md).
+Each space combines the site's default requirement, the deployment's minimum and its own access policy; a reader needs every required permission. <!-- ^[smartdocs-web/code-47] --> Reader-specific filtering happens on each response, while shared caches hold content facts. <!-- ^[smartdocs-web/code-46,smartdocs-web/code-cache-reader-verdicts] --> [Authentication and access](08-authentication-and-access.md) explains the decision, including role providers.
 
 ### Building the sidebar
 
-The navigation tree is never materialised whole. `DynamicNavBuilder` builds **one level** at a time: list the children of a prefix, score each of them concurrently, drop the ones the rules exclude, classify the survivors, sort, and return. ^[smartdocs-web/code-23,smartdocs-web/code-24]
-
-Scoring is where the cost sits, because each folder means reading a `metadata.yml` and each file means reading front matter. ^[smartdocs-web/code-26] Those reads are independent, so they run concurrently at the medium concurrency tier, and the final order comes from an explicit sort rather than from completion order. ^[smartdocs-web/code-23,configuration-12]
-
-Classification decides what a child *is*. A folder becomes a section when it holds subfolders or more than one article; a folder holding exactly one article — or only an index and a readme — collapses into a leaf pointing straight at that article; anything else disappears. ^[smartdocs-web/code-25] That is why a folder that exists to hold a single page does not force a reader through an extra click.
+The menu is never built whole. The host builds **one level** at a time: it lists a folder, reads each child's settings or heading concurrently, drops what the rules exclude, classifies the rest and sorts them. <!-- ^[smartdocs-web/code-23,smartdocs-web/code-24,smartdocs-web/configuration-12] --> A folder with subfolders or several articles becomes a section; a folder with a single article collapses into a direct link; an empty one disappears. <!-- ^[smartdocs-web/code-25] --> The [shared library](04-shared-library.md) has a worked example.
 
 ### Keeping counts honest
 
-Article counts beneath a folder cannot be known without walking it, and walking it is exactly what the lazy build avoids. The system resolves this by admitting it does not know yet.
+The article count under a folder can't be known without walking it, which the on-demand menu avoids. SmartDocs therefore says when it doesn't know yet.
 
 ```mermaid
 stateDiagram-v2
     [*] --> None
     None --> Partial: some children counted
-    Partial --> Complete: whole subtree walked
-    None --> Complete: small subtree walked at once
+    Partial --> Complete: whole subtree counted
+    None --> Complete: small subtree counted at once
     Complete --> [*]
 ```
 
-A count is rendered as `…` while nothing is known, `≥ N` while a floor is known, and `N` once the subtree has been fully walked. Partial supersedes none, complete supersedes both, and an unknown count is never rendered as zero. ^[smartdocs-web/code-32] Root totals compose only visible space cells and the visible root-mounted space's root-own cell. ^[smartdocs-web/code-50] Pushes are filtered per role-set group, and the browser folds their absolute records into cached levels. ^[smartdocs-web/code-52,smartdocs-web-client/code-07]
+*How much is known about a folder's article count.*
+
+A count shows as `…` while nothing is known, `≥ N` while only a minimum is known and `N` once complete; an unknown count never shows as zero. <!-- ^[smartdocs-web/code-32] --> Totals include only what the reader may see, and updated counts are pushed to the browser. <!-- ^[smartdocs-web/code-50,smartdocs-web/code-52,smartdocs-web-client/code-07] -->
+
+### Search and changes
+
+Where a space enables it, search finds passages from a per-space index; see [Search](07-search.md). <!-- ^[smartdocs-web/code-search-enablement,smartdocs-web/code-search-database] --> When content changes, the host drops the affected cached entries and tells connected browsers; see [Caching and invalidation](05-caching-and-invalidation.md). <!-- ^[smartdocs-web/code-nav-change-publication] -->
 
 ## 🔗 Dependencies
 
 | Depends on | For | Nature |
 |---|---|---|
-| Markdig | Markdown to HTML, with advanced extensions, auto identifiers, YAML front matter and Mermaid | rendering ^[smartdocs-web-shared/code-17] |
-| Diginsight.Core | activity-based observability and the parallel service | cross-cutting ^[smartdocs-web/code-02,smartdocs-web/code-04,configuration-13] |
-| Diginsight.SmartCache | the caching layer wrapping every content source | cross-cutting ^[smartdocs-web/code-09,configuration-18] |
-| OpenTelemetry | trace and metric export | cross-cutting ^[configuration-14] |
-| Azure Blob Storage | content storage for the documentation deployment | external ^[environment-08] |
-| Azure Service Bus | optional cache-invalidation companion | external, opt-in ^[configuration-19] |
-| Redis | optional passive cache store | external, opt-in ^[configuration-20] |
-| Microsoft Identity Web | optional Entra reader sign-in | enabled by nonblank `AzureAd:ClientId` ^[configuration-28,configuration-40] |
+| Markdig | Markdown to HTML, including front matter and Mermaid diagrams | rendering <!-- ^[smartdocs-web-shared/code-17] --> |
+| SQLite | The search index | embedded <!-- ^[smartdocs-web/code-deps-web-packages,smartdocs-web/code-search-database] --> |
+| Diginsight libraries | Diagnostics, parallel work and SmartCache | cross-cutting <!-- ^[smartdocs-web/code-deps-diginsight-packages,smartdocs-web/code-cache-registration] --> |
+| OpenTelemetry | Trace and metric export | cross-cutting <!-- ^[smartdocs-web/configuration-14] --> |
+| Azure Blob Storage | Content storage for spaces configured to use it | external <!-- ^[smartdocs-web/data-05,smartdocs-web/data-06] --> |
+| Azure Service Bus | Cache invalidation between host instances | external, optional <!-- ^[smartdocs-web/configuration-19] --> |
+| Redis | A second-level cache store | external, optional <!-- ^[smartdocs-web/configuration-20] --> |
+| Microsoft Entra | Reader sign-in | external, optional <!-- ^[smartdocs-web/configuration-28,smartdocs-web/configuration-40] --> |
 
+SmartDocs has no database server: the files are the source of truth, and the search index and stored renderings are derived from them. <!-- ^[smartdocs-web/data-01] --> [Sources and storage](10-sources-and-storage.md) describes where content comes from and how it's laid out.
 
-## 🧭 Design decisions
+## 🛡️ Cross-cutting structure
 
-**Render at request time rather than building a site.** The consequence is that publishing is just a file copy — no build agent stands between an author and a reader. The cost is per-request work, which is why the caching layer is not optional in the design even though it is switchable in configuration.
+| Concern | Decides | Enforces | Carries |
+|---|---|---|---|
+| Authentication | The identity provider, when sign-in is enabled | The host | A session cookie with a fixed lifetime <!-- ^[smartdocs-web/code-54,smartdocs-web/data-reader-session-state] --> |
+| Authorization | Each space's access policy, applied to the reader's roles | The host; the browser decides nothing | Role claims in the session <!-- ^[smartdocs-web/code-47,smartdocs-web-client/code-access-boundary,smartdocs-authorization/code-permission-authority] --> |
 
-**Wrap every content source in a cache, and key it by space.** Each configured space gets its own `CachedContentSource` over a physical source ^[smartdocs-web/code-09], and the cache key is a value type combining space and path rather than a path string ^[data-12]. Two spaces can hold `index.md` without colliding — a class of bug that a bare string key would have made possible and hard to see.
+## 💡 Design decisions
 
-**Make the external caching companions opt-in by configuration presence.** Service Bus is wired only when both a connection string and a topic name are present; Redis only when a configuration string is present. ^[configuration-19,configuration-20] The application runs identically without either, which is what makes a local run possible with no cloud resources at all.
+**Render on demand rather than build a site.** Publishing a Markdown file is enough for it to be rendered when requested. <!-- ^[smartdocs-web/code-render-on-demand] --> Stored renderings can be read instead, and are off by default. <!-- ^[smartdocs-web/code-render-stored-read] --> The price is work at request time, so caching is always registered. <!-- ^[smartdocs-web/code-cache-registration,smartdocs-web/configuration-09] -->
 
-**Give the Service Bus subscription a per-process identity.** The subscription name is a fresh `Guid` generated at startup. ^[configuration-19] Each instance therefore sees every invalidation message, which is the correct semantic for cache invalidation and the wrong one for work distribution.
+**One cache over all spaces.** Each space has its own physical source, all are joined into one path namespace, and one cache sits in front of it. <!-- ^[smartdocs-web/code-09,smartdocs-web/data-11] --> The mount segment in the path keeps two spaces' `index.md` files apart. <!-- ^[smartdocs-web/data-12] -->
 
-**Fail fast on missing configuration.** The `Site` section is bound and then eagerly resolved, throwing `InvalidOperationException` when absent. ^[smartdocs-web/code-06] A misconfigured deployment refuses to start rather than serving an empty site.
+**Optional companions are enabled by configuration.** Service Bus needs both a connection string and a topic name; Redis needs a configuration string. <!-- ^[smartdocs-web/configuration-19,smartdocs-web/configuration-20] --> Each host instance uses its own Service Bus subscription name, generated at startup, so every instance receives invalidations. <!-- ^[smartdocs-web/configuration-19] -->
 
-**Keep resource identity out of the repository.** The public base declares an empty `Site:Spaces` array; environments supply each space's storage identity. ^[configuration-07,configuration-26] The rest of a space element — identifier, route base, presentation and access floors — can come from the `space:` block of the space's root `metadata.yml`, as the open question below records. The SmartCache Service Bus section names a topic but declares no connection string. ^[configuration-11]
+**Fail early on broken configuration.** The host refuses to start without a `Site` section. <!-- ^[smartdocs-web/code-06,smartdocs-web/code-startup-configuration-failures] -->
+
+**Keep resource identity out of the repository.** The public settings declare no spaces; each environment supplies where its content is stored. <!-- ^[smartdocs-web/configuration-07,smartdocs-web/configuration-26] --> A space's identifier, mount point and presentation can come from the `space` block of its root `metadata.yml`, and configured values win. <!-- ^[smartdocs-web/code-space-compose-precedence] -->
 
 ## 🏗️ Physical placement
 
-Two deployments host the ASP.NET Core application on Azure App Service as self-contained Windows builds. ^[environment-01,environment-03,environment-05,environment-06] The documentation deployment reads Blob content through its managed identity. ^[environment-08,environment-10] Details and the other environment's content-source limits are in [Infrastructure](../05.00-infrastructure/index.md).
-
-## 🕳️ Open questions
-
-> **Not established**: no infrastructure definition exists in this repository. Searches for Bicep, ARM, Terraform, Pulumi, Dockerfile and `azure.yaml` all returned zero results, so the topology above is reconstructed from what the pipelines configure at deploy time rather than from a declared model. ^[gap]
-
-> **Not established**: the Razor markup files were not read during this investigation, so what the layout components render — as distinct from what they hold — is not described here. ^[gap]
-
-> **Not established by the current evidence**: storage-only `Site:Spaces` entries were added after the last evidence capture. At startup, [SpaceMetadataComposer](../../Diginsight.SmartDocs.Web/Sites/SpaceMetadataComposer.cs) fills each key an entry omits from the space's root `metadata.yml` `space:` block, and configured keys win; see the [unified metadata contract](../06.00-reference/08-unified-metadata-contract.md#-space-identity-and-presentation). No dossier record establishes this yet. ^[gap]
+Two deployments host the application on Azure App Service as self-contained Windows builds. <!-- ^[smartdocs-web/environment-01,smartdocs-web/environment-03,smartdocs-web/environment-05,smartdocs-web/environment-06] --> The documentation deployment reads Blob content through its managed identity. <!-- ^[smartdocs-web/environment-08,smartdocs-web/environment-10] --> The repository holds no infrastructure-as-code definition for these resources. <!-- ^[_discovery:stack-profile] --> [The host](02-host-application.md) shows where each part runs, and [Physical architecture](../05.00-infrastructure/03-physical-architecture.md) lists the resources of the two reference environments.
 
 ## 🔗 Related
 
-- [The host](02-host-application.md), [the browser client](03-browser-client.md) and [the shared library](04-shared-library.md) each have their own page in this chapter
-- [Caching and invalidation](05-caching-and-invalidation.md) — how the per-request cost above is avoided a second time
-- [Reference](../06.00-reference/index.md) — the endpoint, schema and settings surfaces named above
-- [Infrastructure](../05.00-infrastructure/index.md) — where this runs
+- Read next: [The host](02-host-application.md), then [the browser client](03-browser-client.md) and [the shared library](04-shared-library.md)
+- By topic: [Caching and invalidation](05-caching-and-invalidation.md), [Rendering](06-rendering.md), [Search](07-search.md), [Authentication and access](08-authentication-and-access.md), [Desktop viewer](09-desktop-viewer.md) and [Content sources, storage and dependencies](10-sources-and-storage.md)
+- Reference: [HTTP and hub endpoints](../06.00-reference/02-http-endpoints.md)
+- Use case: [Reading a document](../04.00-use-cases/01-reading-a-document.md)

@@ -1,0 +1,18 @@
+{
+  "src/docs/07.00-other-components/01-prompt-engineering-artifacts.md": "faf5df9a95036008e1eeb7f6afff9b354da804fdea85cf7e163131088c001f64",
+  "src/docs/07.00-other-components/02-application-development-artifacts.md": "acaf245828b50b88683fa9c025d66d03caf0cbefb3134977d881e367940ad719",
+  "src/docs/07.00-other-components/03-article-writing-artifacts.md": "530d69d0dc5c4ad9982f73ff9d9449accfbb45dfd675fa70996ccfbf91deef50",
+  "src/docs/07.00-other-components/04-learning-hub-artifacts.md": "2dee5d6b338870fd750c540910457dbd43a1b7eea5c95e0235dd3dd055768490",
+  "src/docs/07.00-other-components/05-metadata-checks.md": "afc361661edd00ff8255323269d9ae7351d85762ff29863e1f10bfae816ff53c",
+  "src/docs/07.00-other-components/06-prerender-tool.md": "198e3885178f3a981db3474461488f9c9a034768cdadaae9dd874b6225f7be63",
+  "src/docs/07.00-other-components/07-installer-assets.md": "4d4d012542559efe98b48f89b4b88c8e9d23cc3e571e15abd316ed8f5f3601f5",
+  "src/docs/07.00-other-components/images/sl-desktop-release.png": "21685b72549ccbb68f7a8e018a71479a6408daf2946734a3f9717af75c7e6357",
+  "src/docs/07.00-other-components/index.md": "db645a7460a3676759ffef402b11e4ef58938ed10d8a3d3a9d25f93606b76908",
+  "src/docs/07.00-other-components/metadata.yml": "5762434f7669fa81bb2f68763cd151b5e286f986411fefc7decc241f6045ff63",
+  "src/docs/11.00-appendix/01-glossary.md": "27e7580e0dc4efe97b2900cfbad454f13a0e239fe2be764f895dbd174e0f232f",
+  "src/docs/11.00-appendix/02-legacy-metadata-conversion.md": "d8990696ad9e34119233a7dfd001d7b3708b3d125567c1f519196d80b6c1a43f",
+  "src/docs/11.00-appendix/03-dependencies.md": "b3b8ac56d93466b2e01118d8d68792d1f73ceb749f705d9727dc967ca5be059b",
+  "src/docs/11.00-appendix/04-sample-role-provider.md": "bf1c93898641d28312e00b38c4004913e674e2cd49aeac0e020c62c93f47b936",
+  "src/docs/11.00-appendix/05-conventions-and-references.md": "bb274ca71c0569332574a3359abf9a952cfdf2c11ce50cfaa571151660cb0512",
+  "src/docs/11.00-appendix/index.md": "ce9e797408160a5610e4a879f103456ae6f88c2a8d1192272a9db080e040b424"
+}

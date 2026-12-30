@@ -1,5 +1,5 @@
 ---
-title: "Access-file schema"
+title: "Access policy schema"
 author: "Dario Airoldi"
 date: "2026-10-28"
 description: "Whole-space access policy in the canonical versioned metadata file and its failure behavior."
@@ -14,51 +14,53 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-12-27"
-  verified: "2026-11-07"
-  gate_outcome: "fail"
+  generated: "2026-12-30"
+  traceability_migrated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "20.70-doc-reference-entry@1.3.0"
   evidence:
-    - dossier: "_evidence/smartdocs-web/security.md"
-      observed: "2026-11-07"
-    - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-11-07"
-    - dossier: "_evidence/smartdocs-web-shared/code.md"
-      observed: "2026-11-07"
-    - dossier: "_evidence/smartdocs-web/configuration.md"
-      observed: "2026-10-28"
-  open_gaps: 7
+    - {dossier: "_evidence/smartdocs-authorization/security.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-content/security.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-content/data.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/security.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
 -->
 
-# Access-file schema
+# Access policy schema
+
+Read this page when you need to limit who can see a space, or when a space has disappeared after a policy change. It lists every access key with an example; [authentication and access](../03.00-architecture/08-authentication-and-access.md) explains how a reader's access is decided.
 
 ## 📚 Table of contents
 
-- [🎯 Purpose](#-purpose)
-- [📋 Members](#-members)
-- [🔑 Keys and constraints](#-keys-and-constraints)
-- [⚠️ Usage constraints](#-usage-constraints)
-- [🔗 Used by](#-used-by)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Purpose](#purpose)
+- [📋 Members](#members)
+- [🔑 Keys and constraints](#keys-and-constraints)
+- [⚠️ Usage constraints](#usage-constraints)
+- [🔗 Used by](#used-by)
+- [🔗 Related](#related)
 
 ## 🎯 Purpose
 
-Place a versioned `access` mapping in `metadata.yml` at a space's physical content root. The policy governs the whole space; nested files don't establish folder-level permissions. ^[smartdocs-web/code-79,smartdocs-web-shared/code-42]
-
-> **Verification pending**: this refreshed draft hasn't passed the repository-documentation gates. ^[gap]
+The access policy is the `access` section of the `metadata.yml` at a space's physical content root; there is no separate access file, and the retired `access.metadata.yml` is rejected. <!-- ^[smartdocs-content/security-access-carrier] --> The policy governs the whole space; nested files don't establish folder-level permissions. <!-- ^[smartdocs-content/security-restriction-granularity] -->
 
 - **Kind**: root access policy in the unified YAML schema.
 - **Component**: `smartdocs-web`.
-- **Declared in**: `Metadata/MetadataParser.cs` and `Authorization/AccessFile.cs`. ^[smartdocs-web/code-79,smartdocs-web/security-46]
+- **Declared in**: `Metadata/MetadataParser.cs` and `Authorization/AccessFile.cs`. <!-- ^[smartdocs-content/security-access-carrier] -->
 
 ## 📋 Members
 
-| Key | Type | Contract |
-|---|---|---|
-| `schema` | String | Use `smartdocs-metadata/v1` for the unified envelope. ^[smartdocs-web/code-71] |
-| `access` | Mapping | Contains optional `permissions`, `requires`, and `roles`; see the [unified contract](08-unified-metadata-contract.md#-space-access-policy) for their types and defaults. ^[smartdocs-web/code-79,smartdocs-web/security-48] |
+| Key | Type and default | Contract | Example |
+|---|---|---|---|
+| `schema` | String, required | Use `smartdocs-metadata/v1` for the unified envelope. <!-- ^[smartdocs-web/code-71] --> | `schema: smartdocs-metadata/v1` <!-- ^[smartdocs-web/code-71] --> |
+| `access` | Mapping; absent by default | Holds only `permissions`, `requires` and `roles`. <!-- ^[smartdocs-content/data-key-access] --> | `access: {}` <!-- ^[smartdocs-content/data-key-access] --> |
+| `access.permissions` | Mapping of name to description; empty | Declares every permission the other two keys may name. <!-- ^[smartdocs-content/security-access-permissions] --> | `permissions: {Read: Read the documentation}` <!-- ^[smartdocs-content/security-access-permissions] --> |
+| `access.requires` | List; empty | Permissions a reader needs, all of them. `authenticated` means any signed-in reader and needs no declaration. <!-- ^[smartdocs-content/security-access-requires] --> | `requires: [Read]` <!-- ^[smartdocs-content/data-key-access-requires] --> |
+| `access.roles` | Mapping of role value to permission list; empty | What each role grants in this space only. <!-- ^[smartdocs-content/security-access-roles] --> | `roles: {Reader: [Read]}` <!-- ^[smartdocs-content/data-key-access-roles] --> |
 
-For example:
+This complete file is valid. <!-- ^[smartdocs-content/security-access-example,smartdocs-content/security-access-names] -->
 
 ```yaml
 schema: smartdocs-metadata/v1
@@ -72,55 +74,64 @@ access:
     Contributor: [Read, Write]
 ```
 
-In this example every reader must hold `Read`; role grants are combined within this space. ^[smartdocs-web/security-24,smartdocs-web/security-48]
+In this example every reader must hold `Read`; role grants are combined within this space. <!-- ^[smartdocs-web/security-24,smartdocs-web/security-48] --> A reader who isn't signed in holds no permission. <!-- ^[smartdocs-content/security-access-roles] --> The smallest policy that only requires sign-in is `requires: [authenticated]`. <!-- ^[smartdocs-content/security-access-example] -->
+
+The root file's `space` section has three related keys. They add to the policy above and can't grant a permission. <!-- ^[smartdocs-content/security-restriction-granularity] -->
+
+| Key | Value | Effect | Example |
+|---|---|---|---|
+| `space.access` | empty or `authenticated` <!-- ^[smartdocs-content/security-space-access-keys] --> | A minimum requirement for the space <!-- ^[smartdocs-content/security-restriction-granularity] --> | `access: authenticated` <!-- ^[smartdocs-content/data-key-space-policy] --> |
+| `space.access-file-required` | `true` or `false`; default `false` <!-- ^[smartdocs-content/data-key-space-policy] --> | Hides the space unless a valid `access` section exists <!-- ^[smartdocs-content/data-key-space-policy] --> | `access-file-required: true` <!-- ^[smartdocs-content/security-space-access-keys] --> |
+| `space.role-scope` | text; none by default <!-- ^[smartdocs-content/data-key-space-policy] --> | Selects which scoped role assignments apply <!-- ^[smartdocs-content/security-space-access-keys] --> | `role-scope: product-guide` <!-- ^[smartdocs-content/security-space-access-keys] --> |
+
+A value the deployment configures takes precedence, and access requirements only combine toward the stricter value. <!-- ^[smartdocs-content/data-space-composition] --> These keys are read once, at startup. <!-- ^[smartdocs-content/data-space-composition] -->
 
 ## 🔑 Keys and constraints
 
-Permission and role names use the supported name pattern and are matched case-insensitively. Case-only duplicate declarations and undeclared permission references are invalid. The built-in `authenticated` permission may be required without being declared, but it can't be declared or granted by a role. ^[smartdocs-web/code-80,smartdocs-web/security-46]
+Permission and role names start with an ASCII letter, continue with ASCII letters, digits, `.`, `-` or `_`, and are matched without regard to case. <!-- ^[smartdocs-content/security-access-names] -->
 
-`access: {}` is a valid explicit policy and satisfies `AccessFileRequired`. An absent section doesn't satisfy that setting, and `access: null` or a bare `access:` is invalid. File requirements are additive to the site default and space floor, and all effective requirements must be satisfied. ^[smartdocs-web/security-48,smartdocs-web/security-24]
+| Rule | Invalid example |
+|---|---|
+| Names follow the pattern above. <!-- ^[smartdocs-content/security-access-names] --> | `permissions: {1Read: Read}` <!-- ^[smartdocs-content/security-access-names] --> |
+| A name is declared once, ignoring case. <!-- ^[smartdocs-web/code-80] --> | declaring both `Read` and `read` <!-- ^[smartdocs-web/code-80] --> |
+| Requirements and grants name declared permissions. <!-- ^[smartdocs-web/code-80] --> | `requires: [Raed]` when only `Read` is declared <!-- ^[smartdocs-web/code-80] --> |
+| `authenticated` may be required but not declared or granted by a role. <!-- ^[smartdocs-web/security-46] --> | `roles: {Reader: [authenticated]}` <!-- ^[smartdocs-web/security-46] --> |
+| `access` holds no other key. <!-- ^[smartdocs-authorization/security-access-file-validation] --> | `access: {unexpected: true}` <!-- ^[smartdocs-content/data-metadata-unknown-and-reserved] --> |
+| `access` is a mapping, never empty text. <!-- ^[smartdocs-web/security-48] --> | `access: null` or a bare `access:` <!-- ^[smartdocs-web/security-48] --> |
+
+`access: {}` is a valid explicit policy and satisfies `AccessFileRequired`. An absent section doesn't satisfy that setting. File requirements are additive to the site default and space floor, and all effective requirements must be satisfied. <!-- ^[smartdocs-web/security-48,smartdocs-web/security-24] -->
+
+Unknown top-level keys are ignored, so a misspelled section name such as `acces:` adds no restriction. Set `space.access-file-required: true` to make a missing policy hide the space instead. <!-- ^[smartdocs-content/security-access-misspelled-section] -->
 
 ## ⚠️ Usage constraints
 
-> **Evidence gap — desktop preview.** The dossier predates [desktop filtering](../../../devops/client/README.md#choose-reader-access). Sign-in is available in both views. With `--rbacenabled true`, the viewer applies the root policy to a guest before sign-in and to the resolved reader afterward. The default `false` bypasses valid permission requirements for either reader, not invalid metadata or a missing required policy. The filter doesn't protect local files from other applications.
+| Policy state | Outcome | Example |
+|---|---|---|
+| Missing, `AccessFileRequired: false` | Apply the site and space floors. <!-- ^[smartdocs-content/security-access-fail-closed] --> | a root file with only a `label` <!-- ^[smartdocs-content/security-access-fail-closed] --> |
+| Missing, `AccessFileRequired: true` | Hide the space. <!-- ^[smartdocs-content/security-access-fail-closed] --> | the same file with the setting on <!-- ^[smartdocs-content/security-access-fail-closed] --> |
+| Invalid or unreadable root metadata | Hide the space; unreadable outcomes aren't cached. <!-- ^[smartdocs-web/security-25] --> | `access: null` <!-- ^[smartdocs-web/security-48] --> |
+| Valid policy | Evaluate its requirements against the reader's space-specific grants. <!-- ^[smartdocs-web/security-24] --> | the complete file above <!-- ^[smartdocs-web/security-24] --> |
 
-| Policy state | Outcome |
-|---|---|
-| Missing, `AccessFileRequired: false` | Apply the site and space floors. ^[smartdocs-web/security-25] |
-| Missing, `AccessFileRequired: true` | Hide the space. ^[smartdocs-web/code-81,smartdocs-web/security-25] |
-| Invalid or unreadable selected metadata | Hide the space; unreadable outcomes aren't cached. ^[smartdocs-web/security-25] |
-| Valid policy | Evaluate its requirements against the reader's space-specific grants. ^[smartdocs-web/security-24] |
+A retired metadata filename without a canonical `metadata.yml` also hides the space. <!-- ^[smartdocs-authorization/security-access-missing-unreadable] --> Convert old files using the [appendix](../11.00-appendix/02-legacy-metadata-conversion.md).
 
-Only the versioned canonical `metadata.yml` access section is supported. Separate legacy access files and the compatibility option have been retired. Convert them using the [appendix](../11.00-appendix/02-legacy-metadata-conversion.md) before deploying the strict host.
+The Desktop viewer's role filtering is off by default and shows all files in the chosen folders; when switched on it starts anonymous and applies the signed-in reader's roles. <!-- ^[smartdocs-web/security-desktop-sign-in] --> Either way it is a preview: anyone who can read the files can open them by other means. <!-- ^[smartdocs-web/security-desktop-sign-in] --> The [desktop guide](https://github.com/diginsight/smartdocs/blob/main/devops/client/README.md) describes the switch.
 
-Root metadata snapshots default to a 31-day read tolerance; invalidation is authoritative. Missing, valid, and invalid outcomes can be cached; unreadable outcomes are retried. The shared `metadata-v5` snapshot supplies policy and navigation facts, not effective reader permissions.
+Root metadata snapshots default to a 31-day read tolerance; invalidation is authoritative. <!-- ^[smartdocs-authorization/security-policy-freshness] --> Missing, valid, and invalid outcomes can be cached; unreadable outcomes are retried. <!-- ^[smartdocs-web/code-84] --> The shared `metadata-v5` snapshot supplies policy and navigation facts, not effective reader permissions. <!-- ^[smartdocs-web/code-83,smartdocs-web/code-48] -->
 
-Mounted raw and content-head delivery reject canonical and legacy metadata carriers. Those host guards don't establish protection for copies independently exposed by a public repository or storage endpoint. ^[smartdocs-web/security-29]
+Mounted raw and content-head delivery reject metadata files. Those host guards don't establish protection for copies independently exposed by a public repository or storage endpoint. <!-- ^[smartdocs-web/security-29] -->
 
 ## 🔗 Used by
 
 | Consumer | Use |
 |---|---|
-| `ContentMetadataProvider` | Reads and caches the root metadata snapshot. ^[smartdocs-web/code-83] |
-| `AccessFileProvider` | Adapts the shared snapshot for the authorization resolver. ^[smartdocs-web/code-48] |
-| `AccessRequirementResolver` and `SpaceVisibilityEvaluator` | Combine requirements and evaluate mapped grants. ^[smartdocs-web/security-24,smartdocs-web/security-25] |
-| Metadata regression harness | Exercises strict schema, required-policy, grants, retired-input rejection and acquisition boundaries. |
-
-## 🕳️ Open questions
-
-> **Not established**: the policy and storage boundaries of a deployed environment. The recorded checks don't establish deployed configuration. ^[gap]
-
-> **Not established**: the current refactor's complete role-assigned browser matrix. Reader, Contributor, multiple-role, unmapped-role, and an established role-free session remain unverified. ^[gap]
-
-> **Not established by the current evidence**: the `access` section stays closed while other unknown fields are ignored. An unknown field inside `access` or a misplaced top-level `requires` invalidates the file and hides the space, and a policy nested in an ignored section doesn't satisfy `AccessFileRequired`. The `metadata-v5` namespace keeps earlier snapshots from being reused. These behaviors postdate the dossier observations; regenerate them to verify them. ^[gap]
-
-> **Not established by the current evidence**: the space floor and the policy requirement can also come from the root file's `space` section. `space: {access: authenticated, access-file-required: true}` fills `Site:Spaces[]:Access` only when the deployment leaves it blank and turns `AccessFileRequired` on when the deployment leaves it off, so content can raise the floor but never lower one the deployment set. `space.role-scope` fills a blank `RoleScope`. The host applies these once, at startup, from the [space identity section](08-unified-metadata-contract.md#-space-identity-and-presentation). This behavior postdates the dossier observations; regenerate them to verify it. ^[gap]
-
-> **Not established**: independently repeatable verification from a fresh checkout. The current evidence dossiers are local and excluded from version control; regenerate them before verifying this page elsewhere. ^[gap]
+| `ContentMetadataProvider` | Reads and caches the root metadata snapshot. <!-- ^[smartdocs-web/code-83] --> |
+| `AccessFileProvider` | Adapts the shared snapshot for the authorization resolver. <!-- ^[smartdocs-web/code-48] --> |
+| `AccessRequirementResolver` and `SpaceVisibilityEvaluator` | Combine requirements and evaluate mapped grants. <!-- ^[smartdocs-web/security-24,smartdocs-web/security-25] --> |
+| Metadata checker (`test-metadata`) | Runs the strict parser, policy, tree and provider regressions. <!-- ^[metadata-checks/code-group-metadata] --> |
 
 ## 🔗 Related
 
 - [Unified metadata contract](08-unified-metadata-contract.md) — complete schema and migration procedure.
-- [Configuration settings](01-configuration-settings.md) — identity, floors, and freshness; its metadata-specific details await regeneration.
+- [Configuration settings](01-configuration-settings.md) — identity, floors, and freshness.
 - [Security posture](../09.00-security/01-security-posture.md) — response and trust boundaries.
-- [Provision reader access](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md) — deployment procedure.
+- [Controlling who reads content](../04.00-use-cases/07-controlling-access.md) — restricting a space and previewing the result.

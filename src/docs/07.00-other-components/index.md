@@ -1,8 +1,9 @@
 ---
-title: "Other Components"
+title: "Other components"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "The AI-customization artifacts alongside the application, grouped into families."
+categories: [repository-documentation, other-components]
+description: "The tools and AI guidance files beside the application: what each one works on, when, and where to find it."
 source_sets:
   - invocation-surface
   - artifact-composition
@@ -11,100 +12,104 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-08-18"
-  verified: "2026-08-18"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.40-doc-chapter-overview@2.4.1"
   evidence:
-    - dossier: "_evidence/pe-artifacts/code.md"
-      observed: "2026-08-18"
-  open_gaps: 3
+    - {dossier: "_evidence/pe-artifacts/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/metadata-checks/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/metadata-checks/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/prerender-tool/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/prerender-tool/devops.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/desktop-installer/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/desktop-installer/devops.md", observed: "2026-12-30"}
+  gates: "pass"
+  open_gaps: 0
 -->
 
-# Other Components
+# Other components
+
+Find the tools and guidance files that sit beside the SmartDocs application, and see when each one is used. <!-- ^[_discovery:component-registry] -->
 
 ## 📚 Table of contents
 
-- [🎯 Introduction](#-introduction)
-- [🗺️ Pages in this section](#-pages-in-this-section)
-- [📊 The inventory](#-the-inventory)
-- [🔑 Key points](#-key-points)
-- [🧩 Families too small for a page](#-families-too-small-for-a-page)
-- [🧩 Unparented artifacts](#-unparented-artifacts)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Introduction](#introduction)
+- [🗺️ Pages in this section](#pages-in-this-section)
+- [🧰 Which tool works on what](#which-tool-works-on-what)
+- [📊 The guidance files](#the-guidance-files)
+- [🔑 Key points](#key-points)
+- [🔗 Related](#related)
 
 ## 🎯 Introduction
 
-Alongside the .NET projects the repository declares seven kinds of AI-customization artifact ^[code-01] and holds **379 of them** ^[code-02]. This chapter covers that second group: what families they fall into, how each family was derived, and which artifacts belong to none.
-
-Every artifact is a **declaration**. No execution record exists anywhere in the repository, so these pages state what a family declares — never what it achieves.
+This chapter covers what sits beside the application: the command-line tools, the Desktop installer files, and the guidance files for artificial intelligence (AI) assistants. <!-- ^[_discovery:component-registry] --> Use it to find a tool, know when it's used, and open its page. The application solution has no test project; the Metadata checker holds verification checks. <!-- ^[_discovery:stack-profile,_discovery:component-registry] -->
 
 ## 🗺️ Pages in this section
 
 | Page | Covers |
 |---|---|
-| [Prompt engineering artifacts](01-prompt-engineering-artifacts.md) | 137 artifacts — 32 agents, 43 context files, 15 instruction files, 2 prompts, 1 skill, 44 templates ^[code-09] |
-| [Application development artifacts](02-application-development-artifacts.md) | 56 artifacts — 11 agents, 13 context files, 1 instruction file, 12 prompts, 1 skill, 18 templates ^[code-10] |
-| [Article writing artifacts](03-article-writing-artifacts.md) | 44 artifacts — 3 agents, 6 context files, 3 instruction files, 7 prompts, 25 templates ^[code-11] |
-| [Learning Hub artifacts](04-learning-hub-artifacts.md) | 16 artifacts — 1 agent, 10 context files, 5 prompts ^[code-12] |
+| [Prompt engineering artifacts](01-prompt-engineering-artifacts.md) | The rules and tools for writing guidance files; 146 files declare the `prompt-engineering` domain <!-- ^[pe-artifacts/code-09] --> |
+| [Application development artifacts](02-application-development-artifacts.md) | Guidance for building and documenting applications; 130 files declare the `application-development` domain <!-- ^[pe-artifacts/code-10] --> |
+| [Article writing artifacts](03-article-writing-artifacts.md) | Guidance for writing articles; 13 files declare the `article-writing` domain; more in its folders declare none <!-- ^[pe-artifacts/code-11] --> |
+| [Learning Hub artifacts](04-learning-hub-artifacts.md) | Guidance about the Learning Hub content site; 15 files declare the `learning-hub` domain <!-- ^[pe-artifacts/code-12] --> |
+| [Metadata checker](05-metadata-checks.md) | Validating `metadata.yml` files and running the repository's checks <!-- ^[metadata-checks/code-command-line] --> |
+| [Prerender tool](06-prerender-tool.md) | Rendering pages and building search data ahead of publication <!-- ^[prerender-tool/code-command-line] --> |
+| [Desktop installer assets](07-installer-assets.md) | The installer script and what setup changes on a computer <!-- ^[desktop-installer/code-payload,desktop-installer/code-context-menu] --> |
 
-## 📊 The inventory
+The [sample role provider](../11.00-appendix/04-sample-role-provider.md), an example that the checks load, is in the Appendix. <!-- ^[_discovery:component-registry] -->
 
-| Type | Count | Changelogs |
+## 🧰 Which tool works on what
+
+Each tool has its own input and its own moment. The metadata checker runs on the content before publication, the installer is built by its own workflow, and you run the prerender tool and guidance checks outside the public workflows. <!-- ^[metadata-checks/devops-ci-validate-tree,desktop-installer/devops-pipeline,prerender-tool/devops-workflow-absence,pe-artifacts/code-checks-outside-ci] -->
+
+```mermaid
+flowchart LR
+    Content["<i class='bi bi-folder2-open'></i> Content folder"]
+    Payload["<i class='bi bi-server'></i> Published host"]
+    Guidance["<i class='bi bi-filetype-md'></i> Guidance and docs"]
+    Content -->|"before publishing"| Checker["<i class='bi bi-patch-check'></i> Metadata checker"]
+    Content -->|"by hand"| Prerender["<i class='bi bi-terminal'></i> Prerender tool"]
+    Payload -->|"desktop workflow"| Installer["<i class='bi bi-box-seam'></i> Desktop installer"]
+    Guidance -->|"local runs"| Scripts["<i class='bi bi-terminal'></i> Guidance checks"]
+```
+
+*What each tool works on, and when.* <!-- ^[metadata-checks/devops-ci-validate-tree,prerender-tool/devops-workflow-absence,desktop-installer/devops-pipeline,pe-artifacts/code-checks-outside-ci] -->
+
+The table adds where each tool lives and what starts it.
+
+| Tool | Location | Started by |
 |---|---|---|
-| Templates | 116 ^[code-02] | 58 ^[code-03] |
-| Prompts | 91 ^[code-02] | 14 ^[code-03] |
-| Contexts | 73 ^[code-02] | 3 ^[code-03] |
-| Agents | 54 ^[code-02] | 14 ^[code-03] |
-| Instructions | 21 ^[code-02] | — ^[code-03] |
-| Skills | 18 ^[code-02] | — ^[code-03] |
-| Snippets | 6 ^[code-02] | — ^[code-03] |
-| Hooks | 0 ^[code-04] | — ^[code-04] |
+| Metadata checker | `eng/metadata-checks` <!-- ^[_discovery:component-registry] --> | The content publication workflow, or you <!-- ^[metadata-checks/devops-ci-validate-tree,metadata-checks/devops-hand-only-groups] --> |
+| Prerender tool | `eng/prerender` <!-- ^[_discovery:component-registry] --> | No public workflow <!-- ^[prerender-tool/devops-workflow-absence] --> |
+| Desktop installer | `devops/client` <!-- ^[_discovery:component-registry] --> | A `desktop-v*` tag or a manual workflow run <!-- ^[desktop-installer/devops-triggers] --> |
+| Guidance checks | `scripts/pe`, `scripts/docs`, `.github/hooks/scripts` <!-- ^[pe-artifacts/code-guidance-check-tools,pe-artifacts/code-documentation-change-planning,pe-artifacts/code-guidance-check-scripts] --> | Local, hook or agent runs <!-- ^[pe-artifacts/code-checks-outside-ci] --> |
 
-Neither of two further artifact shapes is present: `.github/hooks/` yields zero artifacts, and no chat-mode file was found. ^[code-04]
+## 📊 The guidance files
+
+These files tell AI assistants how to work in the repository. These pages describe what the files declare, so check the result of an agent or prompt run yourself. <!-- ^[pe-artifacts/code-artifact-composition] -->
+
+| Kind | Tracked files | Where |
+|---|---|---|
+| Context files | 170 <!-- ^[pe-artifacts/code-02] --> | `.copilot/context/` <!-- ^[pe-artifacts/code-22] --> |
+| Templates | 128 <!-- ^[pe-artifacts/code-02] --> | `.github/templates/` <!-- ^[pe-artifacts/code-23] --> |
+| Prompts | 72, plus 4 support documents <!-- ^[pe-artifacts/code-02] --> | `.github/prompts/` <!-- ^[pe-artifacts/code-19] --> |
+| Agents | 34 <!-- ^[pe-artifacts/code-02] --> | `.github/agents/` <!-- ^[pe-artifacts/code-18] --> |
+| Instruction files | 23 <!-- ^[pe-artifacts/code-02] --> | `.github/instructions/` <!-- ^[pe-artifacts/code-20] --> |
+| Skills | 9 <!-- ^[pe-artifacts/code-02] --> | `.github/skills/` <!-- ^[pe-artifacts/code-21] --> |
+| Hooks | 6 declarations <!-- ^[pe-artifacts/code-02] --> | `.github/hooks/`; two are enabled, both on `Stop` <!-- ^[pe-artifacts/code-04] --> |
+| Prompt snippets | 5 <!-- ^[pe-artifacts/code-02] --> | `.github/prompt-snippets/` <!-- ^[pe-artifacts/code-23] --> |
 
 ## 🔑 Key points
 
-- **Families were derived, not declared.** Membership was resolved mechanically by a metadata-then-folder ladder — an artifact's declared domain takes precedence, and its containing folder is used only when no domain is declared. ^[code-05]
-- **Most artifacts resolved by metadata.** Across the whole set, 178 resolved by declared metadata, 160 by folder, and 41 by neither. ^[code-06]
-- **Four prompt sub-groups are not families.** `pe-simple` (3), `pe-consolidated` (3), `pe-granular` (20) and `pe-meta` (29) total 55 prompts and were confirmed as sub-groups of the prompt-engineering family. ^[code-07] The legacy template folders at the `.github/templates/` root were likewise confirmed as sub-groups of the article-writing family. ^[code-08]
-- **Four skill-scoped families sit below the main four.** `pe-prompt-engineering-validation` (5), `article-review` (4), `evidence-capture` (4) and `pe-artifact-coherence-check` (3). ^[code-13]
-- **Changelogs accompany 89 artifacts.** Only agents, prompts, templates and context files carry them. ^[code-03]
-
-## 🧩 Families too small for a page
-
-Two groupings had too few members to warrant a page and are recorded here instead. ^[code-14]
-
-| Grouping | Members | What it covers |
-|---|---|---|
-| `content-classification` | 2 | Splitting a document into a public part and an internal companion |
-| `testing-validation` | 1 | Requiring a visible-browser validation artifact for runtime and UI changes |
-
-## 🧩 Unparented artifacts
-
-41 artifacts declare no domain and sit in no domain folder: 7 agents, 10 prompts, 6 prompt snippets and 18 templates. ^[code-15] They are listed rather than assumed into a family.
-
-**Agents (7)** ^[code-16]
-
-`dotnet-upgrade` · `gpt-5-beast-mode` · `microsoft-study-mode` · `research-technical-spike` · `search-ai-optimization-expert` · `task-planner` · `task-researcher`
-
-**Prompts (10)** ^[code-17]
-
-`correlated-topics` · `fact-checking` · `gap-analysis` · `grammar-review` · `logic-analysis` · `publish-ready` · `readability-review` · `series-validation` · `structure-validation` · `understandability-review`
-
-**Prompt snippets (6)** — every prompt snippet in the repository is unparented: six are declared in total ^[code-02] and all six resolved to no family ^[code-15].
-
-**Templates (18)** ^[code-15]
-
-## 🕳️ Open questions
-
-> **Not established**: which prompt snippets and which templates make up the 18 unparented templates and the 6 unparented snippets. The counts were recorded; the individual names were sought in the same derivation output that names the unparented agents and prompts, and were not recorded there. ^[gap]
-
-> **Not established**: whether the 41 unparented artifacts are deliberately unscoped or simply predate the domain convention. The artifact-map section of the repository-wide instructions file and the prompt-engineering instruction files were read; neither addresses artifacts without a domain. ^[gap]
-
-> **Not established**: whether references between artifacts — template paths, snippet includes, context pointers — all resolve. A coherence-check skill is declared for this purpose, but no recorded run of it exists. ^[gap]
+- **Start at `AGENTS.md`.** It sets the roles and safety limits, and `.github/copilot-instructions.md` tells assistants to load it. <!-- ^[pe-artifacts/code-repository-bootstrap] -->
+- **Look by subject.** Context files, agents, prompts, and templates use numbered subject folders with broadly matching numbers; instruction files, skills, prompt snippets, and hooks don't. <!-- ^[pe-artifacts/code-artifact-categories,pe-artifacts/code-20,pe-artifacts/code-21,pe-artifacts/code-23] -->
+- **Smaller topics have no page here.** Rules for testing and validation, and for separating public from internal content, are in the same folders. <!-- ^[pe-artifacts/code-14] -->
+- **Change history is kept apart.** Files under `.metadata/` record it and aren't instructions to the assistants. <!-- ^[pe-artifacts/code-metadata-companions] -->
 
 ## 🔗 Related
 
-- [Architecture](../03.00-architecture/index.md) — the .NET projects, which are the other half of the repository
-- [Appendix](../11.00-appendix/index.md) — the vocabulary used across this chapter
+- [System architecture](../03.00-architecture/01-system-architecture.md): the application projects these tools sit beside
+- [Publish content pipeline](../10.00-devops/04-publish-content-pipeline.md): where the metadata checker runs
+- [Desktop build and release](../10.00-devops/06-desktop-build-and-release.md): how the installer is built
+- [Glossary](../11.00-appendix/01-glossary.md): the terms used on these pages
+- [Sample role provider](../11.00-appendix/04-sample-role-provider.md): the example module the checks load

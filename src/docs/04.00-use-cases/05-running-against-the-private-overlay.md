@@ -12,82 +12,128 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-12-22"
-  verified: "2026-11-02"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "30.60-doc-use-case@3.0.0"
   evidence:
     - dossier: "_evidence/smartdocs-web/configuration.md"
-      observed: "2026-10-28"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-11-02"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/security.md"
-      observed: "2026-11-02"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web-shared/code.md"
-      observed: "2026-10-28"
-  open_gaps: 3
+      observed: "2026-12-30"
+  gates: "pass-with-gaps"
+  open_gaps: 1
 -->
 
 # Running against the private overlay
 
+A developer can run SmartDocs locally with settings held outside this repository, to see a particular environment's configuration at work. This is optional: a local run doesn't need it, because the default `http` and `https` launch profiles use the `Development` settings kept in this repository. <!-- ^[smartdocs-web/configuration-launch-profile-roles] -->
+
 ## 📚 Table of contents
 
-- [🎯 Goal](#-goal)
-- [✅ Preconditions](#-preconditions)
-- [🔬 Flow](#-flow)
-- [🔀 Alternate and failure paths](#-alternate-and-failure-paths)
-- [🧪 What proves it](#-what-proves-it)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Goal](#goal)
+- [✅ Preconditions](#preconditions)
+- [🔬 Flow](#flow)
+- [🏁 Expected outcome](#expected-outcome)
+- [⚙️ Configuration notes](#configuration-notes)
+- [📷 Visual walkthrough](#visual-walkthrough)
+- [🔀 Alternate and failure paths](#alternate-and-failure-paths)
+- [🧪 What proves it](#what-proves-it)
+- [🕳️ Open questions](#open-questions)
+- [🔗 Related](#related)
+
 ## 🎯 Goal
 
-- **Actor**: a developer with access to the private peer repository
-- **Outcome**: the application runs locally using an environment's settings rather than the development defaults
-- **Component**: `smartdocs-web`
+- **Actor**: a developer who has an external settings folder, such as the private companion repository
+- **Goal**: run the application locally with an environment's settings instead of the development ones
+- **Components involved**: the host (`smartdocs-web`) and the shared library (`smartdocs-web-shared`) <!-- ^[smartdocs-web-shared/code-01] -->
 
 ## ✅ Preconditions
 
-- The private peer repository is checked out **beside** this one, at the relative path the launch profile expects. ^[configuration-24]
-- The developer's identity can obtain a token for the content storage account, since blob access uses `DefaultAzureCredential` rather than a key. ^[security-08]
+- The external settings folder is at the relative path the chosen launch profile expects, beside this repository. <!-- ^[smartdocs-web/configuration-24] -->
+- For content in cloud blob storage, the developer's own identity can read it; the host accepts no storage key or connection string. <!-- ^[smartdocs-web/security-08] -->
 
 ## 🔬 Flow
 
-1. The developer selects the overlay launch profile. It sets `AppsettingsEnvironmentName` to the environment name and `ExternalConfigurationFolder` to the peer repository's relative path beside this one. ^[configuration-24]
-2. At startup, `ConfigureAppConfiguration2` reads both variables and layers the out-of-tree settings file on top of the in-tree ones. ^[smartdocs-web/code-03] ^[configuration-04]
-3. The `Site` section is bound and eagerly resolved. A missing section throws `InvalidOperationException("Missing 'Site' configuration section.")` rather than starting with defaults. ^[smartdocs-web/code-06]
-4. `SpaceRegistry` validates the spaces on construction: at least one, each with an identifier, each route base a single segment. ^[smartdocs-web-shared/code-23]
-5. Each space's physical source is chosen from its `Source` value — filesystem or blob ^[smartdocs-web/code-08] — and wrapped in a `CachedContentSource` ^[smartdocs-web/code-09]. With `Source: Blob`, the source authenticates with `DefaultAzureCredential`, so it runs as the developer's own identity. ^[security-08]
-6. The application serves the environment's content locally. ^[smartdocs-web/code-08,smartdocs-web/code-09]
+| Step | Action | Expected result | Command |
+|---|---|---|---|
+| 1 | In [launchSettings.json](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web/Properties/launchSettings.json), choose a profile with an external overlay, such as `https - devlearn`. <!-- ^[smartdocs-web/configuration-24] --> | The profile sets `AppsettingsEnvironmentName` and `ExternalConfigurationFolder`. <!-- ^[smartdocs-web/configuration-24] --> | Launch profile |
+| 2 | From the repository root, start the host with the command below. <!-- ^[smartdocs-web/configuration-24] --> | The external files are layered with the repository's own settings. <!-- ^[smartdocs-web/configuration-precedence-hosted] --> | `dotnet run` |
+| 3 | Wait for start-up. | Each space, a mounted set of content, is completed from its root `metadata.yml` and validated; an invalid setup stops the host. <!-- ^[smartdocs-web/code-space-compose-precedence,smartdocs-web/code-startup-configuration-failures,smartdocs-web-shared/code-23] --> | No new command |
+| 4 | Open the local address. | The host serves the content of the configured spaces, from a folder or from blob storage. <!-- ^[smartdocs-web/code-08] --> | Browser |
+
+The command for step 2, with your profile's name: <!-- ^[smartdocs-web/configuration-24] -->
+
+```powershell
+dotnet run --project src\Diginsight.SmartDocs.Web --launch-profile "https - devlearn"
+```
+
+If `dotnet run` prints that the launch profile "could not be applied", the host starts without the overlay. Stop it and choose another profile.
+
+## 🏁 Expected outcome
+
+The application runs on the developer's machine with the chosen overlay's settings, where those aren't overridden by a higher source. <!-- ^[smartdocs-web/configuration-precedence-hosted] -->
+
+## ⚙️ Configuration notes
+
+| Setting | Meaning | Example |
+|---|---|---|
+| `AppsettingsEnvironmentName` | Names the overlay; without it, `ASPNETCORE_ENVIRONMENT` is used. <!-- ^[smartdocs-web/configuration-precedence-hosted] --> | `Development` |
+| `ExternalConfigurationFolder` | Root of the overlay held outside this repository. <!-- ^[smartdocs-web/configuration-precedence-hosted] --> | `<path-to-overlay-root>` |
+
+An overlay's space entry must say where the content lives; identity, route and presentation settings it omits can come from the content's root `metadata.yml`, and a configured key wins. <!-- ^[smartdocs-web/configuration-07,smartdocs-web/configuration-space-composition] --> A space that still has no identifier isn't mounted. <!-- ^[smartdocs-web/configuration-space-composition] --> See the [unified metadata contract](../06.00-reference/08-unified-metadata-contract.md#space-identity-and-presentation).
 
 ### Reader-access fixture overlay
 
-`https - access` selects `Development`, the `access` overlay, and the same private peer root. The profile alone doesn't enable sign-in: the resolved `AzureAd:ClientId` must be nonblank. ^[configuration-39,configuration-28] Define the space elements in the overlay because the base space array is empty. ^[configuration-07] Each element needs at least `Source` and its storage settings; the root `metadata.yml` `space:` block can supply the rest, as the open question below records.
+One launch profile is meant for trying reader access against a test access tree. The profile alone doesn't enable sign-in: the resolved `AzureAd:ClientId` must be nonblank. <!-- ^[smartdocs-web/configuration-39,smartdocs-web/configuration-28] --> Roles are fixed at sign-in, so sign in again after changing test memberships. <!-- ^[smartdocs-web/security-41] --> Use the [provisioning guide](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md) for identity and access-policy setup, and keep real identifiers and credentials in the private overlay.
 
-The local ID-token sign-in and role-view checks in sequence 03 passed. ^[smartdocs-web/code-59] A later run through this profile, on 2026-11-02, exercised the full reader-access matrix against a fixture tree and passed, including hub closure at session expiry. ^[smartdocs-web/code-63,smartdocs-web/code-64] In that run a newly added role reached a sign-in about 75 seconds after it was added, and a removal showed at a sign-in 38 seconds after it was made, so allow for that delay when changing test memberships. ^[smartdocs-web/security-41] None of this proves a deployed certificate-backed code flow. ^[smartdocs-web/security-34] Use the [provisioning guide](../90.00-issues/202610/20261027.01-smartdocs-authentication/02-reader-access-provisioning.md) for identity and access-policy setup. Keep actual identifiers and credentials in the private overlay.
+## 📷 Visual walkthrough
+
+The diagram shows where each setting comes from in a local `Development` run. Each arrow points to a source that wins over the one before it; within one level, a file in the external folder wins over the same kind of file in the project. <!-- ^[smartdocs-web/configuration-precedence-hosted] -->
+
+```mermaid
+flowchart TB
+    Base["<i class='bi bi-gear'></i> appsettings.json"]
+    Named["<i class='bi bi-gear'></i> Named overlay files"]
+    Local["<i class='bi bi-gear'></i> Local files"]
+    Secrets["<i class='bi bi-gear'></i> User secrets"]
+    Variables["<i class='bi bi-gear'></i> Environment variables"]
+    Command["<i class='bi bi-terminal'></i> Command line"]
+    Base -->|"overridden by"| Named
+    Named -->|"overridden by"| Local
+    Local -->|"overridden by"| Secrets
+    Secrets -->|"overridden by"| Variables
+    Variables -->|"overridden by"| Command
+```
+
+*Where each setting comes from, from weakest to strongest.*
+
+The [configuration reference](../06.00-reference/01-configuration-settings.md) gives the full order, including the conditions on some external files. This goal has no screen of its own: after start-up, the reading experience is the same as in [Reading a document](01-reading-a-document.md).
 
 ## 🔀 Alternate and failure paths
 
 | Situation | What happens |
 |---|---|
-| The peer repository is not checked out beside this one | The relative path the profile declares does not resolve, so the environment's overlay is absent. ^[configuration-24] |
-| The `Site` section does not resolve | Startup throws `InvalidOperationException` with an explicit message. ^[smartdocs-web/code-06] |
-| A route base has more than one segment | `SpaceRegistry` rejects it on construction. ^[smartdocs-web-shared/code-23] |
-| The developer's identity lacks storage access | Blob reads fail; `BlobContentSource` accepts no account key, shared-access signature or connection string. ^[security-08] |
-| The overlay supplies both a Service Bus connection string and a topic name | The SmartCache Service Bus companion is registered, with a per-process subscription name. ^[configuration-19] |
+| `ExternalConfigurationFolder` isn't set | No external file is read. <!-- ^[smartdocs-web/configuration-precedence-hosted] --> |
+| No `Site` section is found | The host stops at start-up. <!-- ^[smartdocs-web/code-startup-configuration-failures] --> |
+| A route base has more than one segment, or two spaces share one | The host stops at start-up. <!-- ^[smartdocs-web-shared/code-23] --> |
+| The developer's identity can't read the storage | The content can't be served; a key or connection string isn't an alternative. <!-- ^[smartdocs-web/security-08] --> |
+| The overlay supplies both a Service Bus connection string and a topic name | The host also connects its cache to Service Bus, with a new subscription name for each process. <!-- ^[smartdocs-web/configuration-19] --> |
 
 ## 🧪 What proves it
 
-Startup validates the space registry and authorization-option constraints. ^[smartdocs-web-shared/code-23,configuration-34,configuration-35,configuration-36] Existing sequence 03 adds a bounded local sign-in and role-view observation, and the 2026-11-02 sequence 04 a local end-to-end reader-access run; neither is an assurance of any deployed overlay's contents. ^[smartdocs-web/code-59,smartdocs-web/code-63]
+Start-up validation rejects unsupported space and authorization settings. <!-- ^[smartdocs-web-shared/code-23,smartdocs-web/configuration-34,smartdocs-web/configuration-35,smartdocs-web/configuration-36] --> The source order shown above was observed on local runs on 2026-12-30. <!-- ^[smartdocs-web/configuration-precedence-hosted] --> None of this says what any particular external overlay contains.
 
 ## 🕳️ Open questions
 
-> **Not established**: the effective configuration of either deployed environment. The overlay files are held in the private peer repository, and the workflows mask their identifying values, so what this profile actually loads was not observable from this repository. ^[gap]
-
-> **Not established**: certificate-based code-flow sign-in in a deployed environment. Every recorded run used a development sign-in registration on a local host, and whether the sign-in registrations are deployed to production isn't established. ^[gap]
-
-> **Not established by the current evidence**: storage-only space elements were added after the last evidence capture. Between steps 3 and 4, the host fills each key an element omits from the space's root `metadata.yml` `space:` block, and configured keys win. An element that still has no identifier isn't mounted. See the [unified metadata contract](../06.00-reference/08-unified-metadata-contract.md#-space-identity-and-presentation). No dossier record establishes this yet. ^[gap]
+> **Not established** (2026-12-30): where a Key Vault source would sit in the order of settings; the observed local runs don't include one. Don't rely on setting it until you've confirmed its effect; see [Configuration settings](../06.00-reference/01-configuration-settings.md). <!-- ^[gap] -->
 
 ## 🔗 Related
 
-- [Getting Started](../02.00-getting-started/index.md) — the launch profiles side by side
-- [Configuration settings](../06.00-reference/01-configuration-settings.md) — the configuration surface
-- [Security posture](../09.00-security/01-security-posture.md) — how secrets are referenced rather than stored
+- [Run SmartDocs locally](../02.00-getting-started/02-run-smartdocs-locally.md) — run SmartDocs without an external overlay
+- [Configuration settings](../06.00-reference/01-configuration-settings.md) — every key and source
+- [testmc environment](../05.00-infrastructure/01-testmc-environment.md) and [testmcdocs environment](../05.00-infrastructure/02-testmcdocs-environment.md) — the deployed environments
+- [Security posture](../09.00-security/01-security-posture.md) — how secrets are handled

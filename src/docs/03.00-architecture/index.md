@@ -2,7 +2,8 @@
 title: "Architecture"
 author: "Dario Airoldi"
 date: "2026-08-18"
-description: "How Diginsight SmartDocs is put together."
+categories: [repository-documentation, architecture]
+description: "How SmartDocs works, which layers make it up and which architecture page answers your question."
 source_sets:
   - composition-root
   - entry-points
@@ -14,50 +15,100 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-11-17"
-  verified: "2026-11-17"
-  gate_outcome: "pass"
+  generated: "2026-12-30"
+  traceability_migrated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "10.40-doc-chapter-overview@2.4.1"
   evidence:
-    - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-11-17"
-    - dossier: "_evidence/smartdocs-web/configuration.md"
-      observed: "2026-11-17"
-    - dossier: "_evidence/smartdocs-web-client/code.md"
-      observed: "2026-10-28"
-    - dossier: "_evidence/smartdocs-web-shared/code.md"
-      observed: "2026-10-28"
+    - {dossier: "_evidence/smartdocs-web/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/data.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web/configuration.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web-client/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-web-shared/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/smartdocs-authorization/code.md", observed: "2026-12-30"}
+    - {dossier: "_evidence/prerender-tool/code.md", observed: "2026-12-30"}
+  gates: "pass"
   open_gaps: 0
 -->
 
 # Architecture
 
+This chapter explains how SmartDocs works, from the whole system down to its parts. Use it to find the page that answers your question.
+
+## 📚 Table of contents
+
+- [🎯 Introduction](#introduction)
+- [🗺️ Pages in this section](#pages-in-this-section)
+- [🔑 Key points](#key-points)
+- [🔗 Related](#related)
+
 ## 🎯 Introduction
 
-What the parts are, how a request travels through them, and why the system is shaped this way rather than some other way.
+SmartDocs turns folders of Markdown files into a documentation website, and this chapter shows you how. <!-- ^[smartdocs-web/data-01,smartdocs-web/code-23] --> A server program, called the *host*, reads your files and turns a page into HyperText Markup Language (HTML) when it's needed, so you don't build the site first. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-render-on-demand] --> An application in your browser then takes over and asks the host for further pages. <!-- ^[smartdocs-web/code-05,smartdocs-web-client/code-02,smartdocs-web-client/code-04] --> When the host learns that content changed, it drops what it had saved and tells the connected browsers. <!-- ^[smartdocs-web/code-nav-change-publication] -->
+
+The picture shows the layers and which one depends on which. Each arrow starts at the part that needs the other. The dashed arrow marks an optional role provider, which you build separately to supply reader roles. <!-- ^[smartdocs-authorization/code-module-interface,smartdocs-authorization/code-module-activation] -->
+
+<!-- diagram: dg-logical-architecture -->
+
+```mermaid
+flowchart TB
+    subgraph Browser["In the browser"]
+        Client["<i class='bi bi-browser-edge'></i> Browser client"]
+    end
+    subgraph Programs["Programs"]
+        Tool["<i class='bi bi-terminal'></i> Prerender tool"]
+        Host["<i class='bi bi-server'></i> SmartDocs host"]
+    end
+    subgraph Common["Common code"]
+        Shared["<i class='bi bi-box-seam'></i> Shared library"]
+        Contracts["<i class='bi bi-box-seam'></i> Role provider contracts"]
+    end
+    Plugin["<i class='bi bi-people'></i> Role provider"]
+    Store[("<i class='bi bi-cloud'></i> Folder or Blob storage")]
+
+    Client -->|"calls"| Host
+    Tool -->|"reuses rendering"| Host
+    Client -->|"builds on"| Shared
+    Host -->|"builds on"| Shared
+    Host -->|"builds on"| Contracts
+    Plugin -.->|"implements"| Contracts
+    Host -->|"reads"| Store
+    Tool -->|"reads source files"| Store
+```
+
+*The logical layers of SmartDocs and who depends on whom: the browser client depends on the host, and both share one library.*
+
+The browser client calls the host over Hypertext Transfer Protocol (HTTP), and both build on the shared library. <!-- ^[smartdocs-web-client/code-02,smartdocs-web-shared/code-01] --> The host reads each set of content from a folder or Azure Blob Storage. <!-- ^[smartdocs-web/code-08] --> It also uses the role provider contracts, a small library that says what a role provider must implement. <!-- ^[smartdocs-web/code-105,smartdocs-authorization/code-module-interface] --> The prerender tool is a command-line program that renders pages ahead of time with the host's own rendering code. <!-- ^[prerender-tool/code-command-line,prerender-tool/code-shared-renderer] -->
 
 ## 🗺️ Pages in this section
 
-| Page | Covers |
+**New here? Read [System architecture](01-system-architecture.md) next.** It and this page give you the whole working model. After that, jump to your question. The table lists the whole picture first, then three pages on the main parts, four on behaviour, and two on the desktop and content storage.
+
+| Page | Read it to find out |
 |---|---|
-| [System architecture](01-system-architecture.md) | The whole picture — parts, request path, count semantics, and the decisions behind them |
-| [The host — Diginsight.SmartDocs.Web](02-host-application.md) | The server project: composition, middleware, startup and warm-up |
-| [The browser client — Diginsight.SmartDocs.Web.Client](03-browser-client.md) | What runs under WebAssembly and how it reaches the server |
-| [The shared library — Diginsight.SmartDocs.Web.Shared](04-shared-library.md) | The abstractions, models and navigation rules both sides depend on |
-| [Caching and invalidation](05-caching-and-invalidation.md) | How repeated work is avoided and how the site learns content changed |
+| [System architecture](01-system-architecture.md) | How the whole system fits together, how a page and the menu are served, and why <!-- ^[smartdocs-web/code-23,smartdocs-web/code-render-on-demand] --> |
+| [The host — Diginsight.SmartDocs.Web](02-host-application.md) | What the server does with a request and how it starts <!-- ^[smartdocs-web/code-01,smartdocs-web/code-46] --> |
+| [The browser client — Diginsight.SmartDocs.Web.Client](03-browser-client.md) | What runs on your device and how you move between pages <!-- ^[smartdocs-web-client/code-01,smartdocs-web-client/code-15] --> |
+| [The shared library — Diginsight.SmartDocs.Web.Shared](04-shared-library.md) | Which rules and types the host and browser share, including menu names and order <!-- ^[smartdocs-web-shared/code-01,smartdocs-web-shared/code-nav-labels] --> |
+| [Caching and invalidation](05-caching-and-invalidation.md) | What you see after an edit, and what makes SmartDocs drop saved content <!-- ^[smartdocs-web-client/code-article-live-refresh,smartdocs-web/code-nav-change-publication] --> |
+| [Rendering](06-rendering.md) | When Markdown becomes a page, and which syntax works <!-- ^[smartdocs-web/code-render-on-demand] --> |
+| [Search](07-search.md) | How passages are indexed, found and ranked <!-- ^[smartdocs-web/code-search-enablement,smartdocs-web/code-search-database] --> |
+| [Authentication and access](08-authentication-and-access.md) | How readers sign in and who can read each set of content <!-- ^[smartdocs-web/code-54,smartdocs-web/code-47] --> |
+| [Desktop viewer](09-desktop-viewer.md) | How to read local folders privately on your own computer <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-target-folder] --> |
+| [Content sources, storage and dependencies](10-sources-and-storage.md) | Where content comes from, what gets stored and which services you might need <!-- ^[smartdocs-web/data-01,smartdocs-web/data-content-ingress] --> |
 
 ## 🔑 Key points
 
-- **Four application projects, two execution contexts.** The host renders and authorizes pages; the browser resolves rendered pages over HTTP. ^[smartdocs-web-shared/code-03,smartdocs-web-client/code-04] Both use shared content/navigation abstractions. ^[smartdocs-web-shared/code-04,smartdocs-web-shared/code-06,smartdocs-web-shared/code-07] A separate authorization contracts library lets independently built providers integrate without a host dependency on their implementation. ^[smartdocs-web/code-105]
-- **One selected role source, unchanged policy authority.** Blank provider `Assembly` preserves Entra roles; a configured module replaces roles at fresh sign-in. A space evaluates global roles plus its matching scoped roles, then its own policy grants permissions. ^[smartdocs-web/code-106,smartdocs-web/code-107,smartdocs-web/code-108]
-- **The server is the authorization authority.** Request-scoped visibility filters shared facts; exact content keys and source-folder provenance prevent display routes or candidate fallback from bypassing the owning space. ^[smartdocs-web/code-46,smartdocs-web/code-20,smartdocs-web/code-49]
-- **Nothing is pre-built.** A document is resolved and rendered when its path is requested ^[smartdocs-web/code-20,smartdocs-web/code-21], and navigation is discovered one level at a time ^[smartdocs-web/code-23].
-- **Unknown is a first-class value.** An article count that has not been computed renders as `…` or `≥ N`, never as `0`. ^[smartdocs-web-shared/code-11,smartdocs-web-shared/code-12]
-- **External dependencies are opt-in by configuration presence.** The Service Bus companion is registered only when both a connection string and a topic name resolve, and the Redis passive store only when a configuration string resolves. ^[configuration-19,configuration-20]
-- **Space declarations come from the environment.** The public base has no spaces; overlays supply complete elements and deployment-specific identity. ^[configuration-07,configuration-26]
+- **A space is one independently configured set of content.** One site can mount several. <!-- ^[smartdocs-web/data-mounted-namespace,smartdocs-web/code-09] -->
+- **Your files are the source.** Search indexes and stored renderings are derived from them, and no database server holds your documentation. <!-- ^[smartdocs-web/data-01] -->
+- **The host decides who reads what.** If you declare no requirement, everyone can read the content, signed in or not. <!-- ^[smartdocs-web/code-46,smartdocs-web/code-47,smartdocs-web/configuration-34,smartdocs-web/configuration-36,smartdocs-web/code-81] -->
+- **Publish only what you trust.** SmartDocs trusts the content it publishes, so give publishing rights only to people you trust. <!-- ^[smartdocs-web-shared/code-html-unsanitized] -->
+- **SmartDocs Desktop is the same host.** It serves only your computer and shows pages in its own window. <!-- ^[smartdocs-web/code-01,smartdocs-web/code-desktop-host-configuration,smartdocs-web/code-desktop-window] -->
 
 ## 🔗 Related
 
-- [Getting Started](../02.00-getting-started/index.md) — build and run what this chapter describes
-- [Reference](../06.00-reference/index.md) — the settings, endpoints and schemas named throughout
-- [Infrastructure](../05.00-infrastructure/index.md) — where this architecture is deployed
-- [Security](../09.00-security/index.md) — the posture that follows from the middleware pipeline
+- [Run SmartDocs locally](../02.00-getting-started/02-run-smartdocs-locally.md) — build and run what this chapter describes
+- [Reading a document](../04.00-use-cases/01-reading-a-document.md) — the first thing a reader does, step by step
+- [HTTP and hub endpoints](../06.00-reference/02-http-endpoints.md) — the exact routes of the host
+- [Physical architecture](../05.00-infrastructure/03-physical-architecture.md) — where SmartDocs is deployed
+- [Authentication and access control](../09.00-security/02-authentication-and-access-control.md) — how readers and content are protected

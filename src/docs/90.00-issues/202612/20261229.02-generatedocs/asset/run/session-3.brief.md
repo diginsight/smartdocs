@@ -1,0 +1,50 @@
+---
+title: "Session 3 brief: client, shared library, content, tools and installer evidence"
+description: "Frozen brief for refreshing and creating the dossiers of the browser client, shared library, content model, eng tools and Desktop installer."
+publish: false
+---
+
+# Session 3 brief: client, shared library, content, tools and installer evidence
+
+Revision 2, frozen 2026-12-30 by Session 0 at commit `5f1ba91e4b3ccb9bf31f8166db9f4aebfd79db4b`. This brief and its named inputs are the complete task.
+
+| Field | Content |
+|---|---|
+| Goal and units | Give the writers current, anchored facts about everything around the host. Unit `investigate-components`, in this order: `smartdocs-web-client`, `smartdocs-web-shared`, `smartdocs-content`, `desktop-installer`, `metadata-checks`, `prerender-tool`, `sample-role-provider`. Done when each area the registry assigns to Session 3 has a dossier, every question under Method has a record or a dated gap, and the check passes. |
+| Frozen inputs | Root files AGENTS.md, metadata.yml and authoring-config.yml; `.github/agents/10.20-app-documentation/10.90-manager.agent.md`; `tests/validation/bindings/10.00-documentation-config.md`; `src/docs/_evidence/_discovery.md`; `./asset/run/page-map.md`; `.github/instructions/repository-docs.instructions.md`; `.github/instructions/content-classification.instructions.md`; `.copilot/context/10.20-app-documentation/10.80-evidence-dossier-schema.md`; `.copilot/context/10.20-app-documentation/30.10-source-sets-and-propagation.md`; `.github/templates/10.20-app-documentation/10.80-doc-evidence-dossier.template.md`; `src/Diginsight.SmartDocs.Web.Client/Program.cs`; `src/Diginsight.SmartDocs.Web.Client/HttpContentSource.cs`; `src/Diginsight.SmartDocs.Web.Shared/Rendering/MarkdigMarkdownRenderer.cs`; `src/Diginsight.SmartDocs.Web/Metadata/metadata.schema.json`; `eng/metadata-checks/Program.cs`; `eng/prerender/Program.cs`; `eng/sample-role-provider/SampleModule.cs`; `devops/client/README.md`; `devops/client/smartdocs-desktop.iss`; `.github/workflows/03.PublishDocsContent.yml`. Also read any source under the client, shared library, eng and devops/client folders, the publication workflow and script, the content files' front matter and folder metadata, validation records under src/docs/90.00-issues for their dates and outcomes, and the dossiers you own. |
+| Write set | `src/docs/_evidence/smartdocs-web-client/`; `src/docs/_evidence/smartdocs-web-shared/`; `src/docs/_evidence/smartdocs-content/`; `src/docs/_evidence/metadata-checks/`; `src/docs/_evidence/prerender-tool/`; `src/docs/_evidence/sample-role-provider/`; `src/docs/_evidence/desktop-installer/code.md`; `src/docs/_evidence/desktop-installer/configuration.md`; `src/docs/_evidence/desktop-installer/security.md`; `./asset/run/session-3.beacon.jsonl` |
+| Authority | The repository owner approved this run on 2026-12-30: read-only az and gh reads, portal and Actions reads, local runs of this repository's host and tools over copied sample content, and the metadata checker. Captures may use local runs, public hosts, testmcdocs and devlearn, with identifiers redacted. The repository is public, so every file you write must be public-safe: name resources by role, never by identifier. Restricted notes go to the run's state folder, never to the repository or the private peer. No application tests, staging, commit or push. Never read, store or write a credential, cookie or token. |
+| Method | See the Method section below. Delegate only to the manager's allow-listed specialists, at most 10 runs, on disjoint files. Leave model and effort unset when you delegate, because the host resolves them. If a specialist returns records instead of writing them, persist them yourself without changing their meaning. |
+| Decided defaults | Missing evidence is a dated gap, never a guess. Keep existing record ids and file names. Customer-specific and private environments are never evidence sources, and their names are never written, even where source names them. Decide within authority and log a decision event. |
+| Checks | The table under Checks. One repair per failed check, then log `open-item`. |
+| Stop conditions | Stop only on a write outside the write set, a protected operation or an owner stop. A missed target is not a stop. Scratch files belong in the system temp folder; if one lands in the repository, remove it, log an open-item and continue. Recovery v1: {"session": 3, "minimum": "component-evidence", "failure": "a claim cannot be anchored to current source", "evidence": "the source searched and what it returned", "producer": "investigate-components", "outputs": ["client, shared, content, tool and installer dossiers"], "authority": "granted: DEC-3-update-not-recreate", "reviewer": "Session 0", "alternate": "a second specialist reads the named source once", "recheck": ["dossier-anchors"], "release": "every record resolves", "fallback": "a dated gap that names what was searched"} |
+| Telemetry | Append events with `python scripts/pe/plan_run.py beacon add --session 3 --unit <unit> --state <state> --note "<text>" src/docs/90.00-issues/202612/20261229.02-generatedocs/asset/run/session-3.beacon.jsonl`. States: started, done, blocked, open-item, decision, ack, end. Log `started` at once, `done` per unit with its outputs, and `blocked`, `ack` and `end` immediately. No restricted value in any event. |
+| Commands | Accept `[S0 <command> <command-id>]` with continue, answer, amend, reprioritize, pause-after-unit or stop-now. Append an `ack` naming the command id before acting. |
+| Exemptions | No intake, preflight, board, plan lint, cost report, plan marks or history, replanning, closure or signal work. Ask the owner nothing and message no session. |
+| Budget | Targets: 55 minutes, 900 AI units, 10 delegate runs, one pass. No hard cap on minutes or AI units (DEC-6). Keep each blocking call under 10 minutes. Goal forecast v1: {"origin":{"at":"2026-12-30T00:13:00+01:00","minutes":0,"ai_units":0,"tokens":null,"calls":null,"passes":0},"baseline":{"at":"2026-12-30T00:13:00+01:00","minutes":0,"ai_units":0,"tokens":null,"calls":null,"passes":0},"remaining":{"at":"2026-12-30T00:13:00+01:00","minutes":705,"ai_units":12045,"tokens":null,"calls":null,"passes":17},"waits":["owner sign-in","repair wave"],"caps":[{"resource":"minutes","limit":60,"source":"DEC-6-session-budget-and-lanes","scope":"session"},{"resource":"ai_units","limit":1100,"source":"DEC-6-session-budget-and-lanes","scope":"session"},{"resource":"delegate_runs","limit":12,"source":"DEC-6-session-budget-and-lanes","scope":"session"}]} |
+
+## Method
+
+The registry's drift table says what moved since each dossier's recorded revision. Diff first, then read only what changed. For existing dossiers follow the schema's in-place refresh: keep ids, restate or retire, append new ids with meaningful slugs, set `verified_commit`, and leave the change manifest `complete`. New dossiers are small: a tool needs about 5 to 15 records, not a full inventory.
+
+The page map's column *Owns these facts* is your demand list. These questions must each end as a record or a dated gap:
+
+| Dossiers | Questions the pages need answered |
+|---|---|
+| `smartdocs-web-client` code, data, configuration, security | How the browser app starts and takes over from the server. Layout: menus, tree, contents list, theme, notifications, space switcher. How an article is fetched, previewed and refreshed when it changes. The search overlay: shortcut, server and client search, result behaviour, what it stores in the browser. What the client keeps locally. What it never decides about access |
+| `smartdocs-web-shared` code, data, configuration, security | The Markdown pipeline and which syntax it supports, including Mermaid, tables, alerts and heading ids. How metadata becomes labels and order. Space and site types, and the link rewriting rules. The article preview cache. How rendered HTML is made safe, and what isn't sanitized |
+| `smartdocs-content` data, configuration, devops, security | Folder `metadata.yml` and article front matter: every key with type, default, effect and a safe example. Access metadata and access files. How content is validated, published and versioned. Who writes the reserved `.smartdocs` folder during a publication, in what order, and when old parts are removed (`eng/Publish-ContentRevision.ps1` and workflow 03). What keeps restricted content out of public content |
+| `desktop-installer` code, configuration, security | What the installer copies and registers, install scope, file types, context-menu commands, repair, update and removal, and what its signature does and doesn't prove |
+| `metadata-checks` code, devops | Commands with arguments, output and exit codes; the check groups it hosts and what each proves; which run in a workflow and which only by hand. Session 2 retired the host's records about these checks, so this dossier is now their only home. Record which check groups have a dated result under the work items' `_validation` folders, with the date and the record's path, and which have none |
+| `prerender-tool` code, devops | Commands with arguments, output and exit codes; when publication uses it |
+| `sample-role-provider` code, security | What the sample shows, and what makes it unsuitable for production |
+
+Two facts Session 0 already observed; confirm them in source and record them: a heading such as `## 🎯 Purpose` gets the id `purpose`, not `-purpose`; and `prerender generate` writes one `.render` file per page.
+
+For the content dossier, describe the content model and the repository's own tree. Don't inventory individual pages: the documentation run is rewriting them.
+
+## Checks
+
+| Check | When | Pass | On failure |
+|---|---|---|---|
+| `dossier-anchors` | After each component: `python <state folder>/tools/checks.py dossiers <component folder>`, where the state folder is `smartdocs-docgen` under the local application-data folder | The command exits 0 and every question under Method has a record or a dated gap | Repair the named records; rerun once |

@@ -13,91 +13,112 @@ source_sets:
 
 <!--
 verification_stamp:
-  generated: "2026-11-02"
-  verified: "2026-11-02"
-  gate_outcome: "pass-with-gaps"
+  generated: "2026-12-30"
+  verified: "2026-12-30"
+  template: "30.60-doc-use-case@3.0.0"
   evidence:
     - dossier: "_evidence/smartdocs-web/code.md"
-      observed: "2026-11-02"
-    - dossier: "_evidence/smartdocs-web/configuration.md"
-      observed: "2026-10-28"
-    - dossier: "_evidence/smartdocs-web-client/code.md"
-      observed: "2026-10-28"
-    - dossier: "_evidence/smartdocs-web-shared/code.md"
-      observed: "2026-10-28"
+      observed: "2026-12-30"
     - dossier: "_evidence/smartdocs-web/security.md"
-      observed: "2026-11-02"
-  open_gaps: 4
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-web-client/code.md"
+      observed: "2026-12-30"
+    - dossier: "_evidence/smartdocs-web-shared/code.md"
+      observed: "2026-12-30"
+  gates: "pass"
+  open_gaps: 0
 -->
 
 # Browsing the navigation tree
 
+The sidebar shows how the content is organised, so a reader can open folders, find an article and see how many articles a folder holds. This page follows that goal from the reader's side.
+
 ## 📚 Table of contents
 
-- [🎯 Goal](#-goal)
-- [✅ Preconditions](#-preconditions)
-- [🔬 Flow](#-flow)
-- [🔀 Alternate and failure paths](#-alternate-and-failure-paths)
-- [🧪 What proves it](#-what-proves-it)
-- [🕳️ Open questions](#-open-questions)
-- [🔗 Related](#-related)
+- [🎯 Goal](#goal)
+- [✅ Preconditions](#preconditions)
+- [🔬 Flow](#flow)
+- [🏁 Expected outcome](#expected-outcome)
+- [⚙️ Configuration notes](#configuration-notes)
+- [📷 Visual walkthrough](#visual-walkthrough)
+- [🔀 Alternate and failure paths](#alternate-and-failure-paths)
+- [🧪 What proves it](#what-proves-it)
+- [🔗 Related](#related)
+
 ## 🎯 Goal
 
 - **Actor**: a reader with a browser
-- **Outcome**: the sidebar shows the content hierarchy, with counts that improve as they become known
-- **Component**: `smartdocs-web`, `smartdocs-web-client`, `smartdocs-web-shared`
-
-> **Not established**: the footer behaviour below was added after the last evidence capture and has no dossier records yet. ^[gap]
-
-The footer shows the current section's article count on the first line. The second line shows the total across spaces visible to the reader, followed by a comma and the current space's count. On the generated site index there is no current space, so the second line shows only the total. Space counts reuse the navigation level and live count updates; they do not depend on which sections the reader has expanded.
+- **Goal**: find an article by walking the content's folders
+- **Components involved**: the host (`smartdocs-web`), the browser client (`smartdocs-web-client`) and the shared library (`smartdocs-web-shared`) <!-- ^[smartdocs-web-shared/code-01] -->
 
 ## ✅ Preconditions
 
-- The application is running and a space is configured. ^[smartdocs-web/code-06,smartdocs-web/code-07]
-- The reader's browser has loaded the WebAssembly client. ^[smartdocs-web-client/code-01]
+- The application is running and a space, a mounted set of content, is configured. <!-- ^[smartdocs-web-shared/code-23] -->
+- The reader's browser has loaded the WebAssembly client. <!-- ^[smartdocs-web-client/code-01] -->
 
 ## 🔬 Flow
 
-1. The client asks for a level: `GET /_nav/children?prefix=`. ^[smartdocs-web/code-11]
-2. `CachedDynamicNavBuilder` is the registered `INavBuilder`; it wraps `DynamicNavBuilder` over an in-process memory cache. ^[smartdocs-web/code-34]
-3. `DynamicNavBuilder.BuildLevelAsync` lists the children of that prefix and scores them concurrently at the medium concurrency tier ^[smartdocs-web/code-23] — declared as eight in the settings file ^[configuration-12].
-4. Exclusions are applied: names beginning `_` or `.`, `*.changelog.md` files, and at the root only, `99.00-temp`. ^[smartdocs-web/code-24]
-5. Each surviving folder has its `metadata.yml` read through a head-only read, and the folder is skipped when it declares `hidden`. ^[smartdocs-web/code-26] Each surviving file has its front matter read; `Hidden` is `!publish || draft`. ^[smartdocs-web/code-22]
-6. Survivors are classified. A folder with subfolders, or with more than one article, becomes a section. A folder with exactly one article — or with only an index or readme — collapses into a leaf. Anything else yields nothing. ^[smartdocs-web/code-25] When a folder holds an index *and* exactly one other article, the article represents it and the index does not appear. ^[smartdocs-web/code-43]
-7. The level is sorted into three groups: numeric-prefixed names ascending, dated names newest first, then everything else alphabetically. ^[smartdocs-web/code-29] A folder that declares `order` in its `metadata.yml` uses that value in place of its name-derived key and joins the numeric group. ^[smartdocs-web/code-39]
-8. At the root only, a Home entry is inserted at index 0. ^[smartdocs-web/code-31]
-9. `ReaderAccess` filters nodes by `SourceFolder` ownership, not display route, and drops a node with no `SourceFolder` whenever the reader doesn't see everything. ^[smartdocs-web/code-49] The root's generated Home link is the one exception: it stays whenever the reader sees the space mounted at the root or anything outside spaces, so a hidden root-mounted space leaves the root level unchanged. ^[smartdocs-web/code-62] The endpoint returns the filtered level and reader-visible folder records, evaluates its ETag over that response, and queues warming at depth 3. ^[smartdocs-web/code-11,smartdocs-web/code-49]
-10. The client caches the level per prefix, so a level is fetched at most once per prefix per session. ^[smartdocs-web-client/code-06]
-11. Counts arrive separately. The hub joins a server-derived signed-in/role-set group and sends absolute records filtered for that group, including a root composed only from visible spaces. Hidden-only changes don't trigger a metadata frame for an unaffected reader. ^[smartdocs-web/code-18,smartdocs-web/code-50,smartdocs-web/code-52] The client folds the records into cached counts. ^[smartdocs-web-client/code-07]
+| Step | Action | Expected result | Screen |
+|---|---|---|---|
+| 1 | Open the site. | The sidebar shows the top level of the current space, the mounted set of content being read. <!-- ^[smartdocs-web-client/code-space-scope] --> | [Sidebar](#visual-walkthrough) |
+| 2 | Open a folder with its arrow. | Its contents load the first time it opens; the arrow only expands or collapses. <!-- ^[smartdocs-web-client/code-tree-behaviour] --> | [Sidebar](#visual-walkthrough) |
+| 3 | Select the name of a closed folder. On an open folder, the name only closes it. | The folder opens, with its first article or its own page. <!-- ^[smartdocs-web-client/code-tree-behaviour] --> | No new screen |
+| 4 | Look at the sidebar footer. | It shows the article count of the current section, the total and the count of the current space. <!-- ^[smartdocs-web-client/code-15] --> | [Footer](#visual-walkthrough) |
+| 5 | Type in **Filter menu…** to narrow by name. | Up to 200 entries whose text or path match are listed; `Escape` clears the box. <!-- ^[smartdocs-web-client/code-tree-filter] --> | [Sidebar](#visual-walkthrough) |
+
+The filter works on names and paths only. To search inside articles, use the separate **Search** button in the top bar. <!-- ^[smartdocs-web-client/code-search-shortcut] -->
+
+## 🏁 Expected outcome
+
+The reader reaches the wanted article through the tree. The tree follows the folders, with a few rules a reader can notice:
+
+- A folder with subfolders or several articles is a section; a folder with a single article becomes a direct link. <!-- ^[smartdocs-web/code-25] -->
+- Numbered folders come in number order, a `metadata.yml` file can set a folder's order, and articles are ordered by file name. <!-- ^[smartdocs-web-shared/code-nav-order] -->
+- Folders marked `hidden` and articles marked `publish: false` or `draft: true` aren't listed. <!-- ^[smartdocs-web/code-26,smartdocs-web/code-22] --> One exception: a folder's only `index.md` or `readme.md` stays in the menu even when so marked; to remove it, set `hidden: true` in the folder's `metadata.yml`. <!-- ^[smartdocs-web/code-43,smartdocs-web/code-45] -->
+- The tree lists only what this reader may see. <!-- ^[smartdocs-web/code-49] -->
+
+The menu updates by itself when content changes: the host pushes new folder records to open browsers, which update menus and counts. <!-- ^[smartdocs-web-client/code-hub-events] --> Some changes reload the whole page instead. <!-- ^[smartdocs-web-client/code-hub-events] -->
+
+## ⚙️ Configuration notes
+
+| Setting | Effect on browsing | Example |
+|---|---|---|
+| `label` and `order` in a folder's `metadata.yml` | Set the folder's name and position in the menu. <!-- ^[smartdocs-web/code-27] --> | `order: 2` |
+| `Site:AssetFolders` | Names extra folders to keep out of navigation. <!-- ^[smartdocs-web/code-24] --> | `["diagrams"]` |
+| `FileSystem:WatchForChanges` of a space | Watches a local folder so that saved changes reach open pages. <!-- ^[smartdocs-web/code-nav-file-watcher] --> | `true` |
+
+For a space in cloud storage, changes are announced by a publication instead; see [Publishing content](03-publishing-content.md). The [navigation rules](../06.00-reference/06-navigation-rules.md) give the exact ordering and exclusion rules.
+
+## 📷 Visual walkthrough
+
+On a local run over a copy of this documentation, the **Use cases** folder is expanded. The footer (1) reads "Use cases: 9 articles", and the line under it shows a total of 74 articles. The numbers are those of the content at the time of the capture.
+
+![Sidebar with the Use cases folder expanded and the footer reading Use cases: 9 articles](./images/sl-nav-counts.png)
+<!-- capture: slot=sl-nav-counts; asset=images/sl-nav-counts.png; date=2026-12-30 -->
+
+*The [sidebar](https://github.com/diginsight/smartdocs/blob/main/src/Diginsight.SmartDocs.Web.Client/Layout/DynNav.razor) with a folder expanded and its count in the footer (as of 30/12/2026).*
+
+Counts can arrive after the menu itself, because the host computes them folder by folder. <!-- ^[smartdocs-web/code-nav-count-folding] -->
 
 ## 🔀 Alternate and failure paths
 
 | Situation | What happens |
 |---|---|
-| A count is not yet known | It renders as `…`; a known floor renders as `≥ N`; a fully walked subtree renders as `N`. An unknown count is never rendered as `0`. ^[smartdocs-web/code-32] |
-| The hub connection drops | `NavHubClient` connects with `WithAutomaticReconnect()`. ^[smartdocs-web-client/code-13] |
-| The hub cannot be reached at all | The client still renders, because navigation is also reachable over HTTP. ^[smartdocs-web-client/code-14] |
-| The reader abandons the request | Cancellation on the request token maps to HTTP 499. ^[smartdocs-web/code-19] |
-| A flat list is wanted instead of a tree | `GET /_nav/index` returns the flattened article index. ^[smartdocs-web/code-14] |
-| A caller needs to detect staleness | `GET /_nav/version` returns a monotonically increasing version value. ^[smartdocs-web/code-12] |
-| The requested folder is hidden | Its folder-record response is the unknown-folder representation, not a protected aggregate. ^[smartdocs-web/security-26] |
-| The reader's sign-in session expires | The hub closes the connection; the client reconnects anonymously and receives anonymous counts. The sidebar and footer switch at once; the top bar and space cards follow on the next reload. ^[smartdocs-web/code-64,smartdocs-web/security-38] |
+| A count isn't yet known | It shows as `…`, a partial count shows as `≥ N`, and a complete count shows as `N`. <!-- ^[smartdocs-web/code-32] --> |
+| The live connection drops | After a short drop the browser reconnects and reloads the page. It stops trying after about 40 seconds, so reload the page yourself after a longer outage. <!-- ^[smartdocs-web/code-nav-client-updates,smartdocs-web-client/code-13] --> |
+| The live connection can't be made | The page still renders, and menus are still loaded over the Hypertext Transfer Protocol (HTTP). <!-- ^[smartdocs-web-client/code-14] --> |
+| The window is narrower than 820 pixels | The sidebar collapses to a column of icons. <!-- ^[smartdocs-web-client/code-tree-behaviour] --> |
+| A folder is one the reader may not see | It answers like a folder that doesn't exist. <!-- ^[smartdocs-web/security-26] --> |
+| The reader's sign-in session expires | The host closes the live connection and the browser reconnects as an anonymous reader. <!-- ^[smartdocs-web/security-38] --> |
 
 ## 🧪 What proves it
 
-Existing sequences 01 and 02 record passing anonymous filtering, visible-only root totals, hidden-change suppression, visible-change control pushes and restart/snapshot handling. ^[smartdocs-web/code-57,smartdocs-web/code-58] A manual run on a local host on 2026-11-02 added signed-in evidence. A push updated a two-role reader's counts without a reload while an anonymous connection received nothing. ^[smartdocs-web/code-63] The hub closed a connection at session expiry. ^[smartdocs-web/code-64] A hidden space's listing and a nonexistent one were byte-identical empty listings. ^[smartdocs-web/code-65] Anonymous navigation responses matched the pre-change baseline byte for byte. ^[smartdocs-web/code-66] A hidden root-mounted space left no trace in the anonymous navigation once the Home-link rule was in place. ^[smartdocs-web/code-68] Anonymous totals carried no newer date from a hidden space. ^[smartdocs-web/code-69]
-
-## 🕳️ Open questions
-
-> **Not established**: no automated test covers navigation building, classification, ordering or the coverage state machine. Unit tests for `NavRules` and the level builder were sought across the solution and none was found. ^[gap]
-
-> **Not established**: how navigation filtering and pushes behave in a deployed environment. Every recorded run used a local host and a fixture tree; no deployed-environment run was recorded. ^[gap]
-
-> **Not established**: how quickly a content change reaches a connected client. The folder-metrics index schedules its work behind a 400 ms debounce (`FolderMetricsIndex.cs`, line 30), which is a lower bound on scheduling delay only — no dossier record covers it, and nothing here establishes the latency a reader actually sees. ^[gap]
+The repository's check sources declare a check group for navigation; no run of it is claimed here. <!-- ^[smartdocs-web-shared/code-47] --> A manual run on a local host on 2026-11-02 observed that a hidden folder's listing matched a nonexistent one. <!-- ^[smartdocs-web/security-37] -->
 
 ## 🔗 Related
 
-- [System architecture](../03.00-architecture/01-system-architecture.md) — the coverage state machine in context
-- [HTTP and hub endpoints](../06.00-reference/02-http-endpoints.md) — the navigation routes named above
-- [Navigation hub contract](../06.00-reference/03-navigation-hub-contract.md) — the message shapes pushed in step 11
-- [Folder metadata schema](../06.00-reference/04-folder-metadata-schema.md) — the `metadata.yml` read in step 5
+- [System architecture](../03.00-architecture/01-system-architecture.md) — the parts behind the menu and its counts
+- [HTTP and hub endpoints](../06.00-reference/02-http-endpoints.md) — the navigation requests
+- [Navigation hub contract](../06.00-reference/03-navigation-hub-contract.md) — the messages that update an open page
+- [Folder metadata schema](../06.00-reference/04-folder-metadata-schema.md) — the settings in `metadata.yml`
+- [Operate, diagnose and recover](../10.00-devops/08-operate-diagnose-and-recover.md) — what to do when the site misbehaves
